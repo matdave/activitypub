@@ -7,6 +7,7 @@ config.core.php
 ############
 _packages
 vendor
+core/components/activitypub/var/
 
 # IDE files #
 #############

@@ -8,6 +8,8 @@ use Psr\Http\Message\ServerRequestInterface;
 
 class Links extends Restful
 {
+    protected $contentType = 'application/json';
+
     public function get(ServerRequestInterface $request): ResponseInterface
     {
         $basePath = rtrim($this->modx->config['site_url'], '/');

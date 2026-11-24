@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <model package="MatDave\ActivityPub\Model\" baseClass="xPDO\Om\xPDOSimpleObject" platform="mysql" defaultEngine="InnoDB" version="3.0">
     <object class="User" extends="MODX\Revolution\modUser">
-        <composite alias="Actor" class="APUser" local="id" foreign="user" cardinality="one" owner="local" />
+        <composite alias="Actor" class="Actor" local="id" foreign="user" cardinality="one" owner="local" />
     </object>
     <object class="Actor" table="ap_actor">
         <field key="type" dbtype="varchar" precision="12" phptype="string" null="false" />
@@ -25,7 +25,7 @@
             <column key="username" length="" collation="A" null="false" />
         </index>
 
-        <aggregate alias="User" class="APUser" local="user" foreign="id" cardinality="one" owner="foreign" />
+        <aggregate alias="User" class="Actor" local="user" foreign="id" cardinality="one" owner="foreign" />
         <composite alias="Activities" class="Activity" local="id" foreign="actor" cardinality="many" owner="local" />
         <composite alias="Followers" class="Follower" local="id" foreign="actor" cardinality="many" owner="local" />
     </object>
@@ -69,6 +69,11 @@
 
         <index alias="approved" name="approved" primary="false" unique="false" type="BTREE">
             <column key="approved" length="" collation="A" null="true" />
+        </index>
+
+        <index alias="actor_user" name="actor_user" primary="false" unique="true" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+            <column key="user" length="191" collation="A" null="false" />
         </index>
 
         <aggregate alias="Actor" class="Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />

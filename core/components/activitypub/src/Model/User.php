@@ -7,7 +7,7 @@ use xPDO\xPDO;
  * Class User
  *
  *
- * @property \APUser $Actor
+ * @property \Actor $Actor
  *
  * @package MatDave\ActivityPub\Model
  */

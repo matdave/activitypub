@@ -24,7 +24,6 @@ class Actor extends Restful
         $response = [
             '@context' => [
                 'https://www.w3.org/ns/activitystreams',
-                'http://activitypub.kr/api/v1',
                 [
                     'manuallyApprovesFollowers' => 'as:manuallyApprovesFollowers'
                 ]

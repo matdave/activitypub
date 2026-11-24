@@ -91,6 +91,28 @@ class Follower extends \MatDave\ActivityPub\Model\Follower
                     ),
                 ),
             ),
+            'actor_user' => 
+            array (
+                'alias' => 'actor_user',
+                'primary' => false,
+                'unique' => true,
+                'type' => 'BTREE',
+                'columns' => 
+                array (
+                    'actor' => 
+                    array (
+                        'length' => '',
+                        'collation' => 'A',
+                        'null' => false,
+                    ),
+                    'user' => 
+                    array (
+                        'length' => '191',
+                        'collation' => 'A',
+                        'null' => false,
+                    ),
+                ),
+            ),
         ),
         'aggregates' => 
         array (

@@ -11,6 +11,8 @@ use Psr\Http\Message\ServerRequestInterface;
 
 class NodeInfo extends Restful
 {
+    protected $contentType = 'application/json';
+
     public function get(ServerRequestInterface $request): ResponseInterface
     {
         if (!$this->modx->version) {
@@ -35,33 +37,8 @@ class NodeInfo extends Restful
             Activity::class,
             ['action:IN' => ['Create']]
         );
-        // active month
-        $c = $this->modx->newQuery(Activity::class);
-        $c->where(
-            [
-                'actor:>' => 0,
-                'createdon:>' => strtotime('-1 month'),
-            ]
-        );
-        $c->groupby('actor');
-
-        $activeMonth = $this->modx->getCount(
-            Activity::class,
-            $c
-        );
-        // active half year
-        $c = $this->modx->newQuery(Activity::class);
-        $c->where(
-            [
-                'actor:>' => 0,
-                'createdon:>' => strtotime('-6 month'),
-            ]
-        );
-        $c->groupby('actor');
-        $activeHalfyear =  $this->modx->getCount(
-            Activity::class,
-            $c
-        );
+        $activeMonth = $this->countActiveActors(strtotime('-1 month'));
+        $activeHalfyear = $this->countActiveActors(strtotime('-6 month'));
         $nodeInfo = [
             "version" => "2.0",
             "software" => [
@@ -90,6 +67,21 @@ class NodeInfo extends Restful
             ]
         ];
         return $this->respondWithItem($request, $nodeInfo);
+    }
+
+    private function countActiveActors(int $since): int
+    {
+        $c = $this->modx->newQuery(Activity::class);
+        $c->where(
+            [
+                'actor:>' => 0,
+                'createdon:>' => $since,
+            ]
+        );
+        $c->select('COUNT(DISTINCT actor)');
+        $c->prepare();
+        $c->stmt->execute();
+        return (int) $c->stmt->fetchColumn();
     }
 
 }

@@ -16,7 +16,6 @@ use MatDave\ActivityPub\Api\Controllers\WebFinger\Subscribe;
 use Slim\App;
 use Slim\Routing\RouteCollectorProxy;
 use MatDave\ActivityPub\Api\Middleware\Restful;
-use MatDave\ActivityPub\Api\Middleware\Secure;
 
 return new class {
     const PARAMS = '{params:.*}';

@@ -61,14 +61,14 @@ class Outbox extends Restful
                 "totalItems" => $total,
                 "partOf" => $owner . "/outbox",
             ];
-            if ($total < ($limit * $params['page'])) {
+            if ($total > ($limit * $params['page'])) {
                 $response['next'] = $owner . "/outbox?page=" . ($params['page'] + 1);
             }
             if ($params['page'] > 1) {
                 $response['prev'] = $owner . "/outbox?page=" . ($params['page'] - 1);
             }
             $response['orderedItems'] = [];
-            $c->sortby('createdon', 'ASC');
+            $c->sortby('createdon', 'DESC');
             $c->limit($limit, $limit * ($params['page'] - 1));
             $collection = $this->modx->getIterator(Activity::class, $c);
             foreach ($collection as $activity) {

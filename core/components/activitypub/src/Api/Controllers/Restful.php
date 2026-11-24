@@ -31,6 +31,9 @@ abstract class Restful implements RequestHandlerInterface
 
     protected $cacheResponse = true;
 
+    /** @var string */
+    protected $contentType = 'application/activity+json';
+
     public function __construct(modX $modx, \DI\FactoryInterface $factoryInterface, Configuration $config)
     {
         $this->factoryInterface = $factoryInterface;
@@ -170,7 +173,7 @@ abstract class Restful implements RequestHandlerInterface
             ->withHeader('Pragma', 'no-cache');
         }
         return $response
-            ->withHeader('Content-Type', 'application/json;charset=utf-8');
+            ->withHeader('Content-Type', $this->contentType . ';charset=utf-8');
     }
 
     protected function idOrAlias(ServerRequestInterface $request): array

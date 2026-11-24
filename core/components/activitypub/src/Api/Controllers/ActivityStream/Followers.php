@@ -44,11 +44,11 @@ class Followers extends Restful
                 "totalItems" => $total,
                 "partOf" => $owner . "/followers",
             ];
-            if ($total < ($limit * $params['page'])) {
-                $response['next'] = $owner . "/following?page=" . ($params['page'] + 1);
+            if ($total > ($limit * $params['page'])) {
+                $response['next'] = $owner . "/followers?page=" . ($params['page'] + 1);
             }
             if ($params['page'] > 1) {
-                $response['prev'] = $owner . "/following?page=" . ($params['page'] - 1);
+                $response['prev'] = $owner . "/followers?page=" . ($params['page'] - 1);
             }
             $response['orderedItems'] = [];
             $c->sortby('createdon', 'ASC');

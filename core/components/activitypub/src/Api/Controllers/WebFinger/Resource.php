@@ -10,6 +10,8 @@ use Psr\Http\Message\ServerRequestInterface;
 
 class Resource extends Restful
 {
+    protected $contentType = 'application/jrd+json';
+
     public function get(ServerRequestInterface $request): ResponseInterface
     {
         $basePath = rtrim($this->modx->config['site_url'], '/');

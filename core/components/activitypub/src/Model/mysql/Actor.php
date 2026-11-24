@@ -184,7 +184,7 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
         array (
             'User' => 
             array (
-                'class' => 'APUser',
+                'class' => 'Actor',
                 'local' => 'user',
                 'foreign' => 'id',
                 'cardinality' => 'one',

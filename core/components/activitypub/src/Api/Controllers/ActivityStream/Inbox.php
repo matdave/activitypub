@@ -2,7 +2,6 @@
 
 namespace MatDave\ActivityPub\Api\Controllers\ActivityStream;
 
-use ActivityPhp\Server;
 use JsonException;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Controllers\Restful;
@@ -13,7 +12,6 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
-use function Aws\default_user_agent;
 
 class Inbox extends Restful
 {
@@ -73,7 +71,7 @@ class Inbox extends Restful
         if ($verified) {
             switch ($type) {
                 case 'Follow':
-                    $this->handleFollow($actor, $object);
+                    $verified = $this->handleFollow($request, $actor, $object);
                     break;
                 case 'Undo':
                     $this->handleUndo($actor, $object);
@@ -130,9 +128,32 @@ class Inbox extends Restful
         return $this->respondWithItem($request, $response);
     }
 
-    private function handleFollow(string $actor, string $object)
+    private function handleFollow(ServerRequestInterface $request, string $actor, string $object)
     {
-        $nodeActor = $this->modx->getObject(Actor::class, []);
+        $username = $request->getAttribute('alias');
+        if (empty($username)) {
+            // fall back to a local actor reference in the activity object
+            $host = parse_url($object, PHP_URL_HOST);
+            if (empty($host)) {
+                $username = $object;
+            } elseif (
+                $host === parse_url(rtrim($this->modx->config['site_url'], '/'), PHP_URL_HOST) &&
+                preg_match('~/users/([\w\-]+)$~', $object, $matches)
+            ) {
+                $username = $matches[1];
+            }
+        }
+        if (empty($username)) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "Follow activity does not reference a local actor: " . $object);
+            return false;
+        }
+        $nodeActor = $this->modx->getObject(\MatDave\ActivityPub\Model\Actor::class, ['username' => $username]);
+        if (!$nodeActor) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "Follow activity for unknown local actor: " . $username);
+            return false;
+        }
+        // follower persistence and the Accept reply land in Phase 3
+        return true;
     }
 
     private function handleUndo(string $actor, string $object)
