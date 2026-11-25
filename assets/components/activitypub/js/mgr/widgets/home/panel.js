@@ -12,6 +12,7 @@ activitypub.panel.Home = function (config) {
             },
             {
                 xtype: 'modx-tabs',
+                cls: 'activitypub-manager-tabs',
                 defaults: {
                     border: false,
                     autoHeight: true
@@ -30,7 +31,37 @@ activitypub.panel.Home = function (config) {
                             },
                             {
                                 xtype: 'activitypub-grid-actor',
-                                cls: 'main-wrapper',
+                                cls: 'main-wrapper activitypub-manager-grid',
+                                preventRender: true
+                            }
+                        ]
+                    },
+                    {
+                        title: _('activitypub.manage.follower'),
+                        layout: 'form',
+                        items: [
+                            {
+                                html: _('activitypub.manage.follower_desc'),
+                                cls: 'panel-desc'
+                            },
+                            {
+                                xtype: 'activitypub-grid-follower',
+                                cls: 'main-wrapper activitypub-manager-grid',
+                                preventRender: true
+                            }
+                        ]
+                    },
+                    {
+                        title: _('activitypub.manage.inbound'),
+                        layout: 'form',
+                        items: [
+                            {
+                                html: _('activitypub.manage.inbound_desc'),
+                                cls: 'panel-desc'
+                            },
+                            {
+                                xtype: 'activitypub-grid-inbound',
+                                cls: 'main-wrapper activitypub-manager-grid',
                                 preventRender: true
                             }
                         ]
@@ -45,17 +76,17 @@ activitypub.panel.Home = function (config) {
                             },
                             {
                                 xtype: 'activitypub-grid-activity',
-                                cls: 'main-wrapper',
+                                cls: 'main-wrapper activitypub-manager-grid',
                                 preventRender: true
                             }
                         ]
-                    },
+                    }
                 ]
             }
         ]
     });
     activitypub.panel.Home.superclass.constructor.call(this, config);
-}
+};
 
 Ext.extend(activitypub.panel.Home, MODx.Panel);
 Ext.reg('activitypub-panel-home', activitypub.panel.Home);

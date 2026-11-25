@@ -14,6 +14,7 @@ $xpdo_meta_map = array (
             0 => 'MatDave\\ActivityPub\\Model\\Actor',
             1 => 'MatDave\\ActivityPub\\Model\\Activity',
             2 => 'MatDave\\ActivityPub\\Model\\Follower',
+            3 => 'MatDave\\ActivityPub\\Model\\Inbound',
         ),
     ),
 );

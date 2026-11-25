@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Monolog\Logger;
+use MatDave\ActivityPub\Service;
 
 return static function (string $appEnv) {
     $settings = [
@@ -11,7 +12,13 @@ return static function (string $appEnv) {
         'display_error_details' => false,
         'log_errors' => true,
         'base_path_app' => '',
-        'base_path_manage' => '/activitypub',
+        // The Slim app boots before MODX, so it cannot read the
+        // activitypub.base_path system setting; it mirrors that setting via
+        // ACTIVITYPUB_BASE_PATH (or base_path_manage in local.php). Keep the
+        // values in sync: the plugin and Service::ownerUri() read the setting.
+        'base_path_manage' => Service::normalizeBasePath(
+            $_ENV['ACTIVITYPUB_BASE_PATH'] ?? $_SERVER['ACTIVITYPUB_BASE_PATH'] ?? null
+        ),
         'logger' => [
             'name' => 'api',
             'path' => dirname(__FILE__, 2) . '/var/log/app.log',
@@ -23,6 +30,8 @@ return static function (string $appEnv) {
         $localSettings = require __DIR__ . '/local.php';
         $settings = array_merge($settings, $localSettings);
     }
+    // a local.php override is normalized like the setting too
+    $settings['base_path_manage'] = Service::normalizeBasePath($settings['base_path_manage']);
 
     if ($settings['app_env'] === 'DEVELOPMENT' || $settings['app_env'] === 'TEST') {
         $settings['di_compilation_path'] = '';

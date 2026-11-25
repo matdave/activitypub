@@ -2,11 +2,18 @@
 
 namespace MatDave\ActivityPub\Api\Controllers\ActivityStream;
 
-use JsonException;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
+use MatDave\ActivityPub\Model\Activity;
+use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Model\Follower;
+use MatDave\ActivityPub\Model\Inbound;
+use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\Blocklist;
+use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\Signatures\MessageVerifier;
+use MatDave\ActivityPub\Utils\TargetResolver;
 use MODX\Revolution\modX;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
@@ -20,6 +27,11 @@ class Inbox extends Restful
     protected $client;
     /** @var RequestFactoryInterface  */
     protected $requestFactory;
+    /** Activity types with a side effect, answered with 202 when handled */
+    private const SIDE_EFFECT_TYPES = ['Follow', 'Undo', 'Create', 'Like', 'Announce', 'Delete'];
+    private ?Delivery $delivery = null;
+    private ?TargetResolver $resolver = null;
+    private ?Blocklist $blocklist = null;
     public function __construct(
         modX $modx,
         \DI\FactoryInterface $factoryInterface,
@@ -34,15 +46,21 @@ class Inbox extends Restful
     }
 
     /**
+     * Accept a delivered activity. Every POST must carry a verifiable HTTP
+     * signature made with a key owned by the activity's actor; unverified,
+     * unverifiable or spoofed deliveries are rejected with 401/403.
+     *
      * @param ServerRequestInterface $request
      *
      * @return ResponseInterface
      * @throws RestfulException
-     * @throws JsonException
      */
     public function post(ServerRequestInterface $request): ResponseInterface
     {
         $data = $request->getParsedBody();
+        if (!is_array($data)) {
+            $data = [];
+        }
         $type = $data['type'] ?? null;
         $actor = $data['actor'] ?? null;
         $object = $data['object'] ?? null;
@@ -54,36 +72,64 @@ class Inbox extends Restful
                 throw RestfulException::badRequest(['error' => 'Object not found']);
             }
         }
-        $verified = false;
-        if ($type && $actor) {
-            $verifier = new MessageVerifier();
-            $keyId = $verifier->getKeyId($request);
-            if (empty($keyId)) {
-                throw RestfulException::badRequest(['error' => 'Key not found']);
-            }
-            $publicKeyPem = $verifier->getPublicKeyPem($this->requestFactory, $this->client, $keyId);
-            if (empty($publicKeyPem)) {
-                throw RestfulException::badRequest(['error' => 'Public key not found']);
-            }
-            $verified = $verifier->verify($request, $publicKeyPem);
+
+        // a blocked host never reaches the signature machinery
+        $activityActorUri = $this->normalizeUri($actor);
+        if ($activityActorUri !== null && $this->getBlocklist()->isBlocked($activityActorUri)) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: inbox refusing an activity from blocked actor ' . $activityActorUri . '.');
+            return $this->errorResponse($request, RestfulException::forbidden(['error' => 'Blocked', 'success' => false]));
         }
 
-        if ($verified) {
-            switch ($type) {
-                case 'Follow':
-                    $verified = $this->handleFollow($request, $actor, $object);
-                    break;
-                case 'Undo':
-                    $this->handleUndo($actor, $object);
-                    break;
-                default:
-                    $this->modx->log(1, "unhandled type: " . $type . " - " . $object);
-                    $verified = false;
-            }
+        $verifier = new MessageVerifier($this->modx);
+        $keyId = $verifier->getKeyId($request);
+        if ($keyId === '') {
+            return $this->errorResponse($request, RestfulException::unauthorized(['error' => 'Signature missing', 'success' => false]));
         }
-        return $this->respondWithItem($request, ['success' => $verified]);
+        $key = $verifier->fetchKey($this->requestFactory, $this->client, $keyId);
+        if ($key === null) {
+            return $this->errorResponse($request, RestfulException::unauthorized(['error' => 'Public key not found', 'success' => false]));
+        }
+        if (!$verifier->verify($request, $key['pem'])) {
+            return $this->errorResponse($request, RestfulException::unauthorized(['error' => 'Signature verification failed', 'success' => false]));
+        }
+        // the signing key must belong to the acting actor, not just to anyone with a key
+        $activityActor = $this->normalizeUri($actor);
+        if ($activityActor !== null && $key['owner'] !== null && $key['owner'] !== $activityActor) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: request signed with the key of {$key['owner']} but claims actor {$activityActor}, rejecting.");
+            return $this->errorResponse($request, RestfulException::forbidden(['error' => 'Actor does not own the signing key', 'success' => false]));
+        }
+
+        $handled = false;
+        switch ($type) {
+            case 'Follow':
+                $handled = $this->handleFollow($request, $actor, $object);
+                break;
+            case 'Undo':
+                $handled = $this->handleUndo($actor, $object);
+                break;
+            case 'Create':
+            case 'Like':
+            case 'Announce':
+                $handled = $this->storeInbound($type, $data, $object, $this->payloadOf($request));
+                break;
+            case 'Delete':
+                $handled = $this->handleDelete($actor, $object);
+                break;
+            default:
+                $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub: inbox received an unhandled activity type ' . (is_string($type) ? $type : 'unknown') . ', ignoring.');
+        }
+
+        if ($handled && is_string($type) && in_array($type, self::SIDE_EFFECT_TYPES, true)) {
+            return $this->respondWithItem($request, ['success' => true])->withStatus(202);
+        }
+        return $this->respondWithItem($request, ['success' => $handled]);
     }
-    
+
+    /**
+     * The stored inbound activities: an actor's inbox lists the activities
+     * that landed on the actor's own posts plus those addressed to the actor
+     * itself, the shared inbox lists everything. Newest first.
+     */
     public function get(ServerRequestInterface $request): ResponseInterface
     {
         $defaultParams = [
@@ -96,26 +142,48 @@ class Inbox extends Restful
         $basePath = rtrim($this->modx->config['site_url'], '/');
         $apiPath = $basePath . $this->config->get('base_path_manage', '/activitypub');
 
+        $actor = null;
+        $owner = $apiPath;
         if ($request->getAttribute('alias')) {
-            $condition = ['username' => $request->getAttribute('alias')];
-            $actor = $this->modx->getObject(\MatDave\ActivityPub\Model\Actor::class, $condition);
+            $actor = $this->modx->getObject(Actor::class, ['username' => $request->getAttribute('alias')]);
             if (!$actor) {
                 throw RestfulException::notFound();
             }
             $owner = $apiPath . '/users/' . $actor->get('username');
-        } else {
-            $owner = $apiPath;
         }
-        $total = 0;
+        $c = $this->modx->newQuery(Inbound::class);
+        if ($actor) {
+            $resourceIds = $this->ownedResourceIds($actor);
+            if ($resourceIds === []) {
+                $c->where(['target' => $owner]);
+            } else {
+                $c->where(['resource:IN' => $resourceIds]);
+                $c->orCondition(['target' => $owner]);
+            }
+        }
+        $total = $this->modx->getCount(Inbound::class, $c);
         if ($params['page'] > 0) {
+            $limit = 10;
             $response = [
                 "@context" => "https://www.w3.org/ns/activitystreams",
-                "id" => $owner . "/inbox?page=1",
+                "id" => $owner . "/inbox?page=" . $params['page'],
                 "type" => "OrderedCollectionPage",
                 "totalItems" => $total,
                 "partOf" => $owner . "/inbox",
-                "orderedItems" => []
             ];
+            if ($total > ($limit * $params['page'])) {
+                $response['next'] = $owner . "/inbox?page=" . ($params['page'] + 1);
+            }
+            if ($params['page'] > 1) {
+                $response['prev'] = $owner . "/inbox?page=" . ($params['page'] - 1);
+            }
+            $response['orderedItems'] = [];
+            $c->sortby('createdon', 'DESC');
+            $c->limit($limit, $limit * ($params['page'] - 1));
+            $collection = $this->modx->getIterator(Inbound::class, $c);
+            foreach ($collection as $inbound) {
+                $response['orderedItems'][] = $this->inboundItem($inbound);
+            }
         } else {
             $response = [
                 "@context" => "https://www.w3.org/ns/activitystreams",
@@ -128,36 +196,534 @@ class Inbox extends Restful
         return $this->respondWithItem($request, $response);
     }
 
-    private function handleFollow(ServerRequestInterface $request, string $actor, string $object)
+    /**
+     * Store a Create/Like/Announce with its resolved local target. A
+     * redelivery of the same activity (same remoteid, or same
+     * actor+type+target when no remoteid) is skipped silently.
+     *
+     * @param string|array $object the activity object
+     */
+    private function storeInbound(string $type, array $activity, $object, string $payload): bool
     {
-        $username = $request->getAttribute('alias');
-        if (empty($username)) {
-            // fall back to a local actor reference in the activity object
-            $host = parse_url($object, PHP_URL_HOST);
-            if (empty($host)) {
-                $username = $object;
-            } elseif (
-                $host === parse_url(rtrim($this->modx->config['site_url'], '/'), PHP_URL_HOST) &&
-                preg_match('~/users/([\w\-]+)$~', $object, $matches)
-            ) {
-                $username = $matches[1];
-            }
-        }
-        if (empty($username)) {
-            $this->modx->log(modX::LOG_LEVEL_WARN, "Follow activity does not reference a local actor: " . $object);
+        $actorUri = $this->normalizeUri($activity['actor'] ?? null);
+        if ($actorUri === null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: {$type} activity without a usable actor, ignoring.");
             return false;
         }
-        $nodeActor = $this->modx->getObject(\MatDave\ActivityPub\Model\Actor::class, ['username' => $username]);
+        $remoteId = $this->normalizeUri($activity['id'] ?? null);
+        [$target, $resourceId] = $this->inboundTarget($type, $object);
+
+        if ($this->findInbound($actorUri, $remoteId, $type, $target) !== null) {
+            return true;
+        }
+
+        $inbound = $this->modx->newObject(Inbound::class);
+        $inbound->set('actor', $actorUri);
+        $inbound->set('type', $type);
+        $inbound->set('remoteid', $remoteId);
+        $inbound->set('target', $target);
+        $inbound->set('resource', $resourceId);
+        $inbound->set('payload', $payload);
+        $inbound->set('createdon', time());
+        if (!$inbound->save()) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: failed to store the inbound {$type} from {$actorUri}.");
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * The URI an activity targets and the local resource it resolves to.
+     * Like/Announce target their object; a Create targets the object it
+     * creates (falling back to the parent it replies to) and its resource is
+     * the local post the reply answers, when any.
+     *
+     * @return array{0:?string,1:?int} target URI, resolved local resource id
+     */
+    private function inboundTarget(string $type, $object): array
+    {
+        $objectId = $this->normalizeUri($object);
+        $inReplyTo = is_array($object) ? $this->normalizeUri($object['inReplyTo'] ?? null) : null;
+        if ($type === 'Create') {
+            [$target] = $this->resolveTarget($objectId ?? $inReplyTo);
+            [, $resource] = $this->resolveTarget($inReplyTo);
+            if ($resource === null) {
+                [, $resource] = $this->resolveTarget($objectId);
+            }
+            return [$target, $resource];
+        }
+        return $this->resolveTarget($objectId);
+    }
+
+    /**
+     * The local post an inbound URI points at: its canonical URI and the
+     * resource it belongs to. An URI that points at something else is kept
+     * as it is.
+     *
+     * @return array{0:?string,1:?int} canonical target URI, local resource id
+     */
+    private function resolveTarget(?string $uri): array
+    {
+        if ($uri === null) {
+            return [null, null];
+        }
+        $resolved = $this->getResolver()->resolve($uri);
+        if ($resolved === null) {
+            return [$uri, null];
+        }
+        return [
+            $resolved['uri'],
+            ((int)$resolved['activity']->get('resource')) ?: null,
+        ];
+    }
+
+    /**
+     * The canonical URI of the local post an inbound URI points at, or the
+     * URI itself when it points at something else. A remote that interacted
+     * with an alias of the post (its activity URI, the MODX permalink) must
+     * not open a second target for the same post.
+     */
+    private function canonicalTarget(?string $uri): ?string
+    {
+        if ($uri === null) {
+            return null;
+        }
+        return $this->getResolver()->canonicalUri($uri) ?? $uri;
+    }
+
+    /**
+     * A previously stored copy of this activity, if any: matched by its
+     * remote id when the sender provided one, else by actor+type+target.
+     */
+    private function findInbound(string $actorUri, ?string $remoteId, string $type, ?string $target): ?Inbound
+    {
+        if ($remoteId !== null) {
+            $existing = $this->modx->getObject(Inbound::class, ['actor' => $actorUri, 'remoteid' => $remoteId]);
+            if ($existing !== null) {
+                return $existing;
+            }
+        }
+        if ($target !== null) {
+            return $this->modx->getObject(Inbound::class, ['actor' => $actorUri, 'type' => $type, 'target' => $target]);
+        }
+        return null;
+    }
+
+    /**
+     * Remove the stored Like/Announce an Undo retracts. The original is
+     * matched by its remote id when the undo carries one, else by
+     * actor+type+target. False means nothing matched, which reads as an
+     * unhandled undo.
+     *
+     * @param string|null $type the undone type when the undo embeds its object, else null
+     * @param string|array $object the undo object
+     */
+    private function removeInboundLikeOrAnnounce(string $actorUri, ?string $type, $object): bool
+    {
+        $types = $type !== null ? [$type] : ['Like', 'Announce'];
+        if (is_array($object)) {
+            $byRemoteId = $this->normalizeUri($object['id'] ?? null);
+            $byTarget = $this->normalizeUri($object['object'] ?? null);
+        } else {
+            // the undo object URI is either the original activity id or its target
+            $byRemoteId = is_string($object) && $object !== '' ? $object : null;
+            $byTarget = $byRemoteId;
+        }
+        // the stored target is the canonical URI of the post
+        $byTarget = $this->canonicalTarget($byTarget);
+
+        $row = null;
+        if ($byRemoteId !== null) {
+            $row = $this->modx->getObject(Inbound::class, ['actor' => $actorUri, 'remoteid' => $byRemoteId]);
+        }
+        if ($row === null && $byTarget !== null) {
+            foreach ($types as $candidateType) {
+                $row = $this->modx->getObject(Inbound::class, ['actor' => $actorUri, 'type' => $candidateType, 'target' => $byTarget]);
+                if ($row !== null) {
+                    break;
+                }
+            }
+        }
+        if ($row === null) {
+            return false;
+        }
+        $row->remove();
+        return true;
+    }
+
+    /**
+     * Store the follower and reply with a signed Accept. Runs only after
+     * post() verified the request signature.
+     *
+     * @param string|array $actor the Follow actor, a URI string or object with id
+     * @param string|array $object the Follow object, the local actor URI or an embedded object
+     */
+    private function handleFollow(ServerRequestInterface $request, $actor, $object): bool
+    {
+        $followerUri = $this->normalizeUri($actor);
+        if ($followerUri === null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: follow activity without a usable actor, ignoring.');
+            return false;
+        }
+
+        $username = $request->getAttribute('alias');
+        if (empty($username)) {
+            $username = $this->localUsernameFromUri($this->normalizeUri($object));
+        }
+        if (empty($username)) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "Follow activity does not reference a local actor: " . ($this->normalizeUri($object) ?? ''));
+            return false;
+        }
+        $nodeActor = $this->modx->getObject(Actor::class, ['username' => $username]);
         if (!$nodeActor) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "Follow activity for unknown local actor: " . $username);
             return false;
         }
-        // follower persistence and the Accept reply land in Phase 3
+
+        $remote = $this->getDelivery()->fetchActor($followerUri);
+        if ($remote === null) {
+            return false;
+        }
+        // cheap anti-spoof: the document at the claimed URI must claim the same id
+        if ($this->normalizeUri($remote['id'] ?? null) !== $followerUri) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: follow actor ' . $followerUri . ' does not match the fetched remote actor document, ignoring.');
+            return false;
+        }
+
+        $follower = $this->modx->getObject(Follower::class, ['actor' => $nodeActor->get('id'), 'user' => $followerUri]);
+        if (!$follower) {
+            $follower = $this->modx->newObject(Follower::class);
+            $follower->set('actor', $nodeActor->get('id'));
+            $follower->set('user', $followerUri);
+            $follower->set('approved', (int)!$nodeActor->get('manuallyApprovesFollowers'));
+            $follower->set('createdon', time());
+            if (!$follower->save()) {
+                $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to store the follow of ' . $followerUri . ' on ' . $username . '.');
+                return false;
+            }
+        }
+
+        $owner = $this->ownerUri($nodeActor);
+        $accept = [
+            '@context' => ActivityBuilder::CONTEXT,
+            'id' => $owner . '#accepts/followers/' . md5($followerUri),
+            'type' => 'Accept',
+            'actor' => $owner,
+            'object' => [
+                'type' => 'Follow',
+                'actor' => $followerUri,
+                'object' => $owner,
+            ],
+            'to' => [$followerUri],
+        ];
+        $inbox = $remote['inbox'] ?? null;
+        if (!is_string($inbox) || $inbox === '') {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: remote actor ' . $followerUri . ' exposes no inbox, Accept not sent.');
+            return true;
+        }
+        try {
+            $result = $this->getDelivery()->deliverToInbox($inbox, $accept, $nodeActor);
+            if (empty($result['ok'])) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: Accept for ' . $followerUri . ' was not accepted by ' . $inbox . ': ' . ($result['error'] ?? 'unknown error'));
+            }
+        } catch (\Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to send the Accept to ' . $inbox . ': ' . $e->getMessage());
+        }
         return true;
     }
 
-    private function handleUndo(string $actor, string $object)
+    /**
+     * Apply an undo: an undone Follow removes the follower, an undone
+     * Like/Announce removes the stored inbound row. Runs only after post()
+     * verified the request signature.
+     *
+     * @param string|array $actor the Undo actor, a URI string or object with id
+     * @param string|array|null $object the Undo object, the original Follow/Like/Announce or the local actor URI
+     */
+    private function handleUndo($actor, $object): bool
     {
+        $followerUri = $this->normalizeUri($actor);
+        if ($followerUri === null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: undo activity without a usable actor, ignoring.');
+            return false;
+        }
 
+        $follow = null;
+        if (is_array($object)) {
+            $type = $object['type'] ?? null;
+            if ($type === 'Like' || $type === 'Announce') {
+                if ($this->removeInboundLikeOrAnnounce($followerUri, $type, $object)) {
+                    return true;
+                }
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unhandled undo type ' . $type . ' from ' . $followerUri . ', ignoring.');
+                return false;
+            }
+            if ($type !== 'Follow') {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unhandled undo type ' . (is_string($type) ? $type : 'unknown') . ' from ' . $followerUri . ', ignoring.');
+                return false;
+            }
+            // never remove another actor's follow
+            $followActor = $this->normalizeUri($object['actor'] ?? null);
+            if ($followActor !== null && $followActor !== $followerUri) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: undo actor ' . $followerUri . ' does not match the undone follow actor ' . $followActor . ', ignoring.');
+                return false;
+            }
+            $follow = $object;
+        }
+
+        $localUsername = $this->localUsernameFromUri(
+            $this->normalizeUri($follow !== null ? ($follow['object'] ?? null) : $object)
+        );
+        if ($localUsername === null) {
+            // a remote object URI can still undo a Like/Announce we stored
+            if (!$this->removeInboundLikeOrAnnounce($followerUri, null, $object)) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: undo does not reference a local actor: ' . (is_string($object) ? $object : ''));
+                return false;
+            }
+            return true;
+        }
+        $nodeActor = $this->modx->getObject(Actor::class, ['username' => $localUsername]);
+        if (!$nodeActor) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: undo for unknown local actor: ' . $localUsername);
+            return false;
+        }
+        $follower = $this->modx->getObject(Follower::class, ['actor' => $nodeActor->get('id'), 'user' => $followerUri]);
+        if (!$follower) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: undo for an unknown follower ' . $followerUri . ', nothing to remove.');
+            return true;
+        }
+        $follower->remove();
+        return true;
+    }
+
+    /**
+     * Apply a delete: a deleted remote actor removes their follower and
+     * inbound rows (never the local actor), a retracted remote post removes
+     * the stored copies of it. Runs only after post() verified the request
+     * signature.
+     *
+     * @param string|array $actor the Delete actor, a URI string or object with id
+     * @param string|array $object the deleted actor or post, a URI string or object with id
+     */
+    private function handleDelete($actor, $object): bool
+    {
+        $actorUri = $this->normalizeUri($actor);
+        if ($actorUri === null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: delete activity without a usable actor, ignoring.');
+            return false;
+        }
+        $objectUri = $this->normalizeUri($object);
+        if ($objectUri === null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: delete activity without a usable object, ignoring.');
+            return false;
+        }
+
+        if ($this->looksLikeActor($objectUri) || $this->isKnownRemoteActor($objectUri)) {
+            return $this->removeRemoteActor($actorUri, $objectUri);
+        }
+        return $this->removeRetractedInbound($actorUri, $objectUri);
+    }
+
+    /**
+     * Remove everything stored for a remote actor that deleted itself. Only
+     * the actor's own delete is honored, and the local actor is never touched.
+     */
+    private function removeRemoteActor(string $actorUri, string $removedUri): bool
+    {
+        if ($actorUri !== $removedUri) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: actor {$actorUri} cannot delete the account of {$removedUri}, ignoring.");
+            return false;
+        }
+        foreach ($this->modx->getIterator(Follower::class, ['user' => $removedUri]) as $follower) {
+            $follower->remove();
+        }
+        foreach ($this->modx->getIterator(Inbound::class, ['actor' => $removedUri]) as $inbound) {
+            $inbound->remove();
+        }
+        return true;
+    }
+
+    /**
+     * Remove our stored copies of a retracted remote object. Rows are matched
+     * against the deleting actor so a verified sender can only retract what
+     * they sent.
+     */
+    private function removeRetractedInbound(string $actorUri, string $objectUri): bool
+    {
+        $stale = [];
+        foreach (['target' => $objectUri, 'remoteid' => $objectUri] as $column => $value) {
+            foreach ($this->modx->getIterator(Inbound::class, ['actor' => $actorUri, $column => $value]) as $inbound) {
+                $stale[(string)$inbound->get('id')] ??= $inbound;
+            }
+        }
+        foreach ($stale as $inbound) {
+            $inbound->remove();
+        }
+        return true;
+    }
+
+    /**
+     * Does a remote URI address an actor rather than a post? Common actor
+     * paths end in /users|accounts|profile|author/{name} or /@{name}.
+     */
+    private function looksLikeActor(string $uri): bool
+    {
+        $path = parse_url($uri, PHP_URL_PATH) ?? '';
+        return (bool)preg_match('~/(?:users|accounts|profile|author)/[^/]+$~', $path)
+            || (bool)preg_match('~/@[^/]+$~', $path);
+    }
+
+    /**
+     * A URI we already store rows for as an actor id.
+     */
+    private function isKnownRemoteActor(string $uri): bool
+    {
+        if ($this->modx->getCount(Follower::class, ['user' => $uri]) > 0) {
+            return true;
+        }
+        return $this->modx->getCount(Inbound::class, ['actor' => $uri]) > 0;
+    }
+
+    /**
+     * Ids of the resources this actor has activities for.
+     *
+     * @return int[]
+     */
+    private function ownedResourceIds(Actor $actor): array
+    {
+        $ids = [];
+        try {
+            foreach ($this->modx->getIterator(Activity::class, ['actor' => $actor->get('id')]) as $activity) {
+                $resourceId = (int)$activity->get('resource');
+                if ($resourceId > 0) {
+                    $ids[$resourceId] = $resourceId;
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to read the activities of actor ' . $actor->get('username') . ': ' . $e->getMessage());
+        }
+        return array_values($ids);
+    }
+
+    /**
+     * Compact activity JSON for a stored row: the essentials from the stored
+     * payload, falling back to the row columns when the payload is unusable.
+     *
+     * @return array
+     */
+    private function inboundItem(Inbound $inbound): array
+    {
+        $payloadJson = (string)$inbound->get('payload');
+        $payload = json_decode($payloadJson, true);
+        if (!is_array($payload)) {
+            if ($payloadJson !== '') {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: stored inbound payload ' . ($inbound->get('remoteid') ?: '#' . $inbound->get('id')) . ' does not decode.');
+            }
+            $payload = [];
+        }
+        $object = $payload['object'] ?? $inbound->get('target');
+        if (is_array($object)) {
+            $minimal = [];
+            foreach (['id', 'type'] as $key) {
+                if (isset($object[$key])) {
+                    $minimal[$key] = $object[$key];
+                }
+            }
+            $object = $minimal ?: null;
+        }
+        return [
+            'id' => $payload['id'] ?? $inbound->get('remoteid'),
+            'type' => $payload['type'] ?? $inbound->get('type'),
+            'actor' => $payload['actor'] ?? $inbound->get('actor'),
+            'object' => $object,
+        ];
+    }
+
+    /**
+     * The JSON exactly as it was received, for the payload column.
+     */
+    private function payloadOf(ServerRequestInterface $request): string
+    {
+        return trim((string)$request->getBody());
+    }
+
+    /**
+     * Render an auth failure inline with the factory's body and status,
+     * keeping the {success: false} shape the inbox clients expect instead of
+     * the error middleware's rendering.
+     */
+    private function errorResponse(ServerRequestInterface $request, RestfulException $exception): ResponseInterface
+    {
+        return $this->respond($request, $exception->getBody())
+            ->withStatus($exception->getStatusCode())
+            ->withHeader('Content-Type', 'application/json;charset=utf-8');
+    }
+
+    /**
+     * A URI string or an object carrying an id, else null.
+     */
+    private function normalizeUri(mixed $value): ?string
+    {
+        if (is_string($value) && $value !== '') {
+            return $value;
+        }
+        if (is_array($value)) {
+            $id = $value['id'] ?? null;
+            if (is_string($id) && $id !== '') {
+                return $id;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The username of a local actor URI, or a bare alias, else null.
+     */
+    private function localUsernameFromUri(?string $uri): ?string
+    {
+        if ($uri === null || $uri === '') {
+            return null;
+        }
+        $host = parse_url($uri, PHP_URL_HOST);
+        if (empty($host)) {
+            // route alias fallback
+            return $uri;
+        }
+        $siteHost = parse_url(rtrim($this->modx->config['site_url'] ?? '', '/'), PHP_URL_HOST);
+        if (
+            $host === $siteHost &&
+            preg_match('~/users/([\w\-]+)$~', $uri, $matches)
+        ) {
+            return $matches[1];
+        }
+        return null;
+    }
+
+    /**
+     * Keep in sync with base_path_manage in core/components/activitypub/config/settings.php
+     */
+    private function ownerUri(Actor $actor): string
+    {
+        $basePath = rtrim($this->modx->config['site_url'] ?? '', '/')
+            . $this->config->get('base_path_manage', '/activitypub');
+        return $basePath . '/users/' . $actor->get('username');
+    }
+
+    private function getResolver(): TargetResolver
+    {
+        return $this->resolver ??= new TargetResolver(
+            $this->modx,
+            $this->config->get('base_path_manage', '/activitypub')
+        );
+    }
+
+    private function getBlocklist(): Blocklist
+    {
+        return $this->blocklist ??= new Blocklist($this->modx);
+    }
+
+    private function getDelivery(): Delivery
+    {
+        return $this->delivery ??= new Delivery($this->modx, $this->client);
     }
 }

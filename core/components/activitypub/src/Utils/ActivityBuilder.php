@@ -1,0 +1,387 @@
+<?php
+
+namespace MatDave\ActivityPub\Utils;
+
+use MatDave\ActivityPub\Model\Activity;
+use MODX\Revolution\modResource;
+use MODX\Revolution\modX;
+
+/**
+ * Single source of truth for outgoing activity JSON-LD, shared by the
+ * ActivityStream controllers and (from Phase 3b) the delivery pipeline.
+ */
+class ActivityBuilder
+{
+    /** Same @context ActivityStream/Actor.php serves for the actor document */
+    public const CONTEXT = [
+        'https://www.w3.org/ns/activitystreams',
+        [
+            'manuallyApprovesFollowers' => 'as:manuallyApprovesFollowers',
+        ],
+    ];
+
+    public const PUBLIC_AUDIENCE = 'https://www.w3.org/ns/activitystreams#Public';
+
+    public const ACTION_CREATE = 'Create';
+    public const ACTION_UPDATE = 'Update';
+    public const ACTION_DELETE = 'Delete';
+
+    /** Object type stored on Create/Update rows for MODX resources */
+    public const OBJECT_TYPE = 'Note';
+    /** Object type stored on Delete rows; the AP tombstone type */
+    public const TOMBSTONE_TYPE = 'Tombstone';
+
+    /** The collections a published post exposes */
+    public const COLLECTIONS = ['replies', 'likes', 'shares'];
+
+    private modX $modx;
+    private InboundCounts $counts;
+    private ?Mentions $mentions;
+    /** @var array<string, array{replies:int,likes:int,shares:int}> */
+    private array $countCache = [];
+    /** @var array<string, array{id:int, createdon:int}> the row that published a resource, keyed by actor and resource */
+    private array $canonicalIds = [];
+
+    public function __construct(modX $modx, ?InboundCounts $counts = null, ?Mentions $mentions = null)
+    {
+        $this->modx = $modx;
+        $this->counts = $counts ?? new InboundCounts($modx);
+        $this->mentions = $mentions;
+    }
+
+    /**
+     * The canonical URI of a local post.
+     */
+    public static function postUri(string $owner, int|string $activityId): string
+    {
+        return $owner . '/posts/' . $activityId;
+    }
+
+    /**
+     * The canonical URI of the post a row belongs to: the URI of the Create
+     * row that published it. Every later save appends an Update row, and the
+     * object keeps the id of the publication, so a remote server updates the
+     * object it already knows instead of collecting a new one.
+     */
+    public function canonicalUri(Activity $activity, string $owner): string
+    {
+        return self::postUri($owner, $this->canonicalId($activity));
+    }
+
+    /**
+     * The id of the row that published the resource of a row: the earliest
+     * Create row of the same actor. A resource without a Create row (rows
+     * written before the ids were stable) falls back to its earliest row.
+     */
+    public function canonicalId(Activity $activity): int
+    {
+        $resource = (int)$activity->get('resource');
+        $actor = (int)$activity->get('actor');
+        if ($resource <= 0) {
+            return (int)$activity->get('id');
+        }
+        $key = $actor . '|' . $resource;
+        if (!isset($this->canonicalIds[$key])) {
+            $this->loadCanonicalIds([$actor], [$resource]);
+        }
+        return $this->canonicalIds[$key]['id'] ?? (int)$activity->get('id');
+    }
+
+    /**
+     * Load the row that published every given resource, with one query for a
+     * whole page of posts.
+     *
+     * @param Activity[] $activities
+     */
+    public function primeCanonicalIds(array $activities): void
+    {
+        $actors = [];
+        $resources = [];
+        foreach ($activities as $activity) {
+            $resource = (int)$activity->get('resource');
+            if ($resource <= 0) {
+                continue;
+            }
+            $actor = (int)$activity->get('actor');
+            $actors[$actor] = $actor;
+            $resources[$resource] = $resource;
+        }
+        if ($resources === []) {
+            return;
+        }
+        $this->loadCanonicalIds(array_values($actors), array_values($resources));
+    }
+
+    /**
+     * The Create rows of the given resources in one query, plus the earliest
+     * row of the resources that have none.
+     *
+     * @param int[] $actors
+     * @param int[] $resources
+     */
+    private function loadCanonicalIds(array $actors, array $resources): void
+    {
+        $pairs = [];
+        foreach ($actors as $actor) {
+            foreach ($resources as $resource) {
+                if ($resource <= 0) {
+                    continue;
+                }
+                $key = $actor . '|' . $resource;
+                if (isset($this->canonicalIds[$key])) {
+                    continue;
+                }
+                $pairs[$key] = [$actor, $resource];
+            }
+        }
+        if ($pairs === []) {
+            return;
+        }
+        $queryActors = [];
+        $queryResources = [];
+        foreach ($pairs as [$actor, $resource]) {
+            $queryActors[$actor] = $actor;
+            $queryResources[$resource] = $resource;
+        }
+        $queryActors = array_values($queryActors);
+        $queryResources = array_values($queryResources);
+
+        $c = $this->modx->newQuery(Activity::class);
+        $c->where([
+            'action' => self::ACTION_CREATE,
+            'actor:IN' => $queryActors,
+            'resource:IN' => $queryResources,
+        ]);
+        $c->sortby('createdon', 'ASC');
+        $c->sortby('id', 'ASC');
+        foreach ($this->modx->getIterator(Activity::class, $c) as $row) {
+            $this->rememberCanonical((int)$row->get('actor'), (int)$row->get('resource'), $row);
+        }
+
+        // a resource without a Create row falls back to its earliest row
+        $missingActors = [];
+        $missingResources = [];
+        $fallbackKeys = [];
+        foreach ($pairs as $key => [$actor, $resource]) {
+            if (isset($this->canonicalIds[$key])) {
+                continue;
+            }
+            $fallbackKeys[$key] = true;
+            $missingActors[$actor] = $actor;
+            $missingResources[$resource] = $resource;
+        }
+        if ($missingResources === []) {
+            return;
+        }
+        $c = $this->modx->newQuery(Activity::class);
+        $c->where([
+            'actor:IN' => array_values($missingActors),
+            'resource:IN' => array_values($missingResources),
+        ]);
+        $c->sortby('createdon', 'ASC');
+        $c->sortby('id', 'ASC');
+        foreach ($this->modx->getIterator(Activity::class, $c) as $row) {
+            $actor = (int)$row->get('actor');
+            $resource = (int)$row->get('resource');
+            if (!isset($fallbackKeys[$actor . '|' . $resource])) {
+                // another actor's Create row already names the canonical id
+                continue;
+            }
+            $this->rememberCanonical($actor, $resource, $row);
+        }
+    }
+
+    /**
+     * Remember the row that published a resource, the oldest one wins.
+     */
+    private function rememberCanonical(int $actor, int $resource, Activity $row): void
+    {
+        $key = $actor . '|' . $resource;
+        $id = (int)$row->get('id');
+        $createdon = (int)$row->get('createdon');
+        $known = $this->canonicalIds[$key] ?? null;
+        if ($known !== null && ($createdon > $known['createdon'] || ($createdon === $known['createdon'] && $id >= $known['id']))) {
+            return;
+        }
+        $this->canonicalIds[$key] = ['id' => $id, 'createdon' => $createdon];
+    }
+
+    /**
+     * The URI of the activity that published a local post.
+     */
+    public static function activityUri(string $owner, int|string $activityId): string
+    {
+        return self::postUri($owner, $activityId) . '/activity';
+    }
+
+    /**
+     * Build the complete activity JSON-LD for an ap_activity row.
+     * $owner is the actor URI, e.g. https://example.com/activitypub/users/alice
+     */
+    public function buildActivity(Activity $activity, string $owner): array
+    {
+        $activityJson = [
+            '@context' => self::CONTEXT,
+            'id' => self::activityUri($owner, $activity->get('id')),
+            'type' => $activity->get('action'),
+            'actor' => $owner,
+            'published' => $activity->formatTime($activity->get('createdon')),
+            'to' => $this->decodeAudience($activity->get('to'), [self::PUBLIC_AUDIENCE]),
+            'cc' => $this->decodeAudience($activity->get('cc'), [$owner . '/followers']),
+        ];
+
+        if ($activity->get('resource')) {
+            $object = $this->buildObject($activity, $owner);
+            $activityJson['object'] = $object;
+            // mentioned actors join the stored cc without displacing it
+            $mentionTargets = [];
+            foreach (($object['tag'] ?? []) as $tag) {
+                if (is_array($tag) && ($tag['type'] ?? null) === 'Mention' && is_string($tag['href'] ?? null) && $tag['href'] !== '') {
+                    $mentionTargets[] = $tag['href'];
+                }
+            }
+            if ($mentionTargets !== []) {
+                $activityJson['cc'] = array_values(array_unique(array_merge($activityJson['cc'], $mentionTargets)));
+            }
+        }
+
+        return $activityJson;
+    }
+
+    /**
+     * Build the object of an activity: the rendered resource, or the minimal
+     * tombstone form when it is gone, unpublished or deleted.
+     */
+    public function buildObject(Activity $activity, string $owner): array
+    {
+        /**
+         * @var $resource modResource
+         */
+        $resource = $activity->getOne('Resource');
+        if (empty($resource) || !$resource->get('published') || $resource->get('deleted')) {
+            return [
+                'id' => $this->canonicalUri($activity, $owner),
+                'type' => $activity->get('type'),
+                'published' => $activity->formatTime($activity->get('createdon')),
+            ];
+        }
+
+        $noteDate = ($activity->get('action') == 'Create') ?
+            $resource->get('publishedon') :
+            $resource->get('editedon');
+
+        $lang = $this->modx->getOption('cultureKey', [], '');
+        // parse once; content and contentMap carry the same rendered output
+        $content = $activity->parseContent();
+        // mentions and hashtags become links, tags and cc addressing
+        $mentions = $this->getMentions()->process($content, $this->siteUrl());
+        $content = $mentions['content'];
+        $object = [
+            'id' => $this->canonicalUri($activity, $owner),
+            'type' => $activity->get('type'),
+            'url' => $this->modx->makeUrl($activity->get('resource'), $resource->context_key, '', 'full'),
+            'name' => $resource->get('pagetitle'),
+            'summary' => $resource->get('description'),
+            'content' => $content,
+            'published' => $activity->formatTime($noteDate),
+            'sensitive' => $activity->get('sensitive'),
+        ];
+        if ($lang) {
+            $object['contentMap'] = [
+                $lang => $content,
+            ];
+        }
+        if ($activity->get('inReplyTo')) {
+            $object['inReplyTo'] = $activity->get('inReplyTo');
+        }
+        if ($this->hasCollections($activity)) {
+            $object = array_merge($object, $this->collections($activity, $owner));
+        }
+        if ($mentions['tags'] !== []) {
+            $object['tag'] = $mentions['tags'];
+        }
+
+        return $object;
+    }
+
+    /**
+     * Load the reply, like and share counts of a set of posts with one query.
+     * Building a page of objects without priming costs one query per post.
+     *
+     * @param Activity[] $activities
+     */
+    public function primeCounts(array $activities, string $owner): void
+    {
+        $this->primeCanonicalIds($activities);
+        $uris = [];
+        $resources = [];
+        foreach ($activities as $activity) {
+            if (!$this->hasCollections($activity)) {
+                continue;
+            }
+            $uri = $this->canonicalUri($activity, $owner);
+            $uris[$uri] = $uri;
+            $resources[$uri] = (int)$activity->get('resource');
+        }
+        if ($uris === []) {
+            return;
+        }
+        $this->countCache = array_merge(
+            $this->countCache,
+            $this->counts->forPosts(array_values($uris), $resources)
+        );
+    }
+
+    /**
+     * The reply, like and share collections of a published post.
+     */
+    private function collections(Activity $activity, string $owner): array
+    {
+        $uri = $this->canonicalUri($activity, $owner);
+        if (!isset($this->countCache[$uri])) {
+            $this->countCache = array_merge(
+                $this->countCache,
+                $this->counts->forPosts([$uri], [$uri => (int)$activity->get('resource')])
+            );
+        }
+        $counts = $this->countCache[$uri] ?? ['replies' => 0, 'likes' => 0, 'shares' => 0];
+
+        $collections = [];
+        foreach (self::COLLECTIONS as $collection) {
+            $collections[$collection] = [
+                'type' => 'Collection',
+                'totalItems' => $counts[$collection],
+                'first' => $uri . '/' . $collection,
+            ];
+        }
+        return $collections;
+    }
+
+    /**
+     * Only a published post exposes the collections, a tombstone does not.
+     */
+    private function hasCollections(Activity $activity): bool
+    {
+        return in_array($activity->get('action'), [self::ACTION_CREATE, self::ACTION_UPDATE], true);
+    }
+
+    private function getMentions(): Mentions
+    {
+        return $this->mentions ??= new Mentions($this->modx);
+    }
+
+    private function siteUrl(): string
+    {
+        return (string)$this->modx->getOption('site_url', null, '');
+    }
+
+    /**
+     * Decode a stored audience column (JSON array of URIs), falling back to
+     * the default addressing when the row has none.
+     */
+    private function decodeAudience(?string $json, array $default): array
+    {
+        $decoded = $json !== null && $json !== '' ? json_decode($json, true) : null;
+        return is_array($decoded) && $decoded !== [] ? array_values($decoded) : $default;
+    }
+}

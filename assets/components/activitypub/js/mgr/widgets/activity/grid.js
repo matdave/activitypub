@@ -1,5 +1,7 @@
 activitypub.grid.Activity = function (config) {
     config = config || {};
+    this.sm = new Ext.grid.CheckboxSelectionModel();
+
     Ext.applyIf(config, {
         url: activitypub.config.connectorUrl,
         baseParams: {
@@ -20,12 +22,13 @@ activitypub.grid.Activity = function (config) {
             'actor_username',
             'resource_pagetitle'
         ],
-        autosave: true,
         autoHeight: true,
         paging: true,
         remoteSort: true,
         autoExpandColumn: 'summary',
+        sm: this.sm,
         columns: [
+            this.sm,
             {
                 header: _('id'),
                 dataIndex: 'id',
@@ -35,14 +38,13 @@ activitypub.grid.Activity = function (config) {
             {
                 header: _('activitypub.field.type'),
                 dataIndex: 'type',
-                sortable: true,
-                editor: {
-                    xtype: 'activitypub-combo-activity_type'
-                }
+                width: 110,
+                sortable: true
             },
             {
                 header: _('activitypub.field.createdon'),
                 dataIndex: 'createdon',
+                width: 140,
                 sortable: true
             },
             {
@@ -53,6 +55,7 @@ activitypub.grid.Activity = function (config) {
             {
                 header: _('activitypub.field.actor'),
                 dataIndex: 'actor_username',
+                width: 140,
                 sortable: true
             },
             {
@@ -60,12 +63,86 @@ activitypub.grid.Activity = function (config) {
                 dataIndex: 'resource_pagetitle',
                 sortable: true,
                 hidden: true
-            },
-        ]
+            }
+        ],
+        tbar: this.getTbar(config)
     });
-    activitypub.grid.Activity.superclass.constructor.call(this, config);
-}
 
-Ext.extend(activitypub.grid.Activity, MODx.grid.Grid, {});
+    activitypub.grid.Activity.superclass.constructor.call(this, config);
+
+    this.getSelectionModel().on('selectionchange', this.updateBulkButton, this);
+};
+
+Ext.extend(activitypub.grid.Activity, MODx.grid.Grid, {
+    getTbar: function () {
+        return [
+            {
+                text: _('selected_remove'),
+                itemId: 'activitypub-activity-remove-multiple',
+                handler: this.removeActivities,
+                disabled: true
+            }
+        ];
+    },
+
+    updateBulkButton: function () {
+        var button = this.getTopToolbar().getComponent('activitypub-activity-remove-multiple');
+        if (button) {
+            button.setDisabled(this.getSelectionModel().getSelections().length === 0);
+        }
+    },
+
+    getMenu: function () {
+        return [
+            {
+                text: _('remove'),
+                handler: this.removeActivity
+            },
+            {
+                text: _('selected_remove'),
+                handler: this.removeActivities
+            }
+        ];
+    },
+
+    removeActivity: function () {
+        this.getSelectionModel().selectRow(this.menu.recordIndex, false);
+        this.menu.record.name = Ext.util.Format.htmlEncode(
+            this.menu.record.summary || this.menu.record.type || this.menu.record.id
+        );
+        this.remove(
+            'activitypub.activity_remove_confirm',
+            'MatDave\\ActivityPub\\Processors\\Activity\\Remove'
+        );
+    },
+
+    removeActivities: function () {
+        var activities = this.getSelectedAsList();
+        if (!activities) {
+            return false;
+        }
+
+        MODx.msg.confirm({
+            title: _('selected_remove'),
+            text: _('activitypub.activity_remove_multiple_confirm'),
+            url: this.config.url,
+            params: {
+                action: 'MatDave\\ActivityPub\\Processors\\Activity\\RemoveMultiple',
+                activities: activities
+            },
+            listeners: {
+                success: {
+                    fn: function () {
+                        this.getSelectionModel().clearSelections();
+                        this.refresh();
+                    },
+                    scope: this
+                }
+            }
+        });
+
+        return true;
+    }
+});
 
 Ext.reg('activitypub-grid-activity', activitypub.grid.Activity);

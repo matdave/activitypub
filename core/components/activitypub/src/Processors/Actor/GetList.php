@@ -21,10 +21,17 @@ class GetList extends GetListProcessor
         User::class => 'User'
     ];
 
+    public function checkPermissions(): bool
+    {
+        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+    }
+
     public function prepareRow(xPDOObject $object)
     {
         $object = parent::prepareRow($object);
         unset($object['privatekey']);
+        // the joined user row is identity only, never ship credential columns
+        unset($object['user_password'], $object['user_cachepwd'], $object['user_remote_key'], $object['user_remote_data']);
         return $object;
     }
 }

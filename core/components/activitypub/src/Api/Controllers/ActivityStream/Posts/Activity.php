@@ -4,7 +4,7 @@ namespace MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts;
 
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
-use MODX\Revolution\modResource;
+use MatDave\ActivityPub\Utils\ActivityBuilder;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -33,57 +33,10 @@ class Activity extends Restful
             throw RestfulException::notFound();
         }
 
-        $response = [
-            "@context" => [
-                "https://www.w3.org/ns/activitystreams"
-            ],
-            'id' => $owner . '/posts/' . $activity->id . '/activity',
-            'type' => $activity->get('action'),
-            'actor' => $owner,
-            'published' => $activity->formatTime($activity->get('createdon')),
-            "to" => [
-                "https://www.w3.org/ns/activitystreams#Public"
-            ],
-            "cc" => [
-                $owner . "/followers"
-            ]
-        ];
-
-        if ($activity->get('resource')) {
-            /**
-             * @var $resource modResource
-             */
-            $resource = $activity->getOne('Resource');
-            if (!empty($resource) && $resource->get('published') && !$resource->get('deleted')) {
-                $noteDate = ($activity->get('action') == 'Create') ?
-                    $resource->get('publishedon') :
-                    $resource->get('editedon');
-
-                $lang = $this->modx->getOption('cultureKey', [], '');
-                $object = [
-                    'id' => $owner . '/posts/' . $activity->get('id'),
-                    'type' => $activity->get('type'),
-                    'url' => $this->modx->makeUrl($activity->get('resource'), $resource->context_key, '', 'full'),
-                    'name' => $resource->get('pagetitle'),
-                    'summary' => $resource->get('description'),
-                    'content' => $activity->parseContent(),
-                    'published' =>  $activity->formatTime($noteDate),
-                    'sensitive' => $activity->get('sensitive'),
-                ];
-                if ($lang) {
-                    $object['contentMap'] = [
-                        $lang => $activity->parseContent(),
-                    ];
-                }
-            } else {
-                $object = [
-                    'id' => $owner . '/posts/' . $activity->get('id'),
-                    'type' => $activity->get('type'),
-                    'published' =>  $activity->formatTime($activity->get('createdon')),
-                ];
-            }
-            $response['object'] = $object;
-        }
+        // one query for the row that published this post
+        $activityBuilder = new ActivityBuilder($this->modx);
+        $activityBuilder->primeCanonicalIds([$activity]);
+        $response = $activityBuilder->buildActivity($activity, $owner);
 
         return $this->respondWithItem($request, $response);
     }

@@ -3,9 +3,11 @@
 namespace MatDave\ActivityPub\Utils\Signatures;
 
 use DateTimeImmutable;
+use MODX\Revolution\modX;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\RequestInterface;
+use xPDO\xPDO;
 
 /**
  * Verify HTTP requests.
@@ -22,6 +24,16 @@ class MessageVerifier
      * Seconds until an incoming request is considered "expired." Currently 1 day.
      */
     public const SECONDS_UNTIL_REQUEST_EXPIRED = 60 * 60 * 24;
+
+    /** Seconds a fetched public key document stays in the MODX cache */
+    public const KEY_CACHE_TTL = 3600;
+
+    private ?modX $modx;
+
+    public function __construct(?modX $modx = null)
+    {
+        $this->modx = $modx;
+    }
 
     /**
      * Verify the request date, digest, and signature.
@@ -102,41 +114,93 @@ class MessageVerifier
 
 
 
-    public function getPublicKeyPem(RequestFactoryInterface $requestFactory, ClientInterface $client, string $keyId)
+    /**
+     * Fetch the document that publishes $keyId once and return the public key
+     * PEM together with the actor that owns the key, so callers can check
+     * keyId-to-actor ownership without a second fetch. Fetches are cached by
+     * keyId (fragment stripped) under the activitypub cache provider.
+     *
+     * @return array{pem: string, owner: ?string}|null
+     */
+    public function fetchKey(RequestFactoryInterface $requestFactory, ClientInterface $client, string $keyId): ?array
     {
         $url = explode("#", $keyId)[0] ?? null;
         if (empty($url) || empty($keyId)) {
             return null;
         }
+        $cacheKey = 'keys/' . md5($keyId);
+        $cached = $this->cacheGet($cacheKey);
+        if (is_array($cached) && is_string($cached['pem'] ?? null)) {
+            return $cached;
+        }
         $test = $requestFactory->createRequest('GET', $url)
             ->withHeader('Accept', 'application/activity+json');
         try {
-            $request = $client->sendRequest($test);
-            if ($request->getStatusCode() !== 200) {
+            $response = $client->sendRequest($test);
+            if ($response->getStatusCode() !== 200) {
                 return null;
             }
-            $actor = $request->getBody()->getContents();
+            $actor = $response->getBody()->getContents();
             $actor = json_decode($actor, true);
-            if (
-                !isset($actor['publicKey'])
-            ) {
-                return null;
-            }
-            if (isset($actor['publicKey']['id']) && $actor['publicKey']['id'] === $keyId) {
-                return  $actor['publicKey']['publicKeyPem'] ?? null;
-            } else {
-                if (is_array($actor['publicKey'])) {
-                    foreach ($actor['publicKey'] as $key) {
-                        if ($key['id'] === $keyId) {
-                            return $key['publicKeyPem'] ?? null;
-                        }
-                    }
-                }
-            }
-
         } catch (\Throwable $e) {
             return null;
         }
-        return null;
+        if (!is_array($actor) || !isset($actor['publicKey'])) {
+            return null;
+        }
+        $keys = [];
+        if (is_array($actor['publicKey'])) {
+            // a single key document or a list of them; either way, match by key id
+            $keys = isset($actor['publicKey']['id']) ? [$actor['publicKey']] : $actor['publicKey'];
+        }
+        $pem = null;
+        $owner = null;
+        foreach ($keys as $key) {
+            if (is_array($key) && ($key['id'] ?? null) === $keyId) {
+                $pem = $key['publicKeyPem'] ?? null;
+                $owner = $key['owner'] ?? null;
+                break;
+            }
+        }
+        if (!is_string($pem) || $pem === '') {
+            return null;
+        }
+        if (!is_string($owner) || $owner === '') {
+            // key documents without an owner claim the actor document's id
+            $owner = is_string($actor['id'] ?? null) ? $actor['id'] : null;
+        }
+        $key = ['pem' => $pem, 'owner' => $owner];
+        $this->cacheSet($cacheKey, $key);
+        return $key;
+    }
+
+    /**
+     * @return string|null the public key PEM of the requested keyId, if resolvable
+     */
+    public function getPublicKeyPem(RequestFactoryInterface $requestFactory, ClientInterface $client, string $keyId)
+    {
+        return $this->fetchKey($requestFactory, $client, $keyId)['pem'] ?? null;
+    }
+
+    private function cacheGet(string $cacheKey): mixed
+    {
+        if ($this->modx?->cacheManager === null) {
+            return null;
+        }
+        try {
+            return $this->modx->cacheManager->get($cacheKey, [xPDO::OPT_CACHE_KEY => 'activitypub']);
+        } catch (\Throwable) {
+            // a broken cache must never break verification
+            return null;
+        }
+    }
+
+    private function cacheSet(string $cacheKey, array $value): void
+    {
+        try {
+            $this->modx?->cacheManager?->set($cacheKey, $value, self::KEY_CACHE_TTL, [xPDO::OPT_CACHE_KEY => 'activitypub']);
+        } catch (\Throwable) {
+            // a broken cache must never break verification
+        }
     }
 }

@@ -15,6 +15,13 @@ if (!$modx->services->has('activitypub')) {
 
     // Load packages model, uncomment if you have DB tables
     $modx->addPackage('MatDave\ActivityPub\Model', $namespace['path'] . 'src/', null, 'MatDave\\ActivityPub\\');
+
+    // Create the site actor on first run; a missing table or broken actor must not take down the request
+    try {
+        $modx->services->get('activitypub')?->ensureSiteActor();
+    } catch (\Throwable $e) {
+        $modx->log(\MODX\Revolution\modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to ensure the site actor: ' . $e->getMessage());
+    }
 }
 
 // More about this file: https://docs.modx.com/3.x/en/extending-modx/namespaces#bootstrapping-services

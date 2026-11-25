@@ -5,7 +5,7 @@ namespace MatDave\ActivityPub\Api\Controllers\ActivityStream;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Model\Activity;
-use MODX\Revolution\modResource;
+use MatDave\ActivityPub\Utils\ActivityBuilder;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -34,14 +34,15 @@ class Outbox extends Restful
             throw RestfulException::notFound();
         }
         $owner = $apiPath . '/users/' . $actor->get('username');
+        $activityBuilder = new ActivityBuilder($this->modx);
         $c = $this->modx->newQuery(Activity::class);
         $c->where([
             'actor' => $actor->id,
             'public' => true,
             'action:IN' => [
-                'Create',
-                'Update',
-                'Delete'
+                ActivityBuilder::ACTION_CREATE,
+                ActivityBuilder::ACTION_UPDATE,
+                ActivityBuilder::ACTION_DELETE
             ]
         ]);
         $total = $this->modx->getCount(Activity::class, $c);
@@ -70,58 +71,16 @@ class Outbox extends Restful
             $response['orderedItems'] = [];
             $c->sortby('createdon', 'DESC');
             $c->limit($limit, $limit * ($params['page'] - 1));
-            $collection = $this->modx->getIterator(Activity::class, $c);
-            foreach ($collection as $activity) {
-                $status = [
-                    'id' => $owner . '/posts/' . $activity->id . '/activity',
-                    'type' => $activity->get('action'),
-                    'actor' => $owner,
-                    'published' => $activity->formatTime($activity->get('createdon')),
-                    "to" => [
-                        "https://www.w3.org/ns/activitystreams#Public"
-                    ],
-                    "cc" => [
-                        $owner . "/followers"
-                    ]
-                ];
-
-                if ($activity->get('resource')) {
-                    /**
-                     * @var $resource modResource
-                     */
-                    $resource = $activity->getOne('Resource');
-                    if (!empty($resource) && $resource->get('published') && !$resource->get('deleted')) {
-                        $noteDate = ($activity->get('action') == 'Create') ?
-                            $resource->get('publishedon') :
-                            $resource->get('editedon');
-
-                        $lang = $this->modx->getOption('cultureKey', [], '');
-                        $object = [
-                            'id' => $owner . '/posts/' . $activity->get('id'),
-                            'type' => $activity->get('type'),
-                            'url' => $this->modx->makeUrl($activity->get('resource'), $resource->context_key, '', 'full'),
-                            'name' => $resource->get('pagetitle'),
-                            'summary' => $resource->get('description'),
-                            'content' => $activity->parseContent(),
-                            'published' =>  $activity->formatTime($noteDate),
-                            'sensitive' => $activity->get('sensitive'),
-                        ];
-                        if ($lang) {
-                            $object['contentMap'] = [
-                                $lang => $activity->parseContent(),
-                            ];
-                        }
-                    } else {
-                        $object = [
-                            'id' => $owner . '/posts/' . $activity->get('id'),
-                            'type' => $activity->get('type'),
-                            'published' =>  $activity->formatTime($activity->get('createdon')),
-                        ];
-                    }
-                    $status['object'] = $object;
-                }
-
-                $response['orderedItems'][] = $status;
+            $activities = [];
+            foreach ($this->modx->getIterator(Activity::class, $c) as $activity) {
+                $activities[] = $activity;
+            }
+            // one grouped query for the counts of the whole page, one query for
+            // the row that published every post of the page
+            $activityBuilder->primeCanonicalIds($activities);
+            $activityBuilder->primeCounts($activities, $owner);
+            foreach ($activities as $activity) {
+                $response['orderedItems'][] = $activityBuilder->buildActivity($activity, $owner);
             }
         } else {
             $response = [

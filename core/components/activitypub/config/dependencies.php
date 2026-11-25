@@ -12,6 +12,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Log\LoggerInterface;
 use MatDave\ActivityPub\Api\Configuration;
+use MatDave\ActivityPub\Utils\Delivery;
 use MODX\Revolution\modX;
 
 return static function (ContainerBuilder $containerBuilder, array $settings) {
@@ -51,6 +52,10 @@ return static function (ContainerBuilder $containerBuilder, array $settings) {
         RequestFactoryInterface::class => function (ContainerInterface $c) {
             $modx = $c->get(modX::class);
             return $modx->services->get(RequestFactoryInterface::class);
+        },
+
+        Delivery::class => function (ContainerInterface $c) {
+            return new Delivery($c->get(modX::class), $c->get(ClientInterface::class));
         }
     ]);
 };

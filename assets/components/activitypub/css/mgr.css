@@ -1,0 +1,7 @@
+.activitypub-manager-tabs .x-tab-panel-body {
+    padding-top: 8px;
+}
+
+.activitypub-manager-grid {
+    min-height: 360px;
+}

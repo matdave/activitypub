@@ -22,6 +22,9 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
             'actor' => 0,
             'sensitive' => 0,
             'public' => 0,
+            'to' => NULL,
+            'cc' => NULL,
+            'inReplyTo' => NULL,
             'createdon' => 0,
         ),
         'fieldMeta' => 
@@ -75,6 +78,24 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
                 'phptype' => 'boolean',
                 'null' => false,
                 'default' => 0,
+            ),
+            'to' => 
+            array (
+                'dbtype' => 'text',
+                'phptype' => 'string',
+                'null' => true,
+            ),
+            'cc' => 
+            array (
+                'dbtype' => 'text',
+                'phptype' => 'string',
+                'null' => true,
+            ),
+            'inReplyTo' => 
+            array (
+                'dbtype' => 'text',
+                'phptype' => 'string',
+                'null' => true,
             ),
             'createdon' => 
             array (

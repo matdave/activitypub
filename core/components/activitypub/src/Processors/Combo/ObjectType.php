@@ -11,6 +11,11 @@ class ObjectType extends Processor
         return ['activitypub:default'];
     }
 
+    public function checkPermissions(): bool
+    {
+        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+    }
+
     public function process()
     {
         $availableTypes = [

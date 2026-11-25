@@ -36,6 +36,9 @@
         <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
         <field key="sensitive" dbtype="tinyint" attributes="unsigned" precision="1" phptype="boolean" null="false" default="0" />
         <field key="public" dbtype="tinyint" attributes="unsigned" precision="1" phptype="boolean" null="false" default="0" />
+        <field key="to" dbtype="text" phptype="string" null="true" />
+        <field key="cc" dbtype="text" phptype="string" null="true" />
+        <field key="inReplyTo" dbtype="text" phptype="string" null="true" />
         <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
 
         <index alias="action" name="type" primary="false" unique="false" type="BTREE">
@@ -77,5 +80,30 @@
         </index>
 
         <aggregate alias="Actor" class="Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="Inbound" table="ap_inbound">
+        <field key="actor" dbtype="text" phptype="string" null="false" default="" />
+        <field key="type" dbtype="varchar" precision="100" phptype="string" null="false" default="" />
+        <field key="remoteid" dbtype="text" phptype="string" null="true" />
+        <field key="target" dbtype="text" phptype="string" null="true" />
+        <field key="resource" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
+        <field key="payload" dbtype="text" phptype="string" null="false" default="" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="191" collation="A" null="false" />
+        </index>
+        <index alias="type_target" name="type_target" primary="false" unique="false" type="BTREE">
+            <column key="type" length="" collation="A" null="false" />
+            <column key="target" length="191" collation="A" null="true" />
+        </index>
+        <index alias="resource" name="resource" primary="false" unique="false" type="BTREE">
+            <column key="resource" length="" collation="A" null="true" />
+        </index>
+        <index alias="remoteid" name="remoteid" primary="false" unique="false" type="BTREE">
+            <column key="remoteid" length="191" collation="A" null="true" />
+        </index>
+
+        <aggregate alias="Resource" class="MODX\Revolution\modResource" local="resource" foreign="id" cardinality="one" owner="foreign" />
     </object>
 </model>

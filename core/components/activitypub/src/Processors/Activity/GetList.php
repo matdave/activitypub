@@ -29,4 +29,9 @@ class GetList extends GetListProcessor
         unset($object['actor_privatekey']);
         return $object;
     }
+
+    public function checkPermissions(): bool
+    {
+        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+    }
 }

@@ -16,6 +16,9 @@ class Home extends Base
     public function loadCustomCssJs(): void
     {
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/grid.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/window.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/follower/grid.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/inbound/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/activity/grid.js');
 
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/home/panel.js');

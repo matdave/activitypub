@@ -1,3 +1,65 @@
+activitypub.combo.User = function (config) {
+    config = config || {};
+    Ext.applyIf(config, {
+        name: 'user',
+        hiddenName: 'user',
+        fields: ['id', 'username', 'fullname'],
+        displayField: 'username',
+        valueField: 'id',
+        mode: 'remote',
+        triggerAction: 'all',
+        queryParam: 'query',
+        minChars: 1,
+        typeAhead: true,
+        editable: true,
+        selectOnFocus: false,
+        preventRender: true,
+        forceSelection: true,
+        enableKeyEvents: true,
+        url: activitypub.config.connectorUrl,
+        pageSize: 20,
+        loadingText: _('loading'),
+        emptyText: _('activitypub.combo.empty.directive'),
+        baseParams: {
+            action: 'MatDave\\ActivityPub\\Processors\\User\\GetList'
+        }
+    });
+    activitypub.combo.User.superclass.constructor.call(this, config);
+};
+Ext.extend(activitypub.combo.User, MODx.combo.ComboBox);
+Ext.reg('activitypub-combo-user', activitypub.combo.User);
+
+activitypub.combo.Actor = function (config) {
+    config = config || {};
+    Ext.applyIf(config, {
+        fields: ['id', 'username', 'fullname'],
+        displayField: 'username',
+        valueField: 'id',
+        mode: 'remote',
+        triggerAction: 'all',
+        queryParam: 'query',
+        minChars: 0,
+        editable: false,
+        selectOnFocus: false,
+        preventRender: true,
+        forceSelection: true,
+        enableKeyEvents: true,
+        url: activitypub.config.connectorUrl,
+        pageSize: 0,
+        loadingText: _('loading'),
+        emptyText: _('activitypub.combo.empty.directive'),
+        baseParams: {
+            action: 'MatDave\\ActivityPub\\Processors\\Actor\\GetList',
+            sort: 'username',
+            dir: 'asc',
+            limit: 0
+        }
+    });
+    activitypub.combo.Actor.superclass.constructor.call(this, config);
+};
+Ext.extend(activitypub.combo.Actor, MODx.combo.ComboBox);
+Ext.reg('activitypub-combo-actor', activitypub.combo.Actor);
+
 activitypub.combo.ActorType = function (config) {
     config = config || {};
     Ext.applyIf(config, {

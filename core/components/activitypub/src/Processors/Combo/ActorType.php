@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Processors\Combo;
 
+use MatDave\ActivityPub\Service;
 use MODX\Revolution\Processors\Processor;
 
 class ActorType extends Processor
@@ -11,15 +12,14 @@ class ActorType extends Processor
         return ['activitypub:default'];
     }
 
+    public function checkPermissions(): bool
+    {
+        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+    }
+
     public function process()
     {
-        $availableTypes = [
-            "Application",
-            "Group",
-            "Organization",
-            "Person",
-            "Service",
-        ];
+        $availableTypes = Service::ACTOR_TYPES;
         
         $query = $this->getProperty('query');
         if (!empty($query)) {
