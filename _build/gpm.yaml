@@ -24,6 +24,42 @@ tvs:
         type: checkbox
         defaultValue: '0'
         inputOptionValues: 'Exclude==1'
+snippets:
+    -
+        name: activitypub:backfill
+        file: backfill.php
+        description: activitypub.snippet.backfill_desc
+        properties:
+            -
+                name: start_id
+                type: textfield
+                default: 0
+                desc: activitypub.snippet.backfill_start_id_desc
+            -
+                name: limit
+                type: textfield
+                default: 100
+                desc: activitypub.snippet.backfill_limit_desc
+            -
+                name: context
+                type: textfield
+                default: ''
+                desc: activitypub.snippet.backfill_context_desc
+            -
+                name: deliver
+                type: checkbox
+                default: 0
+                desc: activitypub.snippet.backfill_deliver_desc
+            -
+                name: dry_run
+                type: checkbox
+                default: 1
+                desc: activitypub.snippet.backfill_dry_run_desc
+            -
+                name: include_excluded
+                type: checkbox
+                default: 0
+                desc: activitypub.snippet.backfill_include_excluded_desc
 systemSettings:
     - key: nodeName
       type: text

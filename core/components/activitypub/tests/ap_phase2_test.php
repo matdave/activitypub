@@ -18,13 +18,35 @@ class FakeActor extends \MatDave\ActivityPub\Model\Actor
     }
 }
 
+class FakePdo
+{
+    public int $probes = 0;
+    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower']) {}
+    public function query($sql) {
+        $this->probes++;
+        return preg_match('/FROM `([^`]+)`/', $sql, $m) && in_array($m[1], $this->tables, true)
+            ? new \stdClass() : false;
+    }
+}
+
 class FakeModx
 {
     public array $config = [];
     public array $actors = [];
     public array $users = [];
     public array $logs = [];
+    public FakePdo $pdo;
+    public function __construct() { $this->pdo = new FakePdo(); }
     public function log($level, $msg) { $this->logs[] = [$level, $msg]; }
+    public function getTableName($className, $includeDb = false) {
+        $tables = [
+            \MatDave\ActivityPub\Model\Actor::class => 'ap_actor',
+            \MatDave\ActivityPub\Model\Activity::class => 'ap_activity',
+            \MatDave\ActivityPub\Model\Follower::class => 'ap_follower',
+        ];
+        $table = $tables[$className] ?? null;
+        return $table === null ? null : '`modx_' . $table . '`';
+    }
     public function getOption($k) { return $this->config[$k] ?? null; }
     public function getCount($class, $criteria) {
         if (str_ends_with($class, 'modUser')) {

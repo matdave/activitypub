@@ -76,3 +76,12 @@ $_lang['activitypub.inbound_remove_multiple_confirm'] = 'Remove the selected inb
 
 // combo empty text, referenced by the manager combos
 $_lang['activitypub.combo.empty.directive'] = '- select -';
+
+// the backfill snippet
+$_lang['activitypub.snippet.backfill_desc'] = 'Publish the resources that were published before ActivityPub was installed.';
+$_lang['activitypub.snippet.backfill_start_id_desc'] = 'The cursor: only resources with a greater id are read.';
+$_lang['activitypub.snippet.backfill_limit_desc'] = 'The number of resources to read, 0 for all of them.';
+$_lang['activitypub.snippet.backfill_context_desc'] = 'The context key to read, empty for every context.';
+$_lang['activitypub.snippet.backfill_deliver_desc'] = 'Federate the created posts, off by default.';
+$_lang['activitypub.snippet.backfill_dry_run_desc'] = 'Report what would be created without writing anything.';
+$_lang['activitypub.snippet.backfill_include_excluded_desc'] = 'Ignore the activitypubExclude template variable.';

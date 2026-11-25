@@ -2,4 +2,9 @@
 
 require_once dirname(dirname(__FILE__)) . '/vendor/autoload.php';
 
-return \MatDave\ActivityPub\Controllers\Home::class;
+// MODX 3 requires a global class named {Namespace}{Action}ManagerController
+// (modManagerResponse::getControllerClassName); the file's return value is
+// discarded, so the FQCN-return convention from MODX 2 does nothing here.
+class ActivityPubHomeManagerController extends \MatDave\ActivityPub\Controllers\Home
+{
+}

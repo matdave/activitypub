@@ -132,6 +132,17 @@ class FakeLexicon
     public function process($key, $params = [], $language = '') { return $key; }
 }
 
+class FakePdo
+{
+    public int $probes = 0;
+    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower']) {}
+    public function query($sql) {
+        $this->probes++;
+        return preg_match('/FROM `([^`]+)`/', $sql, $m) && in_array($m[1], $this->tables, true)
+            ? new \stdClass() : false;
+    }
+}
+
 class FakeModx extends modX
 {
     public array $actors = [];
@@ -148,9 +159,20 @@ class FakeModx extends modX
         $this->lexicon = new FakeLexicon();
         $this->error = new modError($this);
         $this->config = [];
+        $this->pdo = new FakePdo();
     }
 
     public function log($level, $msg, $target = '', $def = '', $file = '', $line = '') { $this->logs[] = [$level, $msg]; }
+
+    public function getTableName($className, $includeDb = false) {
+        $tables = [
+            \MatDave\ActivityPub\Model\Actor::class => 'ap_actor',
+            \MatDave\ActivityPub\Model\Activity::class => 'ap_activity',
+            \MatDave\ActivityPub\Model\Follower::class => 'ap_follower',
+        ];
+        $table = $tables[$className] ?? null;
+        return $table === null ? null : '`modx_' . $table . '`';
+    }
 
     public function getOption($key, $options = null, $default = null, $skipEmpty = false) {
         if ($options !== null && array_key_exists($key, $options)) return $options[$key];

@@ -68,6 +68,78 @@ The ActivityPub menu page has four tabs: **Actors** (create/edit/remove), **Foll
 | `activitypub.base_path` | textfield | `/activitypub` | URI path the API is served under; builds actor URIs and the `.well-known` redirects. Normalized to a leading slash without a trailing slash; empty falls back to `/activitypub`. The API front controller boots before MODX and mirrors this value via the `ACTIVITYPUB_BASE_PATH` environment variable (or `base_path_manage` in `config/local.php`) — keep them in sync. |
 | `activitypub.blocklist` | textarea | *(empty)* | Remote domains to block from federation, one per line or comma separated. |
 
+## Backfilling existing posts
+
+The plugin is event driven: it records a post when a resource is saved, published, unpublished or deleted. Resources that were published **before** the extra was installed have no `ap_activity` row, so they never show up in the outbox. The backfill reads those resources and creates the missing rows.
+
+The rows are written by the same code the plugin uses, so a backfilled post is identical to a published one (same `Create`/`Note` row, same audience, same owner URI).
+
+Two entry points share one engine (`MatDave\ActivityPub\Utils\Backfill`):
+
+### The snippet
+
+`activitypub:backfill` returns a one-line summary, so it can be run from the snippet editor, from a template or from a cron job:
+
+```html
+[[!activitypub:backfill?
+    &limit=`500`
+    &start_id=`412`
+    &dry_run=`0`
+]]
+```
+
+A cron job (manager → Dashboard → Cron) can run the same snippet; the summary it returns is written to the cron log.
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `start_id` | textfield | `0` | The cursor: only resources with a greater id are read. |
+| `limit` | textfield | `100` | The number of resources to read, `0` for all of them. |
+| `context` | textfield | *(empty)* | The context key to read, empty for every context. |
+| `deliver` | checkbox | `0` | Federate the created posts. |
+| `dry_run` | checkbox | `1` | Report what would be created, write nothing. |
+| `include_excluded` | checkbox | `0` | Ignore the `activitypubExclude` TV. |
+
+The snippet returns something like:
+
+```
+Scanned 120 · created 118 · skipped_existing 2 · skipped_excluded 0 · skipped_no_actor 0 · failed 0 · next cursor: 412
+```
+
+The dry run is the default: the snippet reports first, and the real run is the same call with `dry_run` off.
+
+### The CLI
+
+For a large site, the CLI script over SSH is faster and prints the same summary:
+
+```sh
+php core/components/activitypub/cli/backfill.php --limit=500 --start-id=412
+php core/components/activitypub/cli/backfill.php --dry-run
+php core/components/activitypub/cli/backfill.php --context=web --deliver
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--start-id=0` | `0` | The cursor: only resources with a greater id are read. |
+| `--limit=100` | `100` | The number of resources to read, `0` for all of them. |
+| `--context=` | *(empty)* | The context key to read, empty for every context. |
+| `--deliver` | off | Federate the created posts. |
+| `--dry-run` | off | Report what would be created, write nothing. |
+| `--include-excluded` | off | Ignore the `activitypubExclude` TV. |
+| `--actor=0` | `0` | The id of the actor that owns the rows; `0` lets the `activitypub.attribution` setting decide. |
+| `--help` | | The help text. |
+
+Unlike the snippet, the CLI **writes** by default: without `--dry-run` it creates the rows. It exits `0` on success and `1` on a fatal error.
+
+### Idempotency, resume and delivery
+
+- **The run is idempotent.** A resource that already has an `ap_activity` row is skipped and counted as `skipped_existing`, so a run can be repeated safely and a re-run never duplicates a post.
+- **The run is resumable.** The summary ends with the cursor (`next cursor`), the id of the last resource that was read. Pass it as `start_id` (or `--start-id=`) to continue where the run stopped.
+- **The delivery is opt-in.** A fresh install has no followers, and a backfill burst of deliveries is rarely wanted, so neither the snippet nor the CLI federates anything unless `deliver`/`--deliver` is set. The delivery budget is per post, an exhausted budget is logged and the run continues.
+- **The opt-out is honoured.** A resource with a truthy `activitypubExclude` TV is skipped, exactly like the plugin does.
+- **A failing resource never aborts the run.** It is counted as `failed`, listed in the errors of the summary, and the run continues with the next resource.
+
+The counters of the summary: `scanned` (resources read), `created` (rows written), `skipped_existing`, `skipped_excluded`, `skipped_no_actor` (no actor to attribute the post to), `failed` and the cursor `last_id`.
+
 ## Route map
 
 All routes are relative to the `activitypub.base_path` mount point:

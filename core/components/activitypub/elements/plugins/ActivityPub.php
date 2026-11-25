@@ -10,11 +10,13 @@
  * OnDocFormSave / OnDocFormDelete / OnDocPublished / OnDocUnPublished: records
  * Create/Update/Delete ap_activity rows attributed through the
  * activitypub.attribution setting, honoring the activitypubExclude TV, then
- * delivers the saved row to follower inboxes. The tree Publish/Unpublish
- * processors fire OnDocPublished/OnDocUnPublished instead of OnDocFormSave, and
- * both events can land in one request for the same resource; a per-request
- * marker on the modX instance keeps the first event to handle a resource+state
- * from being repeated by the others. Document saving and deleting must never
+ * delivers the saved row to follower inboxes. Before the package install has
+ * created the tables, the writes skip quietly (Service::tablesReady()). The
+ * tree Publish/Unpublish processors fire OnDocPublished/OnDocUnPublished
+ * instead of OnDocFormSave, and both events can land in one request for the
+ * same resource; a per-request marker on the modX instance keeps the first
+ * event to handle a resource+state from being repeated by the others.
+ * Document saving and deleting must never
  * fail because of this plugin, so every branch is wrapped and logged.
  *
  * @package activitypub
@@ -27,7 +29,6 @@ use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MODX\Revolution\modResource;
-use MODX\Revolution\modUser;
 use MODX\Revolution\modX;
 
 switch ($modx->event->name) {
@@ -94,19 +95,14 @@ switch ($modx->event->name) {
                     return;
                 }
 
-                $attribution = $service->getAttribution();
-                $author = null;
-                if ($attribution !== Service::ATTRIBUTION_SITE) {
-                    // ownership follows the resource creator, not the last editor
-                    $author = $modx->getObject(modUser::class, ['id' => (int)$resource->get('createdby')]);
+                // pre-install: the transport resolver has not created the
+                // tables yet, so the activity writes skip quietly until the
+                // next request after the tables exist
+                if (!$service->tablesReady()) {
+                    return;
                 }
-                $actor = match ($attribution) {
-                    Service::ATTRIBUTION_SITE => $service->ensureSiteActor(),
-                    Service::ATTRIBUTION_AUTHOR => $author ? $service->ensureUserActor($author) : null,
-                    Service::ATTRIBUTION_AUTHOR_WITH_FALLBACK
-                        => ($author ? $service->ensureUserActor($author) : null) ?? $service->ensureSiteActor(),
-                    default => null,
-                };
+
+                $actor = $service->resolveActor((int)$resource->get('createdby'));
                 if (!$actor) {
                     $modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub: no actor to attribute resource ' . $resource->get('id') . ', skipping publication.');
                     return;
@@ -144,36 +140,16 @@ switch ($modx->event->name) {
                 }
                 $modx->activitypub_handled[$resourceId . ':' . (int)$isLive] = $modx->event->name;
 
-                // activitypub.base_path, normalized the same way as the
-                // OnPageNotFound branch and config/settings.php
-                $basePathManage = Service::normalizeBasePath(
-                    $modx->getOption('activitypub.base_path', null, Service::DEFAULT_BASE_PATH)
-                );
-                $owner = rtrim($modx->config['site_url'] ?? '', '/') . $basePathManage
-                    . '/users/' . $actor->get('username');
-
-                $activity = $modx->newObject(Activity::class);
-                $activity->set('action', $action);
-                $activity->set('type', $type);
-                $activity->set('resource', $resourceId);
-                $activity->set('actor', $actor->get('id'));
-                $activity->set('sensitive', 0);
-                $activity->set('public', 1);
-                $activity->set('createdon', time());
-                $activity->set('to', json_encode([ActivityBuilder::PUBLIC_AUDIENCE]));
-                $activity->set('cc', json_encode([$owner . '/followers']));
-                if (!$activity->save()) {
-                    $modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to save the ' . $action . ' activity for resource ' . $resourceId . '.');
+                // the row and its delivery are the shared ones of the backfill
+                // engine, so a published and a backfilled post are identical
+                $activity = $service->createActivityRow($resourceId, $actor, $action, $type);
+                if (!$activity) {
                     return;
                 }
 
                 // federation runs only after the row is saved; a slow or failed
                 // delivery must never break the document save
-                try {
-                    $service->deliverActivity($activity, $actor);
-                } catch (\Throwable $e) {
-                    $modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to deliver the ' . $action . ' activity for resource ' . $resourceId . ': ' . $e->getMessage());
-                }
+                $service->publishActivity($activity, $actor);
             } catch (\Throwable $e) {
                 $failed = $scriptProperties['resource'] ?? null;
                 $failedId = $failed instanceof modResource ? $failed->get('id') : '?';

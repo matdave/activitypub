@@ -27,7 +27,7 @@ Ext.extend(activitypub.window.Actor, MODx.Window, {
 
         if (!config.isUpdate) {
             fields.push({
-                xtype: 'activitypub-combo-user',
+                xtype: 'modx-combo-user',
                 fieldLabel: _('activitypub.field.user'),
                 name: 'user',
                 anchor: '100%',
