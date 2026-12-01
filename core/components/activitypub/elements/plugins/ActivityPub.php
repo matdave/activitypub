@@ -7,10 +7,24 @@
  * activitypub.base_path mount point, plus /{base_path}/* API requests, so
  * discovery works without any webserver rewrite rules.
  *
+ * OnDocFormPrerender: injects the ActivityPub tab into the resource edit
+ * form (the mediascanner house pattern) — an audience combo and a hashtags
+ * field, driven by the config JSON of the resource's current TV values. The
+ * tab only shows for resources that will federate: it bails on a new
+ * resource, before the tables exist, for activitypubExclude resources and
+ * for resources of a filtered template. The fields submit with the resource
+ * form under plain names; the manager JS lives in
+ * assets/components/activitypub/js/mgr/widgets/resource/tab.js.
+ *
  * OnDocFormSave / OnDocFormDelete / OnDocPublished / OnDocUnPublished: records
  * Create/Update/Delete ap_activity rows attributed through the
- * activitypub.attribution setting, honoring the activitypubExclude TV, then
- * delivers the saved row to follower inboxes. Before the package install has
+ * activitypub.attribution setting, honoring the activitypubExclude TV and
+ * the activitypub.templates template filter, then
+ * delivers the saved row to follower inboxes. The audience and hashtags the
+ * tab posted are persisted to the activitypubAudience/activitypubHashtags
+ * TVs and the audience drives the to/cc addressing and the public flag of
+ * the Create/Update row (a Delete keeps the minimal public form). Before the
+ * package install has
  * created the tables, the writes skip quietly (Service::tablesReady()). The
  * tree Publish/Unpublish processors fire OnDocPublished/OnDocUnPublished
  * instead of OnDocFormSave, and both events can land in one request for the
@@ -29,6 +43,7 @@ use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MODX\Revolution\modResource;
+use MODX\Revolution\modSystemEvent;
 use MODX\Revolution\modX;
 
 switch ($modx->event->name) {
@@ -102,15 +117,66 @@ switch ($modx->event->name) {
                     return;
                 }
 
+                // per-template filter: publication is gated, a retraction is
+                // never, so an already published post of a now filtered
+                // template still retracts its Delete when it goes away
+                $isLive = $resource->get('published') && !$resource->get('deleted');
+                if ($isLive && !$service->templateAllowed((int)$resource->get('template'))) {
+                    return;
+                }
+
+                $resourceId = (int)$resource->get('id');
+
+                // the tab posts the audience and hashtags with the resource
+                // form; the tree events carry no tab, so an unset key keeps
+                // the stored values. The audience of THIS save resolves from
+                // the post, then the stored TV, then public — the TV keeps a
+                // value the tab can fall back on for the next save.
+                $audience = null;
+                $postedAudience = $_POST['activitypub_audience'] ?? null;
+                if (is_string($postedAudience) && in_array($postedAudience, Service::AUDIENCES, true)) {
+                    $audience = $postedAudience;
+                }
+                if ($audience === null) {
+                    try {
+                        $tvAudience = $resource->getTVValue('activitypubAudience');
+                    } catch (\Throwable) {
+                        $tvAudience = null;
+                    }
+                    $audience = in_array((string)$tvAudience, Service::AUDIENCES, true)
+                        ? (string)$tvAudience
+                        : Service::AUDIENCE_PUBLIC;
+                }
+
+                // persist what the tab posted; a missing TV (setTVValue false
+                // or throwing) skips the persistence with one warning per
+                // request and never breaks the save
+                if (array_key_exists('activitypub_audience', $_POST) || array_key_exists('activitypub_hashtags', $_POST)) {
+                    $tvSaved = true;
+                    try {
+                        if (isset($_POST['activitypub_audience']) && is_string($_POST['activitypub_audience'])) {
+                            $tvSaved = (bool)$resource->setTVValue('activitypubAudience', $audience) && $tvSaved;
+                        }
+                        if (isset($_POST['activitypub_hashtags']) && is_string($_POST['activitypub_hashtags'])) {
+                            $hashtags = implode(',', ActivityBuilder::parseHashtags($_POST['activitypub_hashtags']));
+                            $tvSaved = (bool)$resource->setTVValue('activitypubHashtags', $hashtags) && $tvSaved;
+                        }
+                    } catch (\Throwable) {
+                        $tvSaved = false;
+                    }
+                    if (!$tvSaved && empty($modx->activitypub_tv_warned)) {
+                        $modx->activitypub_tv_warned = true;
+                        $modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the audience/hashtags template variables of resource ' . $resourceId . ' could not be saved (they may not exist on this install); the save continues without persisting the tab.');
+                    }
+                }
+
                 $actor = $service->resolveActor((int)$resource->get('createdby'));
                 if (!$actor) {
                     $modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub: no actor to attribute resource ' . $resource->get('id') . ', skipping publication.');
                     return;
                 }
 
-                $resourceId = (int)$resource->get('id');
                 $priorCount = (int)$modx->getCount(Activity::class, ['resource' => $resourceId]);
-                $isLive = $resource->get('published') && !$resource->get('deleted');
 
                 if ($isLive && $priorCount === 0) {
                     $action = ActivityBuilder::ACTION_CREATE;
@@ -141,8 +207,12 @@ switch ($modx->event->name) {
                 $modx->activitypub_handled[$resourceId . ':' . (int)$isLive] = $modx->event->name;
 
                 // the row and its delivery are the shared ones of the backfill
-                // engine, so a published and a backfilled post are identical
-                $activity = $service->createActivityRow($resourceId, $actor, $action, $type);
+                // engine, so a published and a backfilled post are identical;
+                // the audience of the tab drives the addressing of a
+                // Create/Update, a retraction keeps the minimal public form
+                $activity = $action === ActivityBuilder::ACTION_DELETE
+                    ? $service->createActivityRow($resourceId, $actor, $action, $type)
+                    : $service->createActivityRow($resourceId, $actor, $action, $type, $audience);
                 if (!$activity) {
                     return;
                 }
@@ -158,5 +228,115 @@ switch ($modx->event->name) {
         };
 
         $publishActivity($modx, $scriptProperties);
+        break;
+
+    case 'OnDocFormPrerender':
+        $renderTab = function (modX $modx, array $scriptProperties) {
+            try {
+                $resource = $scriptProperties['resource'] ?? null;
+                if (($scriptProperties['mode'] ?? null) === modSystemEvent::MODE_NEW || !$resource instanceof modResource) {
+                    return;
+                }
+
+                // TV opt-out, missing TV counts as included — the tab only
+                // shows for resources that will federate
+                if ($resource->getTVValue('activitypubExclude')) {
+                    return;
+                }
+
+                $service = $modx->services->get('activitypub');
+                if (!$service instanceof Service) {
+                    return;
+                }
+
+                // pre-install: no tables, no tab
+                if (!$service->tablesReady()) {
+                    return;
+                }
+
+                if (!$service->templateAllowed((int)$resource->get('template'))) {
+                    return;
+                }
+
+                $modx->controller->addLexiconTopic('activitypub:default');
+
+                $jsUrl = $service->getOption('jsUrl');
+                // same cache buster the CMP Base controller uses
+                $lit = (int)$modx->getOption('activitypub.lit', null, 0);
+
+                $modx->regClientStartupScript($jsUrl . 'mgr/activitypub.js?lit=' . $lit);
+                $modx->regClientStartupScript($jsUrl . 'mgr/widgets/resource/tab.js?lit=' . $lit);
+
+                // the config the tab widget reads: the resource, its current
+                // TV values, the connector and the actions the post-activity
+                // viewer (the next increment) will call
+                $audience = null;
+                try {
+                    $audience = $resource->getTVValue('activitypubAudience');
+                } catch (\Throwable) {
+                    $audience = null;
+                }
+                $hashtags = null;
+                try {
+                    $hashtags = $resource->getTVValue('activitypubHashtags');
+                } catch (\Throwable) {
+                    $hashtags = null;
+                }
+                $modx->regClientStartupHTMLBlock('
+                <script type="text/javascript">
+                    Ext.onReady(function() {
+                        activitypub.config = ' . $modx->toJSON([
+                    'resource' => [
+                        'id' => (int)$resource->get('id'),
+                        'audience' => in_array((string)$audience, Service::AUDIENCES, true) ? (string)$audience : Service::AUDIENCE_PUBLIC,
+                        'hashtags' => (string)$hashtags,
+                    ],
+                    'connectorUrl' => $service->getOption('connectorUrl'),
+                    'actions' => [
+                        'inbound' => 'MatDave\\ActivityPub\\Processors\\Inbound\\GetList',
+                    ],
+                ]) . ';
+                    });
+                </script>
+            ');
+
+                // the house tab injection: the fields live in the
+                // activitypub-resource-tab widget and submit with the resource
+                // form, the FormPanel serializes the whole <form> DOM on save
+                $modx->regClientStartupHTMLBlock('<script type="text/javascript">
+                Ext.onReady(function() {
+                    var tab = Ext.getCmp("modx-resource-tabs");
+                    if (tab && activitypub.config && activitypub.config.resource) {
+                        tab.add({
+                            title: _("activitypub"),
+                            cls: "modx-resource-tab",
+                            layout: "form",
+                            labelAlign: "top",
+                            labelSeparator: "",
+                            bodyCssClass: "tab-panel-wrapper main-wrapper",
+                            autoHeight: true,
+                            defaults: {
+                                border: false,
+                                msgTarget: "under"
+                            },
+                            items: [{
+                                html: "<p>" + _("activitypub.resource.tab_desc") + "</p>",
+                                cls: "panel-desc ls-panel-desc"
+                            }, {
+                                xtype: "activitypub-resource-tab",
+                                resource: activitypub.config.resource.id,
+                                audience: activitypub.config.resource.audience,
+                                hashtags: activitypub.config.resource.hashtags
+                            }]
+                        })
+                    }
+                });
+            </script>');
+            } catch (\Throwable $e) {
+                $modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to render the ActivityPub tab: ' . $e->getMessage());
+            }
+        };
+
+        $renderTab($modx, $scriptProperties);
         break;
 }

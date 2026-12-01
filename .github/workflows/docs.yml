@@ -1,0 +1,32 @@
+# Build-only CI for the documentation site: the Markdown content lives in
+# docs/, the Docusaurus scaffolding in website/. Deploying (GitHub Pages,
+# Vercel, Netlify or `docusaurus deploy`) is a deliberate extra step — see
+# docs/development.md#the-documentation-site.
+name: docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Docusaurus site
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build

@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Production build
+build/
+
+# Docusaurus cache and generated files
+.docusaurus/
+
+# Translations
+i18n/
+
+# Environment
+.env
+.env.*

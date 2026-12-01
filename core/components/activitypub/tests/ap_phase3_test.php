@@ -138,7 +138,7 @@ class FakeModx extends modX
         if ($options !== null && array_key_exists($key, $options)) return $options[$key];
         return $this->config[$key] ?? $default;
     }
-    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://example.test/r' . $id; }
+    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://social.mysite.tld/r' . $id; }
     public function newQuery($className, $criteria = null, $cacheFlag = true) { return new FakeCountQuery(); }
     public function getIterator($className, $criteria = null, $cacheFlag = true) {
         return new \ArrayIterator([]); // no follower fixtures in this harness
@@ -306,7 +306,7 @@ function checkCollections(string $label, array $new, bool $published) {
     }
 }
 
-const OWNER = 'https://example.test/activitypub/users/alice';
+const OWNER = 'https://social.mysite.tld/activitypub/users/alice';
 
 function makeResource(array $data = []): FakeResource {
     return new FakeResource($data + ['id' => 42, 'pagetitle' => 'Hello', 'description' => 'A page', 'publishedon' => 1000, 'editedon' => 2000, 'published' => 1, 'deleted' => 0, 'createdby' => 2]);
@@ -320,7 +320,7 @@ function makeActivityRow(array $data = [], ?FakeResource $resource = null): Fake
 
 function freshModx(string $attribution = 'site'): FakeModx {
     $m = new FakeModx();
-    $m->config = ['site_url' => 'https://example.test/', 'activitypub.attribution' => $attribution, 'activitypub.site_user' => 1, 'activitypub.nodeName' => 'Test Site'];
+    $m->config = ['site_url' => 'https://social.mysite.tld/', 'activitypub.attribution' => $attribution, 'activitypub.site_user' => 1, 'activitypub.nodeName' => 'Test Site'];
     $m->users = [makeUser(1, 'admin'), makeUser(2, 'jane')];
     $m->event->name = 'OnDocFormSave';
     $m->services->items['activitypub'] = makeService($m);
@@ -418,7 +418,7 @@ check('6 public', $row->get('public'), 1);
 check('6 createdon set', (int)$row->get('createdon') > 0, true);
 check('6 sensitive 0', $row->get('sensitive'), 0);
 check('6 to json', json_decode($row->get('to'), true), ['https://www.w3.org/ns/activitystreams#Public']);
-check('6 cc json', json_decode($row->get('cc'), true), ['https://example.test/activitypub/users/test-site/followers']);
+check('6 cc json', json_decode($row->get('cc'), true), ['https://social.mysite.tld/activitypub/users/test-site/followers']);
 
 echo "--- 7. plugin: re-save published -> Update, prior rows kept ---\n";
 

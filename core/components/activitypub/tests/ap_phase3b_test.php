@@ -27,9 +27,9 @@ use MODX\Revolution\modX;
 use phpseclib3\Crypt\RSA;
 
 const PLUGIN_PATH = __DIR__ . '/../elements/plugins/ActivityPub.php';
-const OWNER = 'https://example.test/activitypub/users/alice';
+const OWNER = 'https://social.mysite.tld/activitypub/users/alice';
 const BOB = 'https://remote.example/bob';
-const INBOX_URL = 'https://example.test/activitypub/users/alice/inbox';
+const INBOX_URL = 'https://social.mysite.tld/activitypub/users/alice/inbox';
 
 // ---------- keys (real phpseclib, generated once) ----------
 
@@ -194,7 +194,7 @@ class FakeModx extends modX
         if ($options !== null && array_key_exists($key, $options)) return $options[$key];
         return $this->config[$key] ?? $default;
     }
-    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://example.test/r' . $id; }
+    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://social.mysite.tld/r' . $id; }
     public function newQuery($className, $criteria = null, $cacheFlag = true) { return new FakeCountQuery(); }
     public function getCount($className, $criteria = null) {
         if (is_a((string)$className, Activity::class, true)) {
@@ -308,7 +308,7 @@ function makeActivityRow(array $data = [], ?FakeResource $resource = null): Fake
 
 function freshModx(): FakeModx {
     $m = new FakeModx();
-    $m->config = ['site_url' => 'https://example.test/', 'activitypub.attribution' => 'site', 'activitypub.site_user' => 1, 'activitypub.nodeName' => 'Test Site'];
+    $m->config = ['site_url' => 'https://social.mysite.tld/', 'activitypub.attribution' => 'site', 'activitypub.site_user' => 1, 'activitypub.nodeName' => 'Test Site'];
     $m->users = [makeUser(1, 'admin'), makeUser(2, 'jane')];
     $m->event->name = 'OnDocFormSave';
     $m->services->items['activitypub'] = makeService($m);
@@ -367,7 +367,7 @@ function addFollowerRow(FakeModx $modx, int $actorId, string $user, array $extra
 
 function makeInboxEnv(array $responses, array &$recorded, array $keys, string $username = 'alice', int $manual = 0): array {
     $modx = new FakeModx();
-    $modx->config = ['site_url' => 'https://example.test/'];
+    $modx->config = ['site_url' => 'https://social.mysite.tld/'];
     $actor = makeActor($modx, $keys, $username, 1, $manual);
     $modx->actors[] = $actor;
     $inbox = new Inbox(
@@ -382,7 +382,7 @@ function makeInboxEnv(array $responses, array &$recorded, array $keys, string $u
 
 function makeDeliveryEnv(array $responses, array &$recorded, array $keys, array $config = []): array {
     $modx = new FakeModx();
-    $modx->config = ['site_url' => 'https://example.test/'];
+    $modx->config = ['site_url' => 'https://social.mysite.tld/'];
     $actor = makeActor($modx, $keys, 'alice', 1);
     $modx->actors[] = $actor;
     $delivery = new Delivery($modx, makeClient($responses, $recorded), $config);
@@ -399,7 +399,7 @@ $recorded = [];
 
 $recorded = [];
 $modx = new FakeModx();
-$modx->config = ['site_url' => 'https://example.test/'];
+$modx->config = ['site_url' => 'https://social.mysite.tld/'];
 $actor = makeActor($modx, $aliceKeys, 'alice', 1);
 $modx->actors[] = $actor;
 $delivery = new Delivery($modx, makeClient([new Response(202)], $recorded));
@@ -487,9 +487,9 @@ echo "--- 5. follow on manual-approval actor: approved 0 ---\n";
 $recorded = [];
 
 $followLocked = $followActivity;
-$followLocked['object'] = 'https://example.test/activitypub/users/locked';
+$followLocked['object'] = 'https://social.mysite.tld/activitypub/users/locked';
 [$modx, $actor, $inbox] = makeInboxEnv([jsonResponse($bobDoc), jsonResponse($bobDoc), new Response(202)], $recorded, $aliceKeys, 'locked', 1);
-$resp = $inbox->post(signedInboxRequest('https://example.test/activitypub/users/locked/inbox', $followLocked, BOB . '#main-key', $bobKeys['private'], 'locked'));
+$resp = $inbox->post(signedInboxRequest('https://social.mysite.tld/activitypub/users/locked/inbox', $followLocked, BOB . '#main-key', $bobKeys['private'], 'locked'));
 check('5 success true', json_decode((string)$resp->getBody(), true)['success'], true);
 check('5 approved 0', $modx->followers[0]->get('approved'), 0);
 check('5 row user', $modx->followers[0]->get('user'), BOB);
@@ -690,7 +690,7 @@ echo "--- 21. delivery: key generation impossible ---\n";
 $recorded = [];
 
 $modx = new FakeModx();
-$modx->config = ['site_url' => 'https://example.test/'];
+$modx->config = ['site_url' => 'https://social.mysite.tld/'];
 $actor = new BrokenKeyActor(['id' => 1, 'username' => 'alice']);
 $actor->modx = $modx;
 $delivery = new Delivery($modx, makeClient([], $recorded));
@@ -702,7 +702,7 @@ check('21 ERROR logged', count(array_filter($modx->logs, fn($l) => $l[0] === mod
 // private key column empty although the keypair "exists"
 $recorded2 = [];
 $modx2 = new FakeModx();
-$modx2->config = ['site_url' => 'https://example.test/'];
+$modx2->config = ['site_url' => 'https://social.mysite.tld/'];
 $actor2 = new EmptyKeyActor(['id' => 1, 'username' => 'alice']);
 $actor2->modx = $modx2;
 $delivery2 = new Delivery($modx2, makeClient([], $recorded2));
@@ -714,7 +714,7 @@ echo "--- 22. service: deliverActivity delegates and caches the Delivery ---\n";
 $recorded = [];
 
 $modx = new FakeModx();
-$modx->config = ['site_url' => 'https://example.test/'];
+$modx->config = ['site_url' => 'https://social.mysite.tld/'];
 $actor = makeActor($modx, $aliceKeys, 'alice', 1);
 $svc = makeService($modx);
 $ref = new ReflectionProperty(Service::class, 'delivery');
@@ -794,7 +794,7 @@ $e2ePosts = postsOf($recorded);
 check('23 e2e one POST', count($e2ePosts), 1);
 check('23 e2e POST to follower inbox', (string)$e2ePosts[0]->getUri(), 'https://mastodon.test/u9/inbox');
 $e2ePayload = json_decode((string)$e2ePosts[0]->getBody(), true);
-check('23 e2e payload activity', [$e2ePayload['type'], $e2ePayload['actor']], ['Create', 'https://example.test/activitypub/users/test-site']);
+check('23 e2e payload activity', [$e2ePayload['type'], $e2ePayload['actor']], ['Create', 'https://social.mysite.tld/activitypub/users/test-site']);
 check('23 e2e payload signed', (new MessageVerifier())->verify($e2ePosts[0], $m->actors[0]->get('publickey')), true);
 
 echo "--- 24. Posts/Post refactor: buildObject equals the old inline logic ---\n";

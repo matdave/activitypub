@@ -262,7 +262,7 @@ check('5e tree publish also silent', count($m->activities) + count($m->logs) + $
 echo "--- 6. tables PRESENT: plugin behaves exactly as before the hotfix ---\n";
 
 $m = new FakeModx(); // tables present by default
-$m->config = $installedConfig + ['site_url' => 'https://example.test/'];
+$m->config = $installedConfig + ['site_url' => 'https://social.mysite.tld/'];
 $m->users = [['id' => 1]];
 $svc = makeService($m);
 $delivery = new RecordingDelivery($m);

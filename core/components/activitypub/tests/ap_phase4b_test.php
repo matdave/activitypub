@@ -28,14 +28,14 @@ use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
 use phpseclib3\Crypt\RSA;
 
-const OWNER = 'https://example.test/activitypub/users/alice';
-const OWNER_DAVE = 'https://example.test/activitypub/users/dave';
+const OWNER = 'https://social.mysite.tld/activitypub/users/alice';
+const OWNER_DAVE = 'https://social.mysite.tld/activitypub/users/dave';
 const POST7 = OWNER . '/posts/7';
 const POST8 = OWNER_DAVE . '/posts/8';
 const BOB = 'https://remote.example/bob';
 const CAROL = 'https://remote.example/carol';
 const ERIN = 'https://remote.example/@erin';
-const INBOX_URL = 'https://example.test/activitypub/users/alice/inbox';
+const INBOX_URL = 'https://social.mysite.tld/activitypub/users/alice/inbox';
 
 // ---------- keys (real phpseclib) ----------
 
@@ -297,7 +297,7 @@ class FakeModx extends modX
         if ($options !== null && array_key_exists($key, $options)) return $options[$key];
         return $this->config[$key] ?? $default;
     }
-    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://example.test/r' . $id; }
+    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://social.mysite.tld/r' . $id; }
     public function newQuery($class, $criteria = null, $cacheFlag = true) { return new FakeQuery($this); }
     public function getCount($className, $criteria = null) {
         $this->queries[] = ['count', is_a((string)$className, Inbound::class, true) ? 'inbound' : (string)$className];
@@ -451,7 +451,7 @@ function bodyOf($response): array {
 function makeEnv(array $responses = [], array &$recorded = []): array {
     global $aliceKeys, $bobKeys;
     $modx = new FakeModx();
-    $modx->config = ['site_url' => 'https://example.test/'];
+    $modx->config = ['site_url' => 'https://social.mysite.tld/'];
     $modx->fakeCache = new FakeCacheManager();
     $modx->cacheManager = $modx->fakeCache;
     $modx->actors[] = makeActor($modx, $aliceKeys, 'alice', 1);
@@ -466,14 +466,14 @@ function makeEnv(array $responses = [], array &$recorded = []): array {
 }
 
 function collectionRequest(string $collection, string $alias = 'alice', int $id = 7, int $page = 0): ServerRequest {
-    $url = 'https://example.test/activitypub/users/' . $alias . '/posts/' . $id . '/' . $collection;
+    $url = 'https://social.mysite.tld/activitypub/users/' . $alias . '/posts/' . $id . '/' . $collection;
     $request = new ServerRequest('GET', $url . ($page > 0 ? '?page=' . $page : ''));
     $request = $request->withAttribute('alias', $alias)->withAttribute('id', (string)$id);
     return $request->withQueryParams($page > 0 ? ['page' => $page] : []);
 }
 
 function outboxRequest(string $alias = 'alice', int $page = 1): ServerRequest {
-    $request = new ServerRequest('GET', 'https://example.test/activitypub/users/' . $alias . '/outbox?page=' . $page);
+    $request = new ServerRequest('GET', 'https://social.mysite.tld/activitypub/users/' . $alias . '/outbox?page=' . $page);
     $request = $request->withAttribute('alias', $alias);
     return $request->withQueryParams(['page' => $page]);
 }

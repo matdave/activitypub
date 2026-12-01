@@ -77,11 +77,34 @@ $_lang['activitypub.inbound_remove_multiple_confirm'] = 'Remove the selected inb
 // combo empty text, referenced by the manager combos
 $_lang['activitypub.combo.empty.directive'] = '- select -';
 
+// the resource edit tab (the ActivityPub tab of the resource form)
+$_lang['activitypub.resource.tab_desc'] = 'How this resource federates as an ActivityPub post. The audience and hashtags below apply when the resource is saved.';
+$_lang['activitypub.resource.audience'] = 'Audience';
+$_lang['activitypub.resource.audience_desc'] = 'Who receives the post: Public lists it in the public outbox, Unlisted keeps it readable but out of the public timeline, Followers delivers it to your followers only.';
+$_lang['activitypub.resource.hashtags'] = 'Hashtags';
+$_lang['activitypub.resource.hashtags_desc'] = 'Comma-separated hashtags merged into the post tags, e.g. modx, webdev.';
+$_lang['activitypub.resource.viewer_coming'] = 'A viewer for the replies, likes and shares of this post arrives in the next release.';
+$_lang['activitypub.resource.activity_title'] = 'Interactions & Post Activity';
+$_lang['activitypub.resource.activity_desc'] = 'Inbound fediverse activity received for this post, including replies, likes, and shares.';
+$_lang['activitypub.resource.no_activity'] = 'No fediverse activity recorded for this resource yet.';
+$_lang['activitypub.resource.replies'] = 'Replies';
+$_lang['activitypub.resource.likes'] = 'Likes';
+$_lang['activitypub.resource.shares'] = 'Shares';
+$_lang['activitypub.resource.total_interactions'] = 'Total';
+$_lang['activitypub.resource.type_reply'] = 'Reply';
+$_lang['activitypub.resource.type_like'] = 'Like';
+$_lang['activitypub.resource.type_share'] = 'Share';
+$_lang['activitypub.filter.all'] = 'All';
+$_lang['activitypub.filter.clear'] = 'Clear';
+
 // the backfill snippet
-$_lang['activitypub.snippet.backfill_desc'] = 'Publish the resources that were published before ActivityPub was installed.';
+$_lang['activitypub.snippet.backfill_desc'] = 'Publish the resources that were published before ActivityPub was installed. The snippet is called activitypubBackfill.';
 $_lang['activitypub.snippet.backfill_start_id_desc'] = 'The cursor: only resources with a greater id are read.';
 $_lang['activitypub.snippet.backfill_limit_desc'] = 'The number of resources to read, 0 for all of them.';
 $_lang['activitypub.snippet.backfill_context_desc'] = 'The context key to read, empty for every context.';
 $_lang['activitypub.snippet.backfill_deliver_desc'] = 'Federate the created posts, off by default.';
 $_lang['activitypub.snippet.backfill_dry_run_desc'] = 'Report what would be created without writing anything.';
 $_lang['activitypub.snippet.backfill_include_excluded_desc'] = 'Ignore the activitypubExclude template variable.';
+$_lang['activitypub.snippet.backfill_site_url_desc'] = 'The base URL of the site, e.g. https://example.tld; the override applies to this run only and is never written to the database.';
+$_lang['activitypub.snippet.backfill_allow_placeholder_desc'] = 'Write the rows even when the base URL is a placeholder, e.g. http://localhost.';
+$_lang['activitypub.snippet.backfill_repair_cc_desc'] = 'Rewrite the cc of the rows that were written already, no new rows.';

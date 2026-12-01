@@ -3,7 +3,7 @@
  * Backfill the ActivityPub posts of the resources that were published before
  * the extra was installed.
  *
- * The script runs the same engine as the activitypub:backfill snippet
+ * The script runs the same engine as the activitypubBackfill snippet
  * (MatDave\ActivityPub\Utils\Backfill), so both produce the same rows.
  *
  * Usage:
@@ -17,6 +17,15 @@
  *   --include-excluded  ignore the activitypubExclude TV
  *   --actor=0           the id of the actor that owns the rows, 0 lets the
  *                       activitypub.attribution setting decide
+ *   --site-url=URL      the base URL of the site, e.g. https://example.tld;
+ *                       the override applies to this run only and is never
+ *                       written to the database
+ *   --allow-placeholder  write the rows even when the base URL is a
+ *                       placeholder (localhost, an IP address, a reserved
+ *                       example domain): the followers cc is left empty and
+ *                       nothing is federated
+ *   --repair-cc         rewrite the cc of the existing rows to the followers
+ *                       URL of the effective base URL, no new rows are created
  *   --help              this text
  *
  * Without --dry-run the script writes the rows. The federation is opt-in
@@ -25,6 +34,12 @@
  *
  * The script boots MODX the way the core does: config.core.php, the core
  * autoloader and the web context, so it needs no manager session.
+ *
+ * MODX derives the site_url from the incoming request when the install
+ * carries no site_url of its own, so a command line run falls back to the
+ * base URL of the install (http://localhost on a command line install). The
+ * run refuses to write rows when that fallback is a placeholder: pass
+ * --site-url= with the real base URL of the site.
  */
 
 use MatDave\ActivityPub\Service;
@@ -118,6 +133,9 @@ try {
         'dry_run' => $options['dry_run'],
         'include_excluded' => $options['include_excluded'],
         'actor' => $options['actor'],
+        'site_url' => $options['site_url'],
+        'allow_placeholder' => $options['allow_placeholder'],
+        'repair_cc' => $options['repair_cc'],
     ]);
 } catch (Throwable $e) {
     fwrite(STDERR, 'ActivityPub backfill: the run failed: ' . $e->getMessage() . "\n");
@@ -127,6 +145,12 @@ try {
 echo Backfill::summaryLine($summary), "\n";
 foreach ($summary['errors'] as $error) {
     echo '  error: ', $error, "\n";
+}
+
+if (!empty($summary['refused'])) {
+    fwrite(STDERR, refusalMessage($summary, (bool)$options['dry_run']));
+    $completed = true;
+    exit($options['dry_run'] ? 0 : 1);
 }
 
 $completed = true;
@@ -145,6 +169,9 @@ function parseOptions(array $argv): array
         'dry_run' => false,
         'include_excluded' => false,
         'actor' => 0,
+        'site_url' => '',
+        'allow_placeholder' => false,
+        'repair_cc' => false,
         'help' => false,
     ];
 
@@ -162,6 +189,12 @@ function parseOptions(array $argv): array
                 continue 2;
             case '--include-excluded':
                 $options['include_excluded'] = true;
+                continue 2;
+            case '--allow-placeholder':
+                $options['allow_placeholder'] = true;
+                continue 2;
+            case '--repair-cc':
+                $options['repair_cc'] = true;
                 continue 2;
         }
 
@@ -184,12 +217,36 @@ function parseOptions(array $argv): array
             case 'actor':
                 $options['actor'] = max(0, (int)$value);
                 break;
+            case 'site-url':
+                $options['site_url'] = trim($value);
+                break;
             default:
                 throw new InvalidArgumentException('unknown option "--' . $name . '"');
         }
     }
 
     return $options;
+}
+
+/**
+ * The message of a run that refuses to write rows because the base URL of the
+ * site is a placeholder.
+ */
+function refusalMessage(array $summary, bool $dryRun): string
+{
+    $siteUrl = (string)($summary['site_url'] ?? '');
+    $message = "ActivityPub backfill: the site_url \"{$siteUrl}\" is a placeholder (localhost, an IP address or a reserved example domain).\n";
+    if ($dryRun) {
+        $message .= "A run that writes would be refused, because every actor URI, followers URL and post URL of the run would point at the wrong host.\n";
+    } else {
+        $message .= "The run refuses to write, because every actor URI, followers URL and post URL of the run would point at the wrong host.\n";
+    }
+    $message .= "MODX derives the site_url from the incoming request, and a command line run has no request: name the real base URL of the site.\n\n";
+    $message .= "  php core/components/activitypub/cli/backfill.php --site-url=https://your-domain.tld\n\n";
+    $message .= "To write the rows with the placeholder base anyway (the followers cc is left empty and nothing is federated):\n\n";
+    $message .= "  php core/components/activitypub/cli/backfill.php --allow-placeholder\n";
+
+    return $message;
 }
 
 /**
@@ -212,6 +269,19 @@ function usage(): string
       --include-excluded  ignore the activitypubExclude TV
       --actor=0           the id of the actor that owns the rows, 0 lets the
                           activitypub.attribution setting decide
+      --site-url=URL      the base URL of the site, e.g. https://example.tld.
+                          The override applies to this run only: it is an
+                          in-memory option and is never written to the
+                          database. It drives the actor URIs, the followers
+                          collection and the URLs of the posts.
+      --allow-placeholder  write the rows even when the base URL is a
+                          placeholder (localhost, an IP address or a reserved
+                          example domain). The followers cc is left empty and
+                          nothing is federated.
+      --repair-cc         rewrite the cc of the existing rows to the followers
+                          URL of the effective base URL (an empty cc when the
+                          base URL is a placeholder). No row is created and no
+                          other column of a row is touched.
       --help              this text
 
     Without --dry-run the script writes the rows. The federation is opt-in
@@ -220,6 +290,12 @@ function usage(): string
 
     The run is idempotent: a resource that already has an ap_activity row is
     skipped, so the run can be repeated and resumed with the printed cursor.
+
+    MODX derives the site_url from the incoming request when the install
+    carries no site_url of its own, so a command line run falls back to the
+    base URL of the install (http://localhost on a command line install). A
+    run that writes rows refuses such a placeholder base: pass --site-url= with
+    the real base URL of the site. Use --dry-run to see what a run would do.
 
     TEXT;
 }

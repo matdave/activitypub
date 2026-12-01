@@ -24,6 +24,7 @@ class GetList extends GetListProcessor
     public $dynamicFilter = [
         'type' => 'type',
         'query' => ['actor:LIKE', 'OR:target:LIKE'],
+        'resource' => 'resource',
     ];
 
     public function checkPermissions(): bool

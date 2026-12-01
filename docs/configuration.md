@@ -1,0 +1,109 @@
+---
+title: Configuration
+description: Every activitypub.* system setting, its default, and what breaks when it is wrong — plus the template variables the extra ships.
+sidebar_position: 3
+---
+
+# Configuration
+
+All settings live in the `activitypub` namespace (System Settings → filter by namespace `activitypub`).
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `activitypub.attribution` | textfield | `site` | Which actor owns a published resource's activity: `site`, `author` or `author_with_fallback`. See the [modes](#activitypubattribution). |
+| `activitypub.site_user` | number | `1` | The ID of the MODX user that owns the site actor. |
+| `activitypub.nodeName` | text | *(empty)* | The name of your ActivityPub node; falls back to `site_name` when empty. |
+| `activitypub.nodeDescription` | text | *(empty)* | A short node description for NodeInfo; falls back to the homepage (`site_start`) description field when empty. |
+| `activitypub.base_path` | textfield | `/activitypub` | The URI path the API is served under. See [the base path](#activitypubbase_path). |
+| `activitypub.blocklist` | textarea | *(empty)* | Remote domains to block from federation. See [the blocklist](#activitypubblocklist). |
+| `activitypub.templates` | textfield | *(empty)* | Which resource templates publish. See [the template filter](#activitypubtemplates). |
+
+## `activitypub.attribution`
+
+Decides which actor the activities of a published resource are attributed to:
+
+| Mode | Actor used |
+| --- | --- |
+| `site` *(default)* | The site actor — the actor owned by the user in `activitypub.site_user`. It is created on demand if it does not exist yet. |
+| `author` | The actor of the resource **creator** (ownership follows `createdby`, not the last editor). The actor is created on demand. When the creator has no usable user record, the activity is skipped (logged as "no actor to attribute resource …"). |
+| `author_with_fallback` | The author's actor when available, otherwise the site actor. |
+
+An invalid value falls back to `site` and logs a warning.
+
+**What breaks if it is wrong:** in `author` mode, resources created by users that cannot get an actor never federate; in `site` mode with a `site_user` that does not exist, the site actor cannot be ensured and publishing logs a warning instead of a post.
+
+## `activitypub.site_user`
+
+The ID of the MODX user that owns the site actor (the actor every `site`-attributed activity carries). The user must exist: if it does not, the site actor cannot be ensured, and the plugin logs a warning instead of creating an actor.
+
+**What breaks if it is wrong:** a `site_user` pointing at a deleted user means no site actor, and in `site` or fallback mode no activities are recorded at all.
+
+## `activitypub.nodeName` and `activitypub.nodeDescription`
+
+The display name and description of your node in the [NodeInfo](./federation.md#route-map) 2.0 document (`metadata.nodeName` / `metadata.nodeDescription`). `nodeName` falls back to the `site_name` context setting; `nodeDescription` falls back to the `description` field of the homepage resource (`site_start`).
+
+**What breaks if they are wrong:** nothing breaks — the NodeInfo document just advertises the fallback values.
+
+## `activitypub.base_path`
+
+The URI path the API is served under, e.g. `/activitypub`. It builds:
+
+- the actor URIs (`site_url + base_path + /users/{username}`) and everything derived from them (the followers collection, post URIs, the `keyId` of signatures),
+- the redirect targets of the `/.well-known/*` mappings (see [federation](./federation.md#route-map)).
+
+Normalization: the value is trimmed to a leading slash without a trailing slash; an empty value falls back to `/activitypub`.
+
+**Keep it in sync with the front controller.** The Slim front controller boots before MODX, so it cannot read this system setting; it mirrors the value through the `ACTIVITYPUB_BASE_PATH` environment variable (or `base_path_manage` in `core/components/activitypub/config/local.php`). If the two disagree, the URIs the plugin and the service generate point at a different mount point than the one the API actually serves — actor documents, post URLs and signature `keyId`s all go wrong.
+
+**What breaks if it is wrong:** actor URIs that no route answers, followers collections that remote servers cannot resolve, deliveries signed with a `keyId` that does not match the served actor document.
+
+## `activitypub.blocklist`
+
+Remote domains this site neither receives activities from nor delivers to.
+
+**Format:** entries separated by newlines, commas or semicolons. An entry can be written bare (`spam.example`), as an `@user@host` handle, or with a scheme and a path (`https://spam.example/anything`) — anything that does not reduce to a hostname is dropped. Matching is host-based and case-insensitive: an entry matches its host **exactly and every subdomain of it** (`evil.com` blocks `sub.evil.com`, never `notevil.com`). A URI without a host is never blocked.
+
+**Enforcement:**
+
+- the inbox answers `403` before any HTTP signature work to an activity whose actor lives on a blocked host,
+- delivery skips recipients and inboxes on blocked hosts (a batch that is blocked entirely produces no delivery at all).
+
+**What breaks if it is wrong:** a typo in an entry means the host is not blocked; an entry that reduces to an empty hostname is silently ignored.
+
+## `activitypub.templates`
+
+Which resource templates publish to ActivityPub, by template id. Entries are separated by commas and/or whitespace, and an entry is a plain integer with an optional leading minus (`3`, `-0`, `-2`):
+
+| Setting | Templates that publish |
+| --- | --- |
+| *(empty, the default)* | **Every** template — the filter is off. |
+| `1, 3, 4` | Only templates `1`, `3` and `4` (an allowlist). |
+| `-0, -2, -5` | Every template **except** `0`, `2` and `5` (an exclusion list). |
+| `1, -2, 3` | An exclusion list: everything except `2`. The positive entries are ignored, with a one-time warning. |
+| `1, x, 3` | Templates `1` and `3` — `x` is not a template id, so it is ignored, with a one-time warning. |
+| `x, y` | Every template — a list with no usable entry filters nothing (a typo never blackholes the whole feed), with a one-time warning. |
+
+Rules:
+
+- **Any negative entry makes the whole list an exclusion list.** `-0, -2, -5` means "all templates except 0, 2 and 5"; positive entries mixed into such a list are ignored and warned about once. A list of positives only (`1, 3, 4`) is an allowlist.
+- **Template `0` is a resource without a template.** `-0` excludes those resources; `0` in an allowlist publishes them.
+- The filter is **publication-only**: it decides whether a live resource gets its `Create`/`Update` row. A retraction is never gated — unpublishing or deleting a resource that was already published still records and delivers its `Delete`/`Tombstone`, so remote servers retract the stale post.
+- The warnings (ignored positives, invalid entries) are logged once per request, not once per resource.
+
+The same gate runs in the [publish plugin](./publishing.md#the-activitypubtemplates-filter) and in the [backfill](./backfill.md), so a backfilled post follows the filter exactly like a published one.
+
+**What breaks if it is wrong:** a template id that does not exist simply never matches (harmless); an allowlist that misses your post templates means those posts silently do not federate — check the resource's template in the manager when a post is missing from the outbox.
+
+## Template variables
+
+The extra ships three template variables. All of them install **unattached** — attach them to the templates whose resources should show them (a missing TV counts as the default on both the publish path and the tab):
+
+| TV | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| `activitypubExclude` | checkbox | `0` | Excludes a resource from federation. See [Publishing → The `activitypubExclude` TV](./publishing.md#the-activitypubexclude-tv). |
+| `activitypubAudience` | listbox | `public` | The audience of the resource's post: `Public`, `Unlisted` or `Followers`. See [Publishing → Audience](./publishing.md#audience). |
+| `activitypubHashtags` | textfield | *(empty)* | Comma-separated hashtags merged into the post's tags. See [Publishing → The hashtags of a post](./publishing.md#the-hashtags-of-a-post). |
+
+The `activitypubAudience` options are `Public==public||Unlisted==unlisted||Followers==followers` — the stored values are the lowercase levels the plugin validates against. An invalid or missing value addresses the post as `public`.
+
+**What breaks if they are missing:** nothing fatals — a resource without the TVs federates as a public post, the [tab](./manager.md#the-activitypub-tab-of-the-resource-form) still renders, and saving it logs one warning per request that the tab values could not be persisted (the choice still applies to that save's row).

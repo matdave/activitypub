@@ -1,0 +1,20 @@
+/* Minimal custom styling; the classic preset carries the look. */
+:root {
+  --ifm-color-primary: #2e7d6f;
+  --ifm-color-primary-dark: #297164;
+  --ifm-color-primary-darker: #276a5e;
+  --ifm-color-primary-darkest: #20574e;
+  --ifm-color-primary-light: #378c7c;
+  --ifm-color-primary-lighter: #3d9484;
+  --ifm-color-primary-lightest: #52a89a;
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #5cbfae;
+  --ifm-color-primary-dark: #46b0a0;
+  --ifm-color-primary-darker: #41a797;
+  --ifm-color-primary-darkest: #348b7d;
+  --ifm-color-primary-light: #72c9ba;
+  --ifm-color-primary-lighter: #7fd0c2;
+  --ifm-color-primary-lightest: #9ddcd0;
+}

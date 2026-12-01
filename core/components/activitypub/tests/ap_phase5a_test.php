@@ -614,7 +614,7 @@ function addUser(FakeModx $m, int $id, string $username, string $fullname = '', 
     $user->data['password'] = $password;
     $profile = new FakeProfile();
     $profile->modx = $m;
-    $profile->data = ['id' => $id, 'internalKey' => $id, 'fullname' => $fullname, 'email' => $username . '@example.test'];
+    $profile->data = ['id' => $id, 'internalKey' => $id, 'fullname' => $fullname, 'email' => $username . '@social.mysite.tld'];
     $user->profile = $profile;
     $m->profiles[] = $profile;
     $m->users[] = $user;
@@ -686,7 +686,7 @@ echo "--- 3. actor create ---\n";
 $m = makeEnv();
 makeLogin($m);
 addUser($m, 5, 'Dave van der Berg', 'Dave Smith');
-$response = runP(ActorCreate::class, $m, ['user' => '5', 'type' => 'Service', 'fullname' => 'Dave', 'profile' => 'https://example.test/~dave', 'icon' => 'icons/dave.png', 'manuallyApprovesFollowers' => 'on'])->response;
+$response = runP(ActorCreate::class, $m, ['user' => '5', 'type' => 'Service', 'fullname' => 'Dave', 'profile' => 'https://social.mysite.tld/~dave', 'icon' => 'icons/dave.png', 'manuallyApprovesFollowers' => 'on'])->response;
 check('3a create succeeds', $response['success'], true);
 $created = $response['object'];
 check('3b username is slugified', $created['username'], 'dave-van-der-berg');
@@ -734,14 +734,14 @@ $m = makeEnv();
 makeLogin($m);
 addUser($m, 5, 'dave', 'Dave Smith');
 $actor = addActor($m, ['user' => 5, 'username' => 'dave', 'fullname' => 'Dave', 'profile' => '', 'icon' => '', 'type' => 'Person', 'manuallyApprovesFollowers' => 0, 'privatekey' => 'PRIVKEY-1', 'publickey' => 'PUBKEY-1']);
-$row = ['id' => $actor->get('id'), 'user' => 99, 'username' => 'hacked', 'privatekey' => 'EVIL', 'publickey' => 'EVILPUB', 'type' => 'Service', 'fullname' => 'Dave Smith', 'profile' => 'https://example.test/~dave', 'icon' => 'dave.png', 'manuallyApprovesFollowers' => true, 'createdon' => 12345];
+$row = ['id' => $actor->get('id'), 'user' => 99, 'username' => 'hacked', 'privatekey' => 'EVIL', 'publickey' => 'EVILPUB', 'type' => 'Service', 'fullname' => 'Dave Smith', 'profile' => 'https://social.mysite.tld/~dave', 'icon' => 'dave.png', 'manuallyApprovesFollowers' => true, 'createdon' => 12345];
 $response = runP(ActorUpdateFromGrid::class, $m, ['data' => json_encode($row)])->response;
 check('4a update succeeds', $response['success'], true);
 $updated = $response['object'];
 check('4b fullname updated', $updated['fullname'], 'Dave Smith');
 check('4c type updated', $updated['type'], 'Service');
 check('4d checkbox true normalizes to 1', $updated['manuallyApprovesFollowers'], 1);
-check('4e profile updated', $updated['profile'], 'https://example.test/~dave');
+check('4e profile updated', $updated['profile'], 'https://social.mysite.tld/~dave');
 check('4f the response row has no privatekey', isset($updated['privatekey']), false);
 check('4g username change ignored', $actor->get('username'), 'dave');
 check('4h user change ignored', $actor->get('user'), 5);
@@ -812,7 +812,7 @@ assertNoSecrets('6g follower list', $body['results']);
 echo "--- 7. follower approval + Accept federation ---\n";
 $m = makeEnv();
 makeLogin($m);
-$m->config['site_url'] = 'https://example.test/';
+$m->config['site_url'] = 'https://social.mysite.tld/';
 addUser($m, 1, 'site-admin');
 addActor($m, ['user' => 1, 'username' => 'site-admin']);
 $follower = addFollower($m, ['actor' => 1, 'user' => 'https://remote.example/bob', 'approved' => 0]);
@@ -828,10 +828,10 @@ check('7g Accept goes to the follower inbox', $recorder->inboxPosts[0]['inbox'] 
 check('7h Accept goes from the row actor', $recorder->inboxPosts[0]['actor'] ?? null, 1);
 check('7i Accept shape', $recorder->inboxPosts[0]['doc'] ?? null, [
     '@context' => ActivityBuilder::CONTEXT,
-    'id' => 'https://example.test/activitypub/users/site-admin#accepts/followers/' . md5('https://remote.example/bob'),
+    'id' => 'https://social.mysite.tld/activitypub/users/site-admin#accepts/followers/' . md5('https://remote.example/bob'),
     'type' => 'Accept',
-    'actor' => 'https://example.test/activitypub/users/site-admin',
-    'object' => ['type' => 'Follow', 'actor' => 'https://remote.example/bob', 'object' => 'https://example.test/activitypub/users/site-admin'],
+    'actor' => 'https://social.mysite.tld/activitypub/users/site-admin',
+    'object' => ['type' => 'Follow', 'actor' => 'https://remote.example/bob', 'object' => 'https://social.mysite.tld/activitypub/users/site-admin'],
     'to' => ['https://remote.example/bob'],
 ]);
 $response = runP(FollowerUpdateFromGrid::class, $m, ['data' => json_encode(['id' => $follower->get('id'), 'approved' => true])])->response;
@@ -849,7 +849,7 @@ check('7p unknown follower fails', $response['success'], false);
 echo "--- 7b. approval tolerates delivery failures ---\n";
 $m = makeEnv();
 makeLogin($m);
-$m->config['site_url'] = 'https://example.test/';
+$m->config['site_url'] = 'https://social.mysite.tld/';
 addUser($m, 1, 'site-admin');
 addActor($m, ['user' => 1, 'username' => 'site-admin']);
 $follower = addFollower($m, ['actor' => 1, 'user' => 'https://remote.example/bob', 'approved' => 0]);
@@ -896,7 +896,7 @@ echo "--- 9. inbound list ---\n";
 $m = makeEnv();
 makeLogin($m);
 addResource($m, 42, 'Home');
-addInbound($m, ['actor' => 'https://remote.example/bob', 'type' => 'Like', 'target' => 'https://example.test/posts/7', 'resource' => 42, 'payload' => 'RAW-LIKE-JSON', 'createdon' => 100]);
+addInbound($m, ['actor' => 'https://remote.example/bob', 'type' => 'Like', 'target' => 'https://social.mysite.tld/posts/7', 'resource' => 42, 'payload' => 'RAW-LIKE-JSON', 'createdon' => 100]);
 addInbound($m, ['actor' => 'https://remote.example/carol', 'type' => 'Follow', 'target' => null, 'resource' => null, 'payload' => 'RAW-FOLLOW-JSON', 'createdon' => 200]);
 $body = runList(InboundGetList::class, $m, ['start' => 0, 'limit' => 10]);
 check('9a newest first', $body['results'][0]['actor'], 'https://remote.example/carol');
@@ -910,7 +910,9 @@ $body = runList(InboundGetList::class, $m, ['start' => 0, 'limit' => 10, 'query'
 check('9f search hits the target', array_map(fn($r) => $r['actor'], $body['results']), ['https://remote.example/bob']);
 $body = runList(InboundGetList::class, $m, ['start' => 0, 'limit' => 10, 'query' => 'carol']);
 check('9g search hits the actor', count($body['results']), 1);
-assertNoSecrets('9h inbound list', $body['results']);
+$body = runList(InboundGetList::class, $m, ['start' => 0, 'limit' => 10, 'resource' => 42]);
+check('9h resource filter', array_map(fn($r) => (int)$r['resource'], $body['results']), [42]);
+assertNoSecrets('9i inbound list', $body['results']);
 
 echo "--- 10. inbound remove ---\n";
 $m = makeEnv();

@@ -5,6 +5,7 @@ namespace MatDave\ActivityPub\Utils;
 use MatDave\ActivityPub\Model\Activity;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
+use Throwable;
 
 /**
  * Single source of truth for outgoing activity JSON-LD, shared by the
@@ -30,6 +31,11 @@ class ActivityBuilder
     public const OBJECT_TYPE = 'Note';
     /** Object type stored on Delete rows; the AP tombstone type */
     public const TOMBSTONE_TYPE = 'Tombstone';
+
+    /** The most entries the activitypubHashtags TV may carry */
+    public const HASHTAG_TV_MAX_TAGS = 25;
+    /** The most characters of one hashtag from the activitypubHashtags TV */
+    public const HASHTAG_TV_MAX_LENGTH = 100;
 
     /** The collections a published post exposes */
     public const COLLECTIONS = ['replies', 'likes', 'shares'];
@@ -297,11 +303,79 @@ class ActivityBuilder
         if ($this->hasCollections($activity)) {
             $object = array_merge($object, $this->collections($activity, $owner));
         }
-        if ($mentions['tags'] !== []) {
-            $object['tag'] = $mentions['tags'];
+        // the hashtags TV merges into the content-parsed tags, deduped by the
+        // lowercased tag; the parsed tags keep their place and shape
+        $tags = $mentions['tags'];
+        $tvTags = $this->hashtagTv($resource);
+        if ($tvTags !== []) {
+            $siteUrl = rtrim($this->siteUrl(), '/');
+            $known = [];
+            foreach ($tags as $tag) {
+                if (is_array($tag) && ($tag['type'] ?? null) === 'Hashtag' && is_string($tag['name'] ?? null)) {
+                    $known[mb_strtolower(ltrim($tag['name'], '#'), 'UTF-8')] = true;
+                }
+            }
+            foreach ($tvTags as $tag) {
+                $key = mb_strtolower($tag, 'UTF-8');
+                if (isset($known[$key])) {
+                    continue;
+                }
+                $known[$key] = true;
+                $tags[] = ['type' => 'Hashtag', 'name' => '#' . $tag, 'href' => $siteUrl . '?tag=' . $tag];
+            }
+        }
+        if ($tags !== []) {
+            $object['tag'] = $tags;
         }
 
         return $object;
+    }
+
+    /**
+     * The hashtags of the activitypubHashtags TV as clean tags: entries split
+     * on commas, '#' prefixes stripped, trimmed, whitespace-free, deduped
+     * case-insensitively, capped at HASHTAG_TV_MAX_TAGS entries of at most
+     * HASHTAG_TV_MAX_LENGTH characters. The one parser of that TV, shared by
+     * the save-side sanitize (the resource tab's POST) and this read-side
+     * merge, so both sides see the same tags.
+     */
+    public static function parseHashtags(?string $raw): array
+    {
+        $tags = [];
+        foreach (explode(',', (string)$raw) as $entry) {
+            $tag = ltrim(trim($entry), '#');
+            if ($tag === '' || preg_match('~\s~u', $tag)) {
+                continue;
+            }
+            if (mb_strlen($tag) > self::HASHTAG_TV_MAX_LENGTH) {
+                $tag = mb_substr($tag, 0, self::HASHTAG_TV_MAX_LENGTH);
+            }
+            $key = mb_strtolower($tag, 'UTF-8');
+            if (isset($tags[$key])) {
+                continue;
+            }
+            $tags[$key] = $tag;
+            if (count($tags) >= self::HASHTAG_TV_MAX_TAGS) {
+                break;
+            }
+        }
+        return array_values($tags);
+    }
+
+    /**
+     * The parsed activitypubHashtags TV of a resource, an empty list when the
+     * TV is absent or unreadable: a TV read must never break a post. One TV
+     * read per built post — the per-page cost is noted in the roadmap as a
+     * future denormalization into ap_activity.
+     */
+    private function hashtagTv(modResource $resource): array
+    {
+        try {
+            $value = $resource->getTVValue('activitypubHashtags');
+        } catch (Throwable) {
+            return [];
+        }
+        return self::parseHashtags(is_string($value) ? $value : null);
     }
 
     /**

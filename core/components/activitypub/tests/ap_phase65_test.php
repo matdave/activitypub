@@ -17,7 +17,7 @@ use MODX\Revolution\modX;
 
 const PLUGIN_PATH = __DIR__ . '/../elements/plugins/ActivityPub.php';
 const SNIPPET_PATH = __DIR__ . '/../elements/snippets/backfill.php';
-const OWNER = 'https://example.test/activitypub/users/site-admin';
+const OWNER = 'https://social.mysite.tld/activitypub/users/site-admin';
 
 // ---------- fakes ----------
 
@@ -360,7 +360,7 @@ function makeEnv(string $attribution = 'site'): FakeModx {
     global $recorder;
     $m = new FakeModx();
     $m->config = [
-        'site_url' => 'https://example.test/',
+        'site_url' => 'https://social.mysite.tld/',
         'activitypub.attribution' => $attribution,
         'activitypub.site_user' => 1,
         'activitypub.nodeName' => 'site admin',
@@ -675,7 +675,7 @@ $backfillEnv->services->get('activitypub')->ensureSiteActor();
 addResource($backfillEnv, 42, ['createdby' => 1]);
 backfill($backfillEnv);
 check('10 the base path owner is identical', json_decode($backfillEnv->activities[0]->get('cc'), true), json_decode($pluginEnv->activities[0]->get('cc'), true));
-check('10 the base path owner', json_decode($backfillEnv->activities[0]->get('cc'), true), ['https://example.test/fed/users/site-admin/followers']);
+check('10 the base path owner', json_decode($backfillEnv->activities[0]->get('cc'), true), ['https://social.mysite.tld/fed/users/site-admin/followers']);
 
 echo "--- 11. the summary line and the table guard ---\n";
 
@@ -683,14 +683,14 @@ $m = makeEnv();
 $m->services->get('activitypub')->ensureSiteActor();
 addResource($m, 1);
 $summary = backfill($m, ['dry_run' => true]);
-check('11 the summary line of a dry run', Backfill::summaryLine($summary), 'Dry run · Scanned 1 · created 0 · would create 1 · skipped_existing 0 · skipped_excluded 0 · skipped_no_actor 0 · failed 0 · next cursor: 1');
+check('11 the summary line of a dry run', Backfill::summaryLine($summary), 'Dry run · site_url: https://social.mysite.tld · Scanned 1 · created 0 · would create 1 · skipped_existing 0 · skipped_excluded 0 · skipped_template 0 · skipped_no_actor 0 · failed 0 · next cursor: 1');
 
 $m = makeEnv();
 $m->services->get('activitypub')->ensureSiteActor();
 addResource($m, 1);
 addResource($m, 2);
 $summary = backfill($m);
-check('11 the summary line', Backfill::summaryLine($summary), 'Scanned 2 · created 2 · skipped_existing 0 · skipped_excluded 0 · skipped_no_actor 0 · failed 0 · next cursor: 2');
+check('11 the summary line', Backfill::summaryLine($summary), 'site_url: https://social.mysite.tld · Scanned 2 · created 2 · skipped_existing 0 · skipped_excluded 0 · skipped_template 0 · skipped_no_actor 0 · failed 0 · next cursor: 2');
 
 // the tables do not exist yet: the run is a no-op
 $m = makeEnv();
@@ -709,7 +709,7 @@ $m->services->get('activitypub')->ensureSiteActor();
 addResource($m, 1);
 addResource($m, 2);
 $out = runSnippet($m, ['dry_run' => 1]);
-check('12 the snippet reports the dry run', $out, 'Dry run · Scanned 2 · created 0 · would create 2 · skipped_existing 0 · skipped_excluded 0 · skipped_no_actor 0 · failed 0 · next cursor: 2');
+check('12 the snippet reports the dry run', $out, 'Dry run · site_url: https://social.mysite.tld · Scanned 2 · created 0 · would create 2 · skipped_existing 0 · skipped_excluded 0 · skipped_template 0 · skipped_no_actor 0 · failed 0 · next cursor: 2');
 check('12 the snippet writes nothing', count($m->activities), 0);
 
 $m = makeEnv();
@@ -717,7 +717,7 @@ $m->services->get('activitypub')->ensureSiteActor();
 addResource($m, 1);
 addResource($m, 2);
 $out = runSnippet($m, ['dry_run' => 0, 'limit' => 1]);
-check('12 the snippet honours the limit', $out, 'Scanned 1 · created 1 · skipped_existing 0 · skipped_excluded 0 · skipped_no_actor 0 · failed 0 · next cursor: 1');
+check('12 the snippet honours the limit', $out, 'site_url: https://social.mysite.tld · Scanned 1 · created 1 · skipped_existing 0 · skipped_excluded 0 · skipped_template 0 · skipped_no_actor 0 · failed 0 · next cursor: 1');
 check('12 the snippet writes the row', count($m->activities), 1);
 
 // the dry run is the default of the snippet

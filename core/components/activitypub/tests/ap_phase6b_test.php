@@ -26,9 +26,9 @@ use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
 use phpseclib3\Crypt\RSA;
 
-const OWNER = 'https://example.test/activitypub/users/alice';
+const OWNER = 'https://social.mysite.tld/activitypub/users/alice';
 const POST7 = OWNER . '/posts/7';
-const INBOX_URL = 'https://example.test/activitypub/users/alice/inbox';
+const INBOX_URL = 'https://social.mysite.tld/activitypub/users/alice/inbox';
 const BOB_URI = 'https://remote.example/users/bob';
 const TRUDY_URI = 'https://evil.test/users/trudy';
 const EVIL_BLOCKLIST = "evil.test\nspam.example";
@@ -189,7 +189,7 @@ class FakeModx extends modX
         if ($options !== null && array_key_exists($key, $options)) return $options[$key];
         return $this->config[$key] ?? $default;
     }
-    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://example.test/r' . $id; }
+    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://social.mysite.tld/r' . $id; }
     public function newQuery($class, $criteria = null, $cacheFlag = true) { return new FakeQuery($this); }
     public function getCount($className, $criteria = null) {
         if (is_a((string)$className, Inbound::class, true)) {
@@ -355,7 +355,7 @@ function addFollowerRow(FakeModx $modx, int $actorId, string $user): FakeFollowe
 /** Fresh builder environment: alice publishes post 7 on resource 42. */
 function makeBuilderEnv(string $blocklist = '') {
     $modx = new FakeModx();
-    $modx->config = ['site_url' => 'https://example.test/'];
+    $modx->config = ['site_url' => 'https://social.mysite.tld/'];
     if ($blocklist !== '') {
         $modx->config[Blocklist::SETTING] = $blocklist;
     }
@@ -370,7 +370,7 @@ function makeBuilderEnv(string $blocklist = '') {
 
 function makeInboxEnv(array $responses, array &$recorded, string $blocklist = ''): array {
     $modx = new FakeModx();
-    $modx->config = ['site_url' => 'https://example.test/'];
+    $modx->config = ['site_url' => 'https://social.mysite.tld/'];
     if ($blocklist !== '') {
         $modx->config[Blocklist::SETTING] = $blocklist;
     }
@@ -386,7 +386,7 @@ function makeInboxEnv(array $responses, array &$recorded, string $blocklist = ''
 
 function makeDeliveryEnv(array $responses, array &$recorded, string $blocklist = ''): array {
     $modx = new FakeModx();
-    $modx->config = ['site_url' => 'https://example.test/'];
+    $modx->config = ['site_url' => 'https://social.mysite.tld/'];
     if ($blocklist !== '') {
         $modx->config[Blocklist::SETTING] = $blocklist;
     }
@@ -464,7 +464,7 @@ function referenceBuild(FakeActivity $activity, string $owner, FakeModx $modx): 
 echo "--- 1. blocklist: parsing and matching ---\n";
 
 $modx = new FakeModx();
-$modx->config = ['site_url' => 'https://example.test/'];
+$modx->config = ['site_url' => 'https://social.mysite.tld/'];
 $blocklist = new Blocklist($modx);
 
 $modx->config[Blocklist::SETTING] = "evil.test\nspam.example, https://blockme.test/path";
@@ -504,7 +504,7 @@ $recorded = [];
 $modx = makeBuilderEnv();
 $client = makeClient([webfingerResponse([SELF_LINK])], $recorded);
 $mentions = new Mentions($modx, $client);
-$out = $mentions->process('<p>hello @bob@remote.example</p>', 'https://example.test/');
+$out = $mentions->process('<p>hello @bob@remote.example</p>', 'https://social.mysite.tld/');
 check('2.1 the mention is linked', $out['content'], '<p>hello <a href="' . BOB_URI . '" class="u-url mention">@<span>bob</span></a></p>');
 check('2.2 the mention tag shape', $out['tags'], [['type' => 'Mention', 'href' => BOB_URI, 'name' => '@bob@remote.example']]);
 check('2.3 the actor joins cc', $out['cc'], [BOB_URI]);
@@ -516,7 +516,7 @@ check('2.7 no actor document fetch', (string)$recorded[0]->getMethod(), 'GET');
 // the resolved handle is cached: a second look needs no http and stays deduped
 $recorded2 = [];
 $mentions2 = new Mentions($modx, makeClient([], $recorded2));
-$out2 = $mentions2->process('<p>@bob@remote.example and @bob@remote.example</p>', 'https://example.test/');
+$out2 = $mentions2->process('<p>@bob@remote.example and @bob@remote.example</p>', 'https://social.mysite.tld/');
 check('2.8 both handles linked', $out2['content'], '<p><a href="' . BOB_URI . '" class="u-url mention">@<span>bob</span></a> and <a href="' . BOB_URI . '" class="u-url mention">@<span>bob</span></a></p>');
 check('2.9 one tag for both handles', $out2['tags'], [['type' => 'Mention', 'href' => BOB_URI, 'name' => '@bob@remote.example']]);
 check('2.10 one cc entry', $out2['cc'], [BOB_URI]);
@@ -526,7 +526,7 @@ check('2.11 the cache served the second lookup', count($recorded2), 0);
 $recorded = [];
 $modx2 = makeBuilderEnv();
 $mentions3 = new Mentions($modx2, makeClient([webfingerResponse([['rel' => 'http://webfinger.net/rel/profile-page', 'type' => 'text/html', 'href' => 'https://remote.example/@bob']])], $recorded));
-$out3 = $mentions3->process('<p>hey @bob@remote.example</p>', 'https://example.test/');
+$out3 = $mentions3->process('<p>hey @bob@remote.example</p>', 'https://social.mysite.tld/');
 check('2.12 no self link leaves the text', $out3['content'], '<p>hey @bob@remote.example</p>');
 check('2.13 no tag', $out3['tags'], []);
 check('2.14 no cc', $out3['cc'], []);
@@ -537,13 +537,13 @@ echo "--- 3. mentions: local resolution ---\n";
 $recorded = [];
 $modx = makeBuilderEnv();
 $mentions = new Mentions($modx, makeClient([], $recorded));
-$out = $mentions->process('<p>ping @Carol</p>', 'https://example.test/');
-check('3.1 the local mention is linked to the actor uri', $out['content'], '<p>ping <a href="https://example.test/activitypub/users/carol" class="u-url mention">@<span>Carol</span></a></p>');
-check('3.2 the tag name carries the site host', $out['tags'], [['type' => 'Mention', 'href' => 'https://example.test/activitypub/users/carol', 'name' => '@Carol@example.test']]);
-check('3.3 the local actor joins cc', $out['cc'], ['https://example.test/activitypub/users/carol']);
+$out = $mentions->process('<p>ping @Carol</p>', 'https://social.mysite.tld/');
+check('3.1 the local mention is linked to the actor uri', $out['content'], '<p>ping <a href="https://social.mysite.tld/activitypub/users/carol" class="u-url mention">@<span>Carol</span></a></p>');
+check('3.2 the tag name carries the site host', $out['tags'], [['type' => 'Mention', 'href' => 'https://social.mysite.tld/activitypub/users/carol', 'name' => '@Carol@social.mysite.tld']]);
+check('3.3 the local actor joins cc', $out['cc'], ['https://social.mysite.tld/activitypub/users/carol']);
 check('3.4 local mentions cost no http', count($recorded), 0);
 
-$out = $mentions->process('<p>yo @nobody</p>', 'https://example.test/');
+$out = $mentions->process('<p>yo @nobody</p>', 'https://social.mysite.tld/');
 check('3.5 an unknown local handle stays plain', $out['content'], '<p>yo @nobody</p>');
 check('3.6 no tag, no cc', [$out['tags'], $out['cc']], [[], []]);
 check('3.7 the miss is INFO logged', count(array_filter(infoLogs($modx), fn($m) => str_contains($m, '@nobody does not name a local actor'))), 1);
@@ -563,11 +563,11 @@ $safe = [
     'a one-char tag' => '<p>no #a match</p>',
     'a tag after alnum' => '<p>foo#bar</p>',
     'c sharp' => '<p>I write C# code</p>',
-    'a tag inside a url' => '<p>open https://example.test/#frag here</p>',
-    'a tag in a url query' => '<p>https://example.test/?p=1#frag</p>',
+    'a tag inside a url' => '<p>open https://social.mysite.tld/#frag here</p>',
+    'a tag in a url query' => '<p>https://social.mysite.tld/?p=1#frag</p>',
 ];
 foreach ($safe as $label => $html) {
-    $out = $mentions->process($html, 'https://example.test/');
+    $out = $mentions->process($html, 'https://social.mysite.tld/');
     check('4 ' . $label, $out['content'], $html);
     check('4 ' . $label . ' (no tags)', $out['tags'], []);
 }
@@ -577,26 +577,26 @@ echo "--- 5. mentions: hashtags ---\n";
 
 $modx = makeBuilderEnv();
 $mentions = new Mentions($modx, makeClient([], $recorded));
-$out = $mentions->process('<p>great #café day</p>', 'https://example.test/');
-check('5.1 the tag is linked', $out['content'], '<p>great <a href="https://example.test?tag=caf%C3%A9" class="hashtag" rel="tag">#<span>café</span></a> day</p>');
-check('5.2 the hashtag tag shape', $out['tags'], [['type' => 'Hashtag', 'name' => '#café', 'href' => 'https://example.test?tag=café']]);
+$out = $mentions->process('<p>great #café day</p>', 'https://social.mysite.tld/');
+check('5.1 the tag is linked', $out['content'], '<p>great <a href="https://social.mysite.tld?tag=caf%C3%A9" class="hashtag" rel="tag">#<span>café</span></a> day</p>');
+check('5.2 the hashtag tag shape', $out['tags'], [['type' => 'Hashtag', 'name' => '#café', 'href' => 'https://social.mysite.tld?tag=café']]);
 check('5.3 hashtags never touch cc', $out['cc'], []);
 
-$out = $mentions->process('#start and mid #sentence and (#paren) and #snake_case, #two#words', 'https://example.test/');
+$out = $mentions->process('#start and mid #sentence and (#paren) and #snake_case, #two#words', 'https://social.mysite.tld/');
 check('5.4 the tags of the boundaries', $out['tags'], [
-    ['type' => 'Hashtag', 'name' => '#start', 'href' => 'https://example.test?tag=start'],
-    ['type' => 'Hashtag', 'name' => '#sentence', 'href' => 'https://example.test?tag=sentence'],
-    ['type' => 'Hashtag', 'name' => '#paren', 'href' => 'https://example.test?tag=paren'],
-    ['type' => 'Hashtag', 'name' => '#snake_case', 'href' => 'https://example.test?tag=snake_case'],
-    ['type' => 'Hashtag', 'name' => '#two', 'href' => 'https://example.test?tag=two'],
+    ['type' => 'Hashtag', 'name' => '#start', 'href' => 'https://social.mysite.tld?tag=start'],
+    ['type' => 'Hashtag', 'name' => '#sentence', 'href' => 'https://social.mysite.tld?tag=sentence'],
+    ['type' => 'Hashtag', 'name' => '#paren', 'href' => 'https://social.mysite.tld?tag=paren'],
+    ['type' => 'Hashtag', 'name' => '#snake_case', 'href' => 'https://social.mysite.tld?tag=snake_case'],
+    ['type' => 'Hashtag', 'name' => '#two', 'href' => 'https://social.mysite.tld?tag=two'],
 ]);
 
-$out = $mentions->process('<p>#one and #One and #one</p>', 'https://example.test/');
-check('5.5 same tag deduped case-insensitively', $out['tags'], [['type' => 'Hashtag', 'name' => '#one', 'href' => 'https://example.test?tag=one']]);
+$out = $mentions->process('<p>#one and #One and #one</p>', 'https://social.mysite.tld/');
+check('5.5 same tag deduped case-insensitively', $out['tags'], [['type' => 'Hashtag', 'name' => '#one', 'href' => 'https://social.mysite.tld?tag=one']]);
 
 $modx = makeBuilderEnv();
 $mentions = new Mentions($modx, makeClient([webfingerResponse([SELF_LINK])], $recorded));
-$out = $mentions->process('<p>a #one @bob@remote.example #two b</p>', 'https://example.test/');
+$out = $mentions->process('<p>a #one @bob@remote.example #two b</p>', 'https://social.mysite.tld/');
 check('5.6 tags keep their order of appearance', array_column($out['tags'], 'name'), ['#one', '@bob@remote.example', '#two']);
 
 echo "--- 6. mentions: the site url argument ---\n";
@@ -607,7 +607,7 @@ $out = $mentions->process('<p>#tag</p>', fn() => 'https://sub.test/dir/');
 check('6.1 a callable site url is used', $out['tags'], [['type' => 'Hashtag', 'name' => '#tag', 'href' => 'https://sub.test/dir?tag=tag']]);
 check('6.2 the link keeps the subdirectory', $out['content'], '<p><a href="https://sub.test/dir?tag=tag" class="hashtag" rel="tag">#<span>tag</span></a></p>');
 
-$out = $mentions->process('<p>plain</p>', 'https://example.test/');
+$out = $mentions->process('<p>plain</p>', 'https://social.mysite.tld/');
 check('6.3 mention-free html is byte-identical', $out, ['content' => '<p>plain</p>', 'tags' => [], 'cc' => []]);
 
 // =====================================================================
@@ -698,8 +698,8 @@ $row = $modx->activities[0];
 $row->data['_content'] = '<p>great #café day</p>';
 $builder = new ActivityBuilder($modx, null, new Mentions($modx, makeClient([], $recorded)));
 $doc = $builder->buildActivity($row, OWNER);
-check('10.1 contentMap carries the linked content', $doc['object']['contentMap'], ['en' => '<p>great <a href="https://example.test?tag=caf%C3%A9" class="hashtag" rel="tag">#<span>café</span></a> day</p>']);
-check('10.2 the hashtag tag on the object', $doc['object']['tag'], [['type' => 'Hashtag', 'name' => '#café', 'href' => 'https://example.test?tag=café']]);
+check('10.1 contentMap carries the linked content', $doc['object']['contentMap'], ['en' => '<p>great <a href="https://social.mysite.tld?tag=caf%C3%A9" class="hashtag" rel="tag">#<span>café</span></a> day</p>']);
+check('10.2 the hashtag tag on the object', $doc['object']['tag'], [['type' => 'Hashtag', 'name' => '#café', 'href' => 'https://social.mysite.tld?tag=café']]);
 check('10.3 hashtags do not change cc', $doc['cc'], [OWNER . '/followers']);
 
 $modx = makeBuilderEnv();
@@ -709,7 +709,7 @@ $builder = new ActivityBuilder($modx, null, new Mentions($modx, makeClient([webf
 $doc = $builder->buildActivity($row, OWNER);
 check('10.4 tags in order of appearance', $doc['object']['tag'], [
     ['type' => 'Mention', 'href' => BOB_URI, 'name' => '@bob@remote.example'],
-    ['type' => 'Hashtag', 'name' => '#tag', 'href' => 'https://example.test?tag=tag'],
+    ['type' => 'Hashtag', 'name' => '#tag', 'href' => 'https://social.mysite.tld?tag=tag'],
 ]);
 check('10.5 the mixed cc', $doc['cc'], [OWNER . '/followers', BOB_URI]);
 

@@ -26,15 +26,15 @@ use MODX\Revolution\modUser;
 use MODX\Revolution\modX;
 use phpseclib3\Crypt\RSA;
 
-const OWNER = 'https://example.test/activitypub/users/alice';
-const OWNER_DAVE = 'https://example.test/activitypub/users/dave';
+const OWNER = 'https://social.mysite.tld/activitypub/users/alice';
+const OWNER_DAVE = 'https://social.mysite.tld/activitypub/users/dave';
 const POST7 = OWNER . '/posts/7';
 const POST8 = OWNER_DAVE . '/posts/8';
 const BOB = 'https://remote.example/bob';
 const CAROL = 'https://remote.example/carol';
 const ERIN = 'https://remote.example/@erin';
 const GINA = 'https://mastodon.example/users/gina';
-const INBOX_URL = 'https://example.test/activitypub/users/alice/inbox';
+const INBOX_URL = 'https://social.mysite.tld/activitypub/users/alice/inbox';
 const CREATE_URI = BOB . '/statuses/101/activity';
 const REPLY_URI = BOB . '/statuses/101';
 
@@ -213,7 +213,7 @@ class FakeModx extends modX
         if ($options !== null && array_key_exists($key, $options)) return $options[$key];
         return $this->config[$key] ?? $default;
     }
-    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://example.test/r' . $id; }
+    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = []) { return 'https://social.mysite.tld/r' . $id; }
     public function newQuery($class, $criteria = null, $cacheFlag = true) { return new FakeQuery(); }
     public function getCount($className, $criteria = null) {
         if (is_a((string)$className, Inbound::class, true)) {
@@ -379,7 +379,7 @@ function bodyOf($response): array {
 function makeEnv(array $responses, array &$recorded): array {
     global $aliceKeys, $bobKeys;
     $modx = new FakeModx();
-    $modx->config = ['site_url' => 'https://example.test/'];
+    $modx->config = ['site_url' => 'https://social.mysite.tld/'];
     $modx->fakeCache = new FakeCacheManager();
     $modx->cacheManager = $modx->fakeCache;
     $modx->actors[] = makeActor($modx, $aliceKeys, 'alice', 1);
@@ -726,15 +726,15 @@ check('7.2 compact item shape', $page['orderedItems'][2], ['id' => BOB . '#likes
 check('7.2 no next (3 < 10)', isset($page['next']), false);
 
 // 7.3 the other actor's personal inbox only shows their rows
-$resp = $inbox->get(getInboxRequest('https://example.test/activitypub/users/dave/inbox', 'dave'));
+$resp = $inbox->get(getInboxRequest('https://social.mysite.tld/activitypub/users/dave/inbox', 'dave'));
 check('7.3 dave total', bodyOf($resp)['totalItems'], 1);
 
 // 7.4/7.5 shared inbox shows everything
-$resp = $inbox->get(getInboxRequest('https://example.test/activitypub/inbox', null));
+$resp = $inbox->get(getInboxRequest('https://social.mysite.tld/activitypub/inbox', null));
 $sharedHead = bodyOf($resp);
 check('7.4 shared total', $sharedHead['totalItems'], 4);
-check('7.4 shared id', $sharedHead['id'], 'https://example.test/activitypub/inbox');
-$resp = $inbox->get(getInboxRequest('https://example.test/activitypub/inbox', null, 1));
+check('7.4 shared id', $sharedHead['id'], 'https://social.mysite.tld/activitypub/inbox');
+$resp = $inbox->get(getInboxRequest('https://social.mysite.tld/activitypub/inbox', null, 1));
 $sharedPage = bodyOf($resp);
 check('7.5 shared order', array_column($sharedPage['orderedItems'], 'id'), [BOB . '#likes/9', ERIN . '#likes/1', CAROL . '/statuses/202/activity', BOB . '#likes/1']);
 
@@ -761,7 +761,7 @@ check('7.6 page2 newest first', $page2['orderedItems'][0]['id'], BOB . '#likes/2
 $recorded = [];
 [$modx, $inbox] = makeEnv([], $recorded);
 try {
-    $inbox->get(getInboxRequest('https://example.test/activitypub/users/ghost/inbox', 'ghost'));
+    $inbox->get(getInboxRequest('https://social.mysite.tld/activitypub/users/ghost/inbox', 'ghost'));
     check('7.7 notFound thrown', false, true);
 } catch (RestfulException $e) {
     check('7.7 notFound thrown', $e->getStatusCode(), 404);
@@ -800,7 +800,7 @@ check('8.1 key cache written once', $modx->fakeCache->sets, 1);
 // 8.2 actor cache: second fetchActor is served with zero HTTP
 $recorded = [];
 $modx = new FakeModx();
-$modx->config = ['site_url' => 'https://example.test/'];
+$modx->config = ['site_url' => 'https://social.mysite.tld/'];
 $modx->cacheManager = new FakeCacheManager();
 $delivery = new Delivery($modx, makeClient([jsonResponse(remoteActorDoc($bobKeys, BOB, BOB . '/inbox'))], $recorded));
 $first = $delivery->fetchActor(BOB);
@@ -820,12 +820,12 @@ check('8.3 row still stored', count($modx->inbounds), 1);
 echo "--- 9. TargetResolver ---\n";
 
 $modx = new FakeModx();
-$modx->config = ['site_url' => 'https://example.test/'];
+$modx->config = ['site_url' => 'https://social.mysite.tld/'];
 $modx->actors[] = makeActor($modx, $aliceKeys, 'alice', 1);
 addActivityRow($modx, ['id' => 7, 'action' => 'Create', 'type' => 'Note', 'resource' => 42, 'actor' => 1]);
 addResourceRow($modx, 42);
 $resolver = new TargetResolver($modx, '/activitypub');
-$ownerUri = 'https://example.test/activitypub/users/alice';
+$ownerUri = 'https://social.mysite.tld/activitypub/users/alice';
 check('9.1 ownerUri', $resolver->ownerUri($modx->actors[0]), $ownerUri);
 
 $resolved = $resolver->resolve(POST7);
@@ -834,9 +834,9 @@ $resolved = $resolver->resolve(POST7 . '/activity');
 check('9.3 activity URI resolves', $resolved === null ? null : $resolved['activity']->get('id'), 7);
 check('9.4 remote URI null', $resolver->resolve(REPLY_URI), null);
 check('9.5 other site null', $resolver->resolve('https://other.example/activitypub/users/alice/posts/7'), null);
-check('9.6 unknown username null', $resolver->resolve('https://example.test/activitypub/users/ghost/posts/7'), null);
-check('9.7 unknown post null', $resolver->resolve('https://example.test/activitypub/users/alice/posts/999'), null);
-check('9.8 wrong actor null', $resolver->resolve('https://example.test/activitypub/users/dave/posts/7'), null);
+check('9.6 unknown username null', $resolver->resolve('https://social.mysite.tld/activitypub/users/ghost/posts/7'), null);
+check('9.7 unknown post null', $resolver->resolve('https://social.mysite.tld/activitypub/users/alice/posts/999'), null);
+check('9.8 wrong actor null', $resolver->resolve('https://social.mysite.tld/activitypub/users/dave/posts/7'), null);
 check('9.9 owner URI is not a post', $resolver->resolve($ownerUri), null);
 
 echo $fail === 0 ? "\nALL CHECKS PASSED\n" : "\n{$fail} CHECK(S) FAILED\n";

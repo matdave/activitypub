@@ -14,10 +14,18 @@ use Throwable;
 
 class Service extends BaseService
 {
-    public const VERSION = '0.1.0';
+    public const VERSION = '0.4.0';
 
     /** Fallback for the activitypub.base_path setting when it is unset or unusable */
     public const DEFAULT_BASE_PATH = '/activitypub';
+
+    /** The audience levels of the activitypubAudience TV, shared with the resource tab */
+    public const AUDIENCE_PUBLIC = 'public';
+    public const AUDIENCE_UNLISTED = 'unlisted';
+    public const AUDIENCE_FOLLOWERS = 'followers';
+
+    /** The audience levels audienceFor() and createActivityRow() accept */
+    public const AUDIENCES = [self::AUDIENCE_PUBLIC, self::AUDIENCE_UNLISTED, self::AUDIENCE_FOLLOWERS];
 
     public const ATTRIBUTION_SITE = 'site';
     public const ATTRIBUTION_AUTHOR = 'author';
@@ -26,12 +34,34 @@ class Service extends BaseService
     /** The actor types the manager's create and update processors accept */
     public const ACTOR_TYPES = ['Application', 'Group', 'Organization', 'Person', 'Service'];
 
+    /** The hosts that mean "this site has no public address" */
+    public const PLACEHOLDER_HOSTS = ['localhost', '127.0.0.1', '::1', '0.0.0.0'];
+
+    /** The reserved domains that never host a real site (RFC 2606, RFC 6761) */
+    private const RESERVED_HOSTS = '/(^|\.)(example\.(com|org|net))$/';
+
+    /** The reserved top level domains that never host a real site */
+    private const RESERVED_SUFFIXES = ['.local', '.test', '.invalid'];
+
     public $namespace = 'activitypub';
 
     private ?Delivery $delivery = null;
 
     /** tableExists() results, memoized per service instance (one request) */
     private array $tableProbes = [];
+
+    /** the placeholder warning is logged once per run, not once per row */
+    private bool $placeholderWarned = false;
+
+    /** the parsed activitypub.templates gate, memoized per service instance (one request) */
+    private ?array $templateGate = null;
+
+    /** the raw activitypub.templates value the memoized gate was parsed from */
+    private ?string $templateGateRaw = null;
+
+    /** the template filter problems are warned once per run, not once per resource */
+    private bool $templateInvalidWarned = false;
+    private bool $templateMixedWarned = false;
 
     /**
      * Test seam: inject a Delivery (or null to reset to the lazily created one)
@@ -195,9 +225,179 @@ class Service extends BaseService
      */
     public function ownerUri(Actor $actor): string
     {
-        return rtrim($this->modx->getOption('site_url', null, ''), '/')
+        return $this->siteUrl()
             . self::normalizeBasePath($this->getOption('base_path', [], null))
             . '/users/' . $actor->get('username');
+    }
+
+    /**
+     * The base URL of the site: the site_url option without its trailing
+     * slash. The override of a run (Service::overrideSiteUrl()) wins over the
+     * configured value, because it writes the in-memory config of the modX
+     * instance.
+     */
+    public function siteUrl(): string
+    {
+        return rtrim((string)$this->modx->getOption('site_url', null, ''), '/');
+    }
+
+    /**
+     * Override the base URL of the site for this request only.
+     *
+     * xPDO::setOption() writes the in-memory config of the modX instance
+     * (vendor/xpdo/xpdo/src/xPDO/xPDO.php:749-751) and nothing else: the
+     * site_url system setting in the database is not touched, so the override
+     * never leaves the request. Everything that derives from the base URL
+     * (the owner URI, the followers collection and the resource URLs of
+     * modContext::makeUrl()) follows the override.
+     */
+    public function overrideSiteUrl(string $url): void
+    {
+        $url = rtrim(trim($url), '/');
+        if ($url === '') {
+            return;
+        }
+        $this->modx->setOption('site_url', $url);
+    }
+
+    /**
+     * The host of a base URL, lowercased and without the port. Empty when the
+     * URL carries no host at all.
+     */
+    public static function hostOf(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return '';
+        }
+        // a base URL without a scheme is a host on its own
+        $parts = parse_url(str_contains($url, '://') ? $url : '//' . $url);
+        $host = is_array($parts) ? ($parts['host'] ?? '') : '';
+        return strtolower(trim((string)$host, '[]'));
+    }
+
+    /**
+     * Is this base URL a placeholder: no host at all, localhost, a bare IP
+     * address or a reserved example domain?
+     *
+     * MODX derives the site_url from the incoming request when the install
+     * carries no site_url of its own (core/docs/config.inc.tpl:66-80), so a
+     * command line run falls back to the base URL of the install, which is
+     * http://localhost on a command line install. Such a base must never be
+     * advertised to a remote server.
+     */
+    public static function isPlaceholderUrl(string $url): bool
+    {
+        $host = self::hostOf($url);
+        if ($host === '') {
+            return true;
+        }
+        if (in_array($host, self::PLACEHOLDER_HOSTS, true)) {
+            return true;
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            return true;
+        }
+        foreach (self::RESERVED_SUFFIXES as $suffix) {
+            if (str_ends_with($host, $suffix)) {
+                return true;
+            }
+        }
+        return (bool)preg_match(self::RESERVED_HOSTS, $host);
+    }
+
+    /**
+     * Is the base URL of this site a placeholder?
+     */
+    public function isPlaceholderBase(): bool
+    {
+        return self::isPlaceholderUrl($this->siteUrl());
+    }
+
+    /**
+     * The cc audience of a row for an actor: the actor's followers collection,
+     * or an empty list on a placeholder base (see followersAudienceFor()).
+     * Kept for the backfill's cc repair; the rows themselves are addressed by
+     * audienceFor().
+     */
+    public function followersAudience(Actor $actor): array
+    {
+        return $this->followersAudienceFor($this->ownerUri($actor));
+    }
+
+    /**
+     * The followers audience of an owner URI: [owner/followers], or an empty
+     * list when the base URL of the site is a placeholder. The one
+     * implementation of the placeholder rule behind followersAudience() and
+     * audienceFor(), so no branch can reintroduce the bogus followers URL.
+     */
+    private function followersAudienceFor(string $owner): array
+    {
+        if ($this->isPlaceholderBase()) {
+            $this->warnPlaceholderBase();
+            return [];
+        }
+        return [$owner . '/followers'];
+    }
+
+    /**
+     * The to/cc addressing and the public flag of an audience level: the one
+     * place an audience level becomes addressing, and createActivityRow() the
+     * only row writer that uses it, so no branch can disagree.
+     *
+     * | level     | to          | cc          | public | outbox               |
+     * | --------- | ----------- | ----------- | ------ | -------------------- |
+     * | public    | [Public]    | [followers] | 1      | listed (the default) |
+     * | unlisted  | [followers] | [Public]    | 1      | listed               |
+     * | followers | [followers] | []          | 0      | **not listed**       |
+     *
+     * A followers-only row carries public 0, so the public outbox (which
+     * filters public=1) never serves it, while the delivery still resolves
+     * the followers of the to into their inboxes. An unlisted post keeps the
+     * Mastodon shape: public for everyone who has the URI, pushed only to the
+     * followers.
+     *
+     * The placeholder rule of followersAudience() applies on EVERY branch: on
+     * a placeholder base the followers URL is omitted everywhere, so a
+     * followers-only row on such a base carries to [] and cc [] and delivers
+     * nothing — a bogus followers URL is never written, and the row stays a
+     * purely local record.
+     */
+    public function audienceFor(string $level, string $owner): array
+    {
+        if (!in_array($level, self::AUDIENCES, true)) {
+            $level = self::AUDIENCE_PUBLIC;
+        }
+        $followers = $this->followersAudienceFor($owner);
+        return match ($level) {
+            self::AUDIENCE_UNLISTED => [
+                'to' => $followers,
+                'cc' => [ActivityBuilder::PUBLIC_AUDIENCE],
+                'public' => 1,
+            ],
+            self::AUDIENCE_FOLLOWERS => [
+                'to' => $followers,
+                'cc' => [],
+                'public' => 0,
+            ],
+            default => [
+                'to' => [ActivityBuilder::PUBLIC_AUDIENCE],
+                'cc' => $followers,
+                'public' => 1,
+            ],
+        };
+    }
+
+    /**
+     * Warn once per run that the base URL of the site is a placeholder.
+     */
+    private function warnPlaceholderBase(): void
+    {
+        if ($this->placeholderWarned) {
+            return;
+        }
+        $this->placeholderWarned = true;
+        $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the site_url "' . $this->siteUrl() . '" is a placeholder, the followers collection is left out of the cc of the activities.');
     }
 
     /**
@@ -233,22 +433,35 @@ class Service extends BaseService
      * of this extra, shared by the publish plugin and the backfill engine, so
      * a backfilled row and a published one are identical.
      *
+     * $audience is the audience level of the row (see audienceFor()): the
+     * publish plugin passes the level resolved from the resource tab's
+     * activitypubAudience TV, the backfill keeps the public default —
+     * backfilled posts are public by definition, the tab is where the
+     * audience is set going forward.
+     *
      * @param string $action the activity action, e.g. Create
      * @param string $type the object type, e.g. Note
+     * @param string $audience the audience level: public, unlisted or followers
      * @return Activity|null the saved row, null when the save failed
      */
-    public function createActivityRow(int $resourceId, Actor $actor, string $action = ActivityBuilder::ACTION_CREATE, string $type = ActivityBuilder::OBJECT_TYPE): ?Activity
-    {
+    public function createActivityRow(
+        int $resourceId,
+        Actor $actor,
+        string $action = ActivityBuilder::ACTION_CREATE,
+        string $type = ActivityBuilder::OBJECT_TYPE,
+        string $audience = self::AUDIENCE_PUBLIC
+    ): ?Activity {
+        $addressing = $this->audienceFor($audience, $this->ownerUri($actor));
         $activity = $this->modx->newObject(Activity::class);
         $activity->set('action', $action);
         $activity->set('type', $type);
         $activity->set('resource', $resourceId);
         $activity->set('actor', $actor->get('id'));
         $activity->set('sensitive', 0);
-        $activity->set('public', 1);
+        $activity->set('public', $addressing['public']);
         $activity->set('createdon', time());
-        $activity->set('to', json_encode([ActivityBuilder::PUBLIC_AUDIENCE]));
-        $activity->set('cc', json_encode([$this->ownerUri($actor) . '/followers']));
+        $activity->set('to', json_encode($addressing['to']));
+        $activity->set('cc', json_encode($addressing['cc']));
         if (!$activity->save()) {
             $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to save the ' . $action . ' activity for resource ' . $resourceId . '.');
             return null;
@@ -297,6 +510,85 @@ class Service extends BaseService
             return self::ATTRIBUTION_SITE;
         }
         return $attribution;
+    }
+
+    /**
+     * May a resource of this template publish? The activitypub.templates
+     * setting decides: empty publishes every template, a list of positive
+     * ids is an allowlist, any negative id turns the list into an exclusion
+     * (all templates except the negated ones; template id 0 is a resource
+     * without a template). Entries that are not ids are ignored with one
+     * warning, positive entries in an exclusion list are ignored with one.
+     *
+     * Publication is the only thing the gate is asked about: a retraction
+     * (the Delete row of a previously published resource) is never gated.
+     *
+     * The one publication gate of the publish plugin and the backfill
+     * engine, so a backfilled post follows the same filter as a published
+     * one.
+     */
+    public function templateAllowed(int $templateId): bool
+    {
+        $gate = $this->templateGate();
+        return match ($gate['mode']) {
+            'allow' => in_array($templateId, $gate['ids'], true),
+            'exclude' => !in_array($templateId, $gate['ids'], true),
+            default => true,
+        };
+    }
+
+    /**
+     * The parsed gate of activitypub.templates, memoized per service
+     * instance (one request) and re-parsed only when the raw value changes.
+     */
+    private function templateGate(): array
+    {
+        $raw = trim((string)$this->getOption('templates', [], ''));
+        if ($this->templateGate !== null && $this->templateGateRaw === $raw) {
+            return $this->templateGate;
+        }
+        $this->templateGateRaw = $raw;
+        return $this->templateGate = $this->parseTemplateGate($raw);
+    }
+
+    /**
+     * Parse the template list: ids separated by commas and/or whitespace,
+     * an optional leading minus making an id an exclusion.
+     */
+    private function parseTemplateGate(string $raw): array
+    {
+        if ($raw === '') {
+            return ['mode' => 'all', 'ids' => []];
+        }
+        $positive = [];
+        $negative = [];
+        $invalid = [];
+        foreach (preg_split('/[\s,]+/', $raw, -1, PREG_SPLIT_NO_EMPTY) as $token) {
+            if (preg_match('/^\d+$/', $token)) {
+                $positive[] = (int)$token;
+            } elseif (preg_match('/^-\d+$/', $token)) {
+                $negative[] = (int)substr($token, 1);
+            } else {
+                $invalid[] = $token;
+            }
+        }
+        if ($invalid !== [] && !$this->templateInvalidWarned) {
+            $this->templateInvalidWarned = true;
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: the activitypub.templates setting carries the entries '" . implode("', '", $invalid) . "' that are not template ids, they are ignored.");
+        }
+        // any negative entry makes the whole list an exclusion list
+        if ($negative !== []) {
+            if ($positive !== [] && !$this->templateMixedWarned) {
+                $this->templateMixedWarned = true;
+                $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: the activitypub.templates setting mixes positive and negative entries, it is read as an exclusion list and the positive entries '" . implode("', '", $positive) . "' are ignored.");
+            }
+            return ['mode' => 'exclude', 'ids' => array_values(array_unique($negative))];
+        }
+        // no usable entry filters nothing, it never blackholes the whole feed
+        if ($positive === []) {
+            return ['mode' => 'all', 'ids' => []];
+        }
+        return ['mode' => 'allow', 'ids' => array_values(array_unique($positive))];
     }
 
     /**

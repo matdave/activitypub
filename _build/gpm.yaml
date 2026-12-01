@@ -1,5 +1,5 @@
 name: ActivityPub
-version: 0.1.0
+version: 0.4.0
 lowCaseName: activitypub
 namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'
@@ -17,6 +17,7 @@ plugins:
             - OnDocFormDelete
             - OnDocPublished
             - OnDocUnPublished
+            - OnDocFormPrerender
 tvs:
     -
         name: activitypubExclude
@@ -24,54 +25,91 @@ tvs:
         type: checkbox
         defaultValue: '0'
         inputOptionValues: 'Exclude==1'
+    -
+        name: activitypubAudience
+        caption: ActivityPub audience
+        type: listbox
+        defaultValue: 'public'
+        inputOptionValues: 'Public==public||Unlisted==unlisted||Followers==followers'
+    -
+        name: activitypubHashtags
+        caption: ActivityPub hashtags
+        type: textfield
+        defaultValue: ''
 snippets:
     -
-        name: activitypub:backfill
+        name: activitypubBackfill
         file: backfill.php
         description: activitypub.snippet.backfill_desc
         properties:
             -
                 name: start_id
                 type: textfield
-                default: 0
-                desc: activitypub.snippet.backfill_start_id_desc
+                value: '0'
+                description: activitypub.snippet.backfill_start_id_desc
+                lexicon: activitypub:default
             -
                 name: limit
                 type: textfield
-                default: 100
-                desc: activitypub.snippet.backfill_limit_desc
+                value: '100'
+                description: activitypub.snippet.backfill_limit_desc
+                lexicon: activitypub:default
             -
                 name: context
                 type: textfield
-                default: ''
-                desc: activitypub.snippet.backfill_context_desc
+                value: ''
+                description: activitypub.snippet.backfill_context_desc
+                lexicon: activitypub:default
             -
                 name: deliver
-                type: checkbox
-                default: 0
-                desc: activitypub.snippet.backfill_deliver_desc
+                type: combo-boolean
+                value: '0'
+                description: activitypub.snippet.backfill_deliver_desc
+                lexicon: activitypub:default
             -
                 name: dry_run
-                type: checkbox
-                default: 1
-                desc: activitypub.snippet.backfill_dry_run_desc
+                type: combo-boolean
+                value: '1'
+                description: activitypub.snippet.backfill_dry_run_desc
+                lexicon: activitypub:default
             -
                 name: include_excluded
-                type: checkbox
-                default: 0
-                desc: activitypub.snippet.backfill_include_excluded_desc
+                type: combo-boolean
+                value: '0'
+                description: activitypub.snippet.backfill_include_excluded_desc
+                lexicon: activitypub:default
+            -
+                name: site_url
+                type: textfield
+                value: ''
+                description: activitypub.snippet.backfill_site_url_desc
+                lexicon: activitypub:default
+            -
+                name: allow_placeholder
+                type: combo-boolean
+                value: '0'
+                description: activitypub.snippet.backfill_allow_placeholder_desc
+                lexicon: activitypub:default
+            -
+                name: repair_cc
+                type: combo-boolean
+                value: '0'
+                description: activitypub.snippet.backfill_repair_cc_desc
+                lexicon: activitypub:default
 systemSettings:
     - key: nodeName
-      type: text
+      type: textfield
+      area: activitypub
     - key: nodeDescription
-      type: text
+      type: textfield
+      area: activitypub
     - key: attribution
       value: 'site'
       type: textfield
       area: activitypub
     - key: site_user
       value: '1'
-      type: number
+      type: numberfield
       area: activitypub
     - key: base_path
       value: '/activitypub'
@@ -80,6 +118,10 @@ systemSettings:
     - key: blocklist
       value: ''
       type: textarea
+      area: activitypub
+    - key: templates
+      value: ''
+      type: textfield
       area: activitypub
 
 database:

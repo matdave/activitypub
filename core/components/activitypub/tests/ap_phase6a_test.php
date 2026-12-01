@@ -21,7 +21,7 @@ use MODX\Revolution\Processors\ProcessorResponse;
 
 const PLUGIN_PATH = __DIR__ . '/../elements/plugins/ActivityPub.php';
 // same owner the 3b harness uses for the auto-approval Accept
-const OWNER = 'https://example.test/activitypub/users/site-admin';
+const OWNER = 'https://social.mysite.tld/activitypub/users/site-admin';
 
 // ---------- fakes ----------
 
@@ -295,7 +295,7 @@ $recorder = null;
 function makeEnv(string $attribution = 'site'): FakeModx {
     global $recorder;
     $m = new FakeModx();
-    $m->config = ['site_url' => 'https://example.test/', 'activitypub.attribution' => $attribution, 'activitypub.site_user' => 1, 'activitypub.nodeName' => 'site admin'];
+    $m->config = ['site_url' => 'https://social.mysite.tld/', 'activitypub.attribution' => $attribution, 'activitypub.site_user' => 1, 'activitypub.nodeName' => 'site admin'];
     $m->users[] = new FakeUser(['id' => 1, 'username' => 'admin']);
     $m->users[] = new FakeUser(['id' => 2, 'username' => 'jane']);
     $svc = (new ReflectionClass(Service::class))->newInstanceWithoutConstructor();
@@ -382,7 +382,7 @@ $m->followers[] = $follower;
 $recorder->nextFetch = ['id' => 'https://remote.example/bob', 'inbox' => 'https://remote.example/bob/inbox'];
 $response = runP(UpdateFromGrid::class, $m, ['data' => json_encode(['id' => 1, 'approved' => true])])->response;
 check('3 approve succeeds', $response['success'], true);
-$owner = 'https://example.test/federation/users/site-admin';
+$owner = 'https://social.mysite.tld/federation/users/site-admin';
 check('3 Accept carries the configured base path', $recorder->inboxPosts[0]['doc'] ?? null, expectedAccept('https://remote.example/bob', $owner));
 
 echo "--- 4. approval tolerates delivery failures ---\n";
@@ -567,7 +567,7 @@ $m->config['activitypub.base_path'] = 'fed';
 $m->services->get('activitypub')->ensureSiteActor();
 $m->event->name = 'OnDocPublished';
 runPluginEvent($m, ['id' => 42, 'docid' => 42, 'resource' => new FakeResource()]);
-check('13 cc carries the configured base path', json_decode($m->activities[0]->get('cc'), true), ['https://example.test/fed/users/site-admin/followers']);
+check('13 cc carries the configured base path', json_decode($m->activities[0]->get('cc'), true), ['https://social.mysite.tld/fed/users/site-admin/followers']);
 
 echo "--- 14. plugin re-included in same request -> no redeclare fatal ---\n";
 $m = makeEnv();

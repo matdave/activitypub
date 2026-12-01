@@ -26,10 +26,10 @@ class Actor extends \xPDO\Om\xPDOSimpleObject
 {
     public function get($k, $format = null, $formatTemplate= null) {
         $get = parent::get($k,$format, $formatTemplate);
-        if ($k === 'icon') {
+        if ($k === 'icon' && !empty($get)) {
             $this->prefixUrl($get);
         }
-        if ($k === 'profile') {
+        if ($k === 'profile' && !empty($get)) {
             $this->parseValue($get);
             $this->prefixUrl($get);
         }

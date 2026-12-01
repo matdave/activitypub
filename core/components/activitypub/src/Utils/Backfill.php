@@ -48,10 +48,17 @@ class Backfill
      *  - include_excluded: ignore the activitypubExclude TV
      *  - actor: the id of the actor that owns the rows, the attribution
      *           setting decides when it is empty
+     *  - site_url: the base URL of the site for this run, an in-memory
+     *              override that is never written to the database
+     *  - allow_placeholder: write the rows even when the base URL is a
+     *              placeholder (localhost, an IP address, a reserved example
+     *              domain); the followers cc is left empty and nothing is
+     *              federated
+     *  - repair_cc: rewrite the cc of the existing rows and create nothing
      *
      * @return array the summary of the run: scanned, created,
-     *               skipped_existing, skipped_excluded, skipped_no_actor,
-     *               failed, last_id, dry_run and errors
+     *               skipped_existing, skipped_excluded, skipped_template,
+     *               skipped_no_actor, failed, last_id, dry_run and errors
      */
     public function run(array $options = []): array
     {
@@ -64,12 +71,16 @@ class Backfill
         $dryRun = (bool)($options['dry_run'] ?? false);
         $includeExcluded = (bool)($options['include_excluded'] ?? false);
         $actorId = (int)($options['actor'] ?? 0);
+        $siteUrlOverride = trim((string)($options['site_url'] ?? ''));
+        $allowPlaceholder = (bool)($options['allow_placeholder'] ?? false);
+        $repairCc = (bool)($options['repair_cc'] ?? false);
 
         $summary = [
             'scanned' => 0,
             'created' => 0,
             'skipped_existing' => 0,
             'skipped_excluded' => 0,
+            'skipped_template' => 0,
             'skipped_no_actor' => 0,
             'failed' => 0,
             'last_id' => $startId,
@@ -78,6 +89,20 @@ class Backfill
             // the activities the run created or would have created
             'would_create' => 0,
             'details' => [],
+            // the base URL of the run and what it means for the followers cc
+            'site_url' => '',
+            'site_url_override' => false,
+            'site_url_placeholder' => false,
+            'refused' => false,
+            'refused_reason' => '',
+            'delivery_skipped' => '',
+            // the repair of the cc of the existing rows
+            'repair_scanned' => 0,
+            'repaired' => 0,
+            'repaired_to_empty' => 0,
+            'repair_failed' => 0,
+            'would_repair' => 0,
+            'would_repair_to_empty' => 0,
         ];
 
         if (!$modx) {
@@ -85,10 +110,49 @@ class Backfill
             return $summary;
         }
 
+        // the base URL of the run: the override wins over the configured one
+        if ($siteUrlOverride !== '') {
+            $this->service->overrideSiteUrl($siteUrlOverride);
+        }
+        $summary['site_url'] = $this->service->siteUrl();
+        $summary['site_url_override'] = $siteUrlOverride !== '';
+        $summary['site_url_placeholder'] = $this->service->isPlaceholderBase();
+
         if (!$this->service->tablesReady()) {
             // pre-install: the tables do not exist yet, there is nothing to backfill
             $modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Backfill: the ActivityPub tables are not ready, nothing to backfill.');
             $summary['errors'][] = 'the ActivityPub tables are not ready';
+            return $summary;
+        }
+
+        // a placeholder base URL cannot be advertised to a remote server: the
+        // run refuses to write until the operator names the real base URL
+        if ($summary['site_url_placeholder'] && !$allowPlaceholder) {
+            $summary['refused'] = true;
+            $summary['refused_reason'] = 'placeholder site_url';
+            if (!$dryRun) {
+                $modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Backfill: the site_url "' . $summary['site_url'] . '" is a placeholder, the run refuses to write the rows. Pass the base URL of the site or allow the placeholder explicitly.');
+                return $summary;
+            }
+        }
+
+        // a placeholder base URL has no followers collection to federate to
+        if ($deliver && $summary['site_url_placeholder']) {
+            $summary['delivery_skipped'] = 'placeholder site_url';
+            $deliver = false;
+        }
+
+        if ($repairCc) {
+            // the repair is the whole job: no resource is read, no row is created
+            $this->repair($summary, $dryRun);
+            $modx->log(modX::LOG_LEVEL_INFO, sprintf(
+                'ActivityPub Backfill: %s%s %d rows, %d of them emptied, %d failed.',
+                $dryRun ? 'dry run, ' : '',
+                $dryRun ? 'would repair' : 'repaired',
+                (int)($dryRun ? $summary['would_repair'] : $summary['repaired']),
+                (int)($dryRun ? $summary['would_repair_to_empty'] : $summary['repaired_to_empty']),
+                $summary['repair_failed']
+            ));
             return $summary;
         }
 
@@ -119,12 +183,13 @@ class Backfill
         }
 
         $modx->log(modX::LOG_LEVEL_INFO, sprintf(
-            'ActivityPub Backfill: %sscanned %d, created %d, skipped %d existing, %d excluded, %d without an actor, %d failed, last id %d.',
+            'ActivityPub Backfill: %sscanned %d, created %d, skipped %d existing, %d excluded, %d of a filtered template, %d without an actor, %d failed, last id %d.',
             $dryRun ? 'dry run, ' : '',
             $summary['scanned'],
             $summary['created'],
             $summary['skipped_existing'],
             $summary['skipped_excluded'],
+            $summary['skipped_template'],
             $summary['skipped_no_actor'],
             $summary['failed'],
             $summary['last_id']
@@ -143,6 +208,7 @@ class Backfill
         if ($dryRun) {
             $parts[] = 'Dry run';
         }
+        $parts[] = self::siteUrlPart($summary);
         $parts[] = 'Scanned ' . (int)($summary['scanned'] ?? 0);
         $parts[] = 'created ' . (int)($summary['created'] ?? 0);
         if ($dryRun) {
@@ -150,11 +216,47 @@ class Backfill
         }
         $parts[] = 'skipped_existing ' . (int)($summary['skipped_existing'] ?? 0);
         $parts[] = 'skipped_excluded ' . (int)($summary['skipped_excluded'] ?? 0);
+        $parts[] = 'skipped_template ' . (int)($summary['skipped_template'] ?? 0);
         $parts[] = 'skipped_no_actor ' . (int)($summary['skipped_no_actor'] ?? 0);
         $parts[] = 'failed ' . (int)($summary['failed'] ?? 0);
         $parts[] = 'next cursor: ' . (int)($summary['last_id'] ?? 0);
+        if (!empty($summary['repair_scanned'])) {
+            if ($dryRun) {
+                $parts[] = 'would repair ' . (int)($summary['would_repair'] ?? 0);
+                $parts[] = 'would empty ' . (int)($summary['would_repair_to_empty'] ?? 0);
+            } else {
+                $parts[] = 'repaired ' . (int)($summary['repaired'] ?? 0);
+                $parts[] = 'repaired_to_empty ' . (int)($summary['repaired_to_empty'] ?? 0);
+            }
+        }
+        if (!empty($summary['delivery_skipped'])) {
+            $parts[] = 'delivery_skipped: ' . $summary['delivery_skipped'];
+        }
+        if (!empty($summary['refused'])) {
+            $parts[] = 'refused: ' . ($summary['refused_reason'] ?: 'placeholder site_url');
+        }
 
         return implode(' · ', $parts);
+    }
+
+    /**
+     * The base URL of a run and what it means for the followers cc.
+     */
+    public static function siteUrlPart(array $summary): string
+    {
+        $url = (string)($summary['site_url'] ?? '');
+        $part = 'site_url: ' . ($url === '' ? '(empty)' : $url);
+        $qualifiers = [];
+        if (!empty($summary['site_url_override'])) {
+            $qualifiers[] = 'override';
+        }
+        if (!empty($summary['site_url_placeholder'])) {
+            $qualifiers[] = 'placeholder — followers cc omitted';
+        }
+        if ($qualifiers !== []) {
+            $part .= ' (' . implode(', ', $qualifiers) . ')';
+        }
+        return $part;
     }
 
     /**
@@ -214,6 +316,14 @@ class Backfill
                 return;
             }
 
+            // the activitypub.templates filter always applies during a
+            // backfill: publication is gated exactly like the plugin gates
+            // it, and include_excluded governs the TV only
+            if (!$this->service->templateAllowed((int)$resource->get('template'))) {
+                $summary['skipped_template']++;
+                return;
+            }
+
             // a resource that was already published has its row
             if ($modx->getCount(Activity::class, ['resource' => $resourceId]) > 0) {
                 $summary['skipped_existing']++;
@@ -263,6 +373,55 @@ class Backfill
             $summary['failed']++;
             $this->addError($summary, 'resource ' . $resourceId . ': ' . $e->getMessage());
             $modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub Backfill: unable to backfill resource ' . $resourceId . ': ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Rewrite the cc of the existing rows: the followers collection of the
+     * actor with the effective base URL, or an empty list when the base URL
+     * is a placeholder. No other column of a row is touched and no row is
+     * created, so a backfill that wrote a bogus followers URL is repaired
+     * without a second pass over the resources.
+     *
+     * A dry run reports the rows it would rewrite and writes nothing.
+     */
+    private function repair(array &$summary, bool $dryRun = false): void
+    {
+        $modx = $this->service->modx;
+
+        foreach ($modx->getIterator(Activity::class) as $row) {
+            $summary['repair_scanned']++;
+            $actor = $modx->getObject(Actor::class, ['id' => (int)$row->get('actor')]);
+            if (!$actor) {
+                $summary['repair_failed']++;
+                $this->addError($summary, 'the activity ' . $row->get('id') . ' has no actor, its cc was not repaired');
+                continue;
+            }
+
+            // the shared implementation of the cc: the followers collection of
+            // the actor, or an empty list when the base URL is a placeholder
+            $target = $this->service->followersAudience($actor);
+            $current = json_decode((string)$row->get('cc'), true);
+            if (is_array($current) && $current === $target) {
+                continue;
+            }
+
+            if ($dryRun) {
+                $summary[$target === [] ? 'would_repair_to_empty' : 'would_repair']++;
+                continue;
+            }
+
+            $row->set('cc', json_encode($target));
+            if (!$row->save()) {
+                $summary['repair_failed']++;
+                $this->addError($summary, 'the activity ' . $row->get('id') . ' could not be saved');
+                continue;
+            }
+            if ($target === []) {
+                $summary['repaired_to_empty']++;
+            } else {
+                $summary['repaired']++;
+            }
         }
     }
 

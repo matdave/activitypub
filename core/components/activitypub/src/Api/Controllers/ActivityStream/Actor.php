@@ -49,7 +49,7 @@ class Actor extends Restful
             $response['url'] = $profile;
         }
         $icon = $actor->get('icon');
-        if ($icon) {
+        if (!empty($icon)) {
             $response['icon'] = [
                 'type' => 'Image',
                 'mediaType' => $actor->getIconMime(),
