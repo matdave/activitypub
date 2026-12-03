@@ -13,6 +13,8 @@ use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Log\LoggerInterface;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Utils\Delivery;
+use MatDave\ActivityPub\Utils\FederationRequest;
+use MatDave\ActivityPub\Utils\FederationResponse;
 use MODX\Revolution\modX;
 
 return static function (ContainerBuilder $containerBuilder, array $settings) {
@@ -42,6 +44,13 @@ return static function (ContainerBuilder $containerBuilder, array $settings) {
         modX::class => function (ContainerInterface $c) {
             $modx = new modX();
             $modx->initialize('web');
+            // the API never runs handleRequest(), so modX::$request stays null
+            // (modX.php:86) — makeUrl() and the request-aware internals need it
+            $modx->getRequest();
+            // site content renders through the full parser: snippets and their
+            // redirects need a complete, neutral front-end request/response
+            $modx->request = new FederationRequest($modx);
+            $modx->response = new FederationResponse($modx);
             return $modx;
         },
 

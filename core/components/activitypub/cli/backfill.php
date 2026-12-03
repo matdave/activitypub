@@ -14,7 +14,8 @@
  *   --context=          the context key to read, empty for every context
  *   --deliver           federate the created rows, off by default
  *   --dry-run           report what would be created, write nothing
- *   --include-excluded  ignore the activitypubExclude TV
+ *   --include-excluded  ignore the per-resource opt-out (the ActivityPub tab
+ *                       of the resource)
  *   --actor=0           the id of the actor that owns the rows, 0 lets the
  *                       activitypub.attribution setting decide
  *   --site-url=URL      the base URL of the site, e.g. https://example.tld;
@@ -266,7 +267,8 @@ function usage(): string
       --context=          the context key to read, empty for every context
       --deliver           federate the created rows, off by default
       --dry-run           report what would be created, write nothing
-      --include-excluded  ignore the activitypubExclude TV
+      --include-excluded  ignore the per-resource opt-out (the ActivityPub tab
+                          of the resource)
       --actor=0           the id of the actor that owns the rows, 0 lets the
                           activitypub.attribution setting decide
       --site-url=URL      the base URL of the site, e.g. https://example.tld.

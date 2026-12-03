@@ -7,6 +7,7 @@ use GuzzleHttp\Psr7\Request;
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
+use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\Signatures\MessageSigner;
 use MODX\Revolution\modX;
 use Throwable;
@@ -326,11 +327,12 @@ class Delivery
     }
 
     /**
-     * Keep in sync with base_path_manage in core/components/activitypub/config/settings.php
+     * The owner URI comes from Service::ownerUriFor() — the one formula of
+     * this extra, so a changed activitypub.base_path moves actor URIs, the
+     * signed keyIds and the inbox owner derivation together.
      */
     private function ownerUri(Actor $actor): string
     {
-        $basePath = (string)($this->config['base_path'] ?? '/activitypub');
-        return rtrim($this->modx->getOption('site_url', null, ''), '/') . $basePath . '/users/' . $actor->get('username');
+        return Service::ownerUriFor($this->modx, (string)$actor->get('username'));
     }
 }

@@ -95,7 +95,36 @@ class FakeResource extends modResource
 
     public function get($k, $format = null, $formatTemplate = null) { return $this->data[$k] ?? null; }
 
-    public function getTVValue($pk) { return $this->tv; }
+    // the single value stands for the exclude TV only: the toggles of this
+    // harness are always about the opt-out
+    public function getTVValue($pk) {
+        return $pk === 'activitypubExclude' ? $this->tv : null;
+    }
+}
+
+class FakeResourceData extends \MatDave\ActivityPub\Model\ResourceData
+{
+    public FakeModx $modx;
+    public array $data = ['id' => null, 'resource' => 0, 'exclude' => 0, 'audience' => 'public', 'hashtags' => '[]', 'createdon' => 0];
+
+    public function __construct(array $data = []) { $this->data = $data + $this->data; }
+
+    public function set($k, $v = null, $vType = '') { $this->data[$k] = $v; return $this; }
+
+    public function get($k, $format = null, $formatTemplate = null) { return $this->data[$k] ?? null; }
+
+    public function save($cacheFlag = null) {
+        if ($this->data['id'] === null) {
+            $this->data['id'] = 1 + count($this->modx->resourceData);
+            $this->modx->resourceData[(int)$this->data['resource']] = $this;
+        }
+        return true;
+    }
+
+    public function remove($ancestors = []) {
+        unset($this->modx->resourceData[(int)$this->data['resource']]);
+        return true;
+    }
 }
 
 class FakeServices
@@ -115,7 +144,7 @@ class FakeLexicon
 class FakePdo
 {
     public int $probes = 0;
-    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower']) {}
+    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower', 'modx_ap_resource']) {}
     public function query($sql) {
         $this->probes++;
         return preg_match('/FROM `([^`]+)`/', $sql, $m) && in_array($m[1], $this->tables, true)
@@ -145,6 +174,8 @@ class FakeModx extends modX
     public array $actors = [];
     public array $activities = [];
     public array $resources = [];
+    /** the ap_resource rows, keyed by resource id */
+    public array $resourceData = [];
     public array $users = [];
     public array $logs = [];
 
@@ -164,6 +195,7 @@ class FakeModx extends modX
             \MatDave\ActivityPub\Model\Actor::class => 'ap_actor',
             \MatDave\ActivityPub\Model\Activity::class => 'ap_activity',
             \MatDave\ActivityPub\Model\Follower::class => 'ap_follower',
+            \MatDave\ActivityPub\Model\ResourceData::class => 'ap_resource',
         ];
         $table = $tables[$className] ?? null;
         return $table === null ? null : '`modx_' . $table . '`';
@@ -177,6 +209,7 @@ class FakeModx extends modX
     public function newObject($className, $fields = []) {
         $obj = match (true) {
             is_a((string)$className, Activity::class, true) => new FakeActivity(),
+            is_a((string)$className, \MatDave\ActivityPub\Model\ResourceData::class, true) => new FakeResourceData(),
             is_a((string)$className, modUser::class, true) => new FakeUser(),
             default => new FakeActor(),
         };
@@ -210,6 +243,7 @@ class FakeModx extends modX
         return match (true) {
             is_a($className, Activity::class, true) => $this->activities,
             is_a($className, Actor::class, true) => $this->actors,
+            is_a($className, \MatDave\ActivityPub\Model\ResourceData::class, true) => array_values($this->resourceData),
             is_a($className, modResource::class, true) => $this->resources,
             is_a($className, modUser::class, true) => $this->users,
             default => [],

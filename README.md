@@ -1,6 +1,6 @@
 # MODX ActivityPub
 
-Turns your MODX 3 site into an [ActivityPub](https://activitypub.rocks/) server: your resources federate as posts, remote servers can follow your users, and replies, likes and shares are collected and counted. Version 0.3.0.
+Turns your MODX 3 site into an [ActivityPub](https://activitypub.rocks/) server: your resources federate as posts, remote servers can follow your users, replies, likes and shares are collected and counted, and your actors can like and boost remote posts from the manager. Version 0.6.0.
 
 Versioning: while the extra is in testing the major version stays `0` — a new feature bumps the minor version, a fix bumps the patch version ([versioning policy](docs/development.md#versioning)).
 
@@ -13,15 +13,21 @@ Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported yet.
 | Feature | Status |
 | --- | --- |
 | Publishing — `Create`/`Update`/`Delete` activities on save, publish, unpublish, delete | works |
+| Template filter — `activitypub.templates` allow/exclude by template id | works |
+| Audience — per-post public/unlisted/followers, chosen on the ActivityPub tab | works |
+| Resource tab — audience, hashtags, the exclude checkbox and the live replies/likes/shares grid; per-resource state in the `ap_resource` table (no TVs) | works |
+| No-op Update suppression — a save that changes nothing federates nothing | works |
 | Delivery — signed POSTs to follower inboxes, shared inboxes collapsed, 5 s budget | works |
 | Discovery — WebFinger, host-meta, NodeInfo without webserver rewrites | works |
 | Actors — site actor auto-created, per-user actors in the manager | works |
 | Follows — `Accept` (auto + manual approval), unfollow | works |
 | Inbox — replies, likes, shares stored and counted | works |
 | Signature enforcement — `401`/`403`, spoof rejection, blocklist | works |
-| Manager — Actors / Followers / Inbound / Activities tabs | works (two UI warts) |
+| Manager — Actors / Followers / Inbound / Activities / Remote tabs | works (two UI warts) |
 | Backfill — snippet + CLI, cursor resume, dry run | works |
-| Mentions & hashtags; outbound `Like`/`Announce`; moderation beyond the blocklist; MODX 2.x | partial / not yet |
+| Mentions & hashtags | works |
+| Outbound `Like`/`Announce` — like or boost remote posts by URL from the manager, `liked` collection, federated Undo | works |
+| Moderation beyond the blocklist; MODX 2.x | not yet |
 
 See [`docs/intro.md`](docs/intro.md) for the full table and [`docs/roadmap.md`](docs/roadmap.md) for what is missing.
 
@@ -29,8 +35,7 @@ See [`docs/intro.md`](docs/intro.md) for the full table and [`docs/roadmap.md`](
 
 1. Install the transport package through Package Management. The site actor is created automatically on the first request — nothing else to bootstrap.
 2. Set `activitypub.attribution` (`site`, `author` or `author_with_fallback`) and `activitypub.site_user`. All seven settings are described in [`docs/configuration.md`](docs/configuration.md).
-3. Attach the `activitypubExclude` TV to the templates you want the opt-out checkbox on (the installer does not attach it). **Every published page federates** unless it opts out — see [`docs/publishing.md`](docs/publishing.md).
-4. Publish a resource.
+3. Publish a resource — per-resource options (audience, hashtags, the opt-out) live on the **ActivityPub tab** of the resource form. **Every published page federates** unless it opts out — see [`docs/publishing.md`](docs/publishing.md).
 
 Verify on `example.com`:
 
@@ -48,13 +53,13 @@ More hand tests: [`docs/federation.md#hand-tests`](docs/federation.md#hand-tests
 | Page | Contents |
 | --- | --- |
 | [`docs/intro.md`](docs/intro.md) | What the extra is, the status table, spec links |
-| [`docs/installation.md`](docs/installation.md) | Install, first run, attaching the TV, upgrading |
+| [`docs/installation.md`](docs/installation.md) | Install, first run, upgrading |
 | [`docs/configuration.md`](docs/configuration.md) | Every system setting, defaults, failure modes |
 | [`docs/publishing.md`](docs/publishing.md) | How a resource becomes a post, and the caveats |
 | [`docs/backfill.md`](docs/backfill.md) | The `activitypubBackfill` snippet and the CLI |
 | [`docs/federation.md`](docs/federation.md) | Endpoint map, JSON shapes, signatures, delivery, inbox matrix |
 | [`docs/consuming.md`](docs/consuming.md) | Inbound handling, collections, mentions, moderation stance |
-| [`docs/manager.md`](docs/manager.md) | The four manager tabs and the known UI warts |
+| [`docs/manager.md`](docs/manager.md) | The five manager tabs and the known UI warts |
 | [`docs/development.md`](docs/development.md) | Repo layout, harnesses, GPM build, naming convention, contributing |
 | [`docs/roadmap.md`](docs/roadmap.md) | Not-yet list and known technical debt |
 

@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: Every activitypub.* system setting, its default, and what breaks when it is wrong — plus the template variables the extra ships.
+description: Every activitypub.* system setting, its default, and what breaks when it is wrong — plus where the per-resource state lives.
 sidebar_position: 3
 ---
 
@@ -46,14 +46,11 @@ The display name and description of your node in the [NodeInfo](./federation.md#
 
 ## `activitypub.base_path`
 
-The URI path the API is served under, e.g. `/activitypub`. It builds:
+The URI path the API is served under, e.g. `/activitypub`. Normalization: the value is trimmed to a leading slash without a trailing slash; an empty value falls back to `/activitypub`.
 
-- the actor URIs (`site_url + base_path + /users/{username}`) and everything derived from them (the followers collection, post URIs, the `keyId` of signatures),
-- the redirect targets of the `/.well-known/*` mappings (see [federation](./federation.md#route-map)).
+The actor URIs are built and parsed by one formula: `Service::ownerUriFor()` builds `site_url + activitypub.base_path + /users/{username}` and `Service::usernameFromOwnerUri()` parses such a URI back to its username, strictly (scheme, host, port, site path and base path must match). Everything that names a local actor — the delivery `keyId`s, the inbox `Accept` documents, the target resolution, the plugin, the backfill — goes through those two methods, so a change of `activitypub.base_path` moves all of them together.
 
-Normalization: the value is trimmed to a leading slash without a trailing slash; an empty value falls back to `/activitypub`.
-
-**Keep it in sync with the front controller.** The Slim front controller boots before MODX, so it cannot read this system setting; it mirrors the value through the `ACTIVITYPUB_BASE_PATH` environment variable (or `base_path_manage` in `core/components/activitypub/config/local.php`). If the two disagree, the URIs the plugin and the service generate point at a different mount point than the one the API actually serves — actor documents, post URLs and signature `keyId`s all go wrong.
+**Keep the front controller in sync.** The Slim front controller boots before MODX, so it cannot read this system setting; it mirrors the value through the `ACTIVITYPUB_BASE_PATH` environment variable (or `base_path_manage` in `core/components/activitypub/config/local.php`). The mirror covers the route table boot only — every actor URI, `keyId` and inbox owner derivation after the MODX initialize reads the setting through the shared formula. If the two disagree, the URIs the plugin and the service generate point at a different mount point than the one the API actually serves — actor documents, post URLs and signature `keyId`s all go wrong.
 
 **What breaks if it is wrong:** actor URIs that no route answers, followers collections that remote servers cannot resolve, deliveries signed with a `keyId` that does not match the served actor document.
 
@@ -94,16 +91,10 @@ The same gate runs in the [publish plugin](./publishing.md#the-activitypubtempla
 
 **What breaks if it is wrong:** a template id that does not exist simply never matches (harmless); an allowlist that misses your post templates means those posts silently do not federate — check the resource's template in the manager when a post is missing from the outbox.
 
-## Template variables
+## Per-resource state (since 0.6.0)
 
-The extra ships three template variables. All of them install **unattached** — attach them to the templates whose resources should show them (a missing TV counts as the default on both the publish path and the tab):
+The extra ships **no template variables** anymore. Since 0.6.0 the per-resource state — the audience, the hashtags and the exclude checkbox — lives in the `ap_resource` table and is edited on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) of each resource in the manager. A resource without a row uses the defaults: not excluded, audience `public`, no hashtags.
 
-| TV | Type | Default | Purpose |
-| --- | --- | --- | --- |
-| `activitypubExclude` | checkbox | `0` | Excludes a resource from federation. See [Publishing → The `activitypubExclude` TV](./publishing.md#the-activitypubexclude-tv). |
-| `activitypubAudience` | listbox | `public` | The audience of the resource's post: `Public`, `Unlisted` or `Followers`. See [Publishing → Audience](./publishing.md#audience). |
-| `activitypubHashtags` | textfield | *(empty)* | Comma-separated hashtags merged into the post's tags. See [Publishing → The hashtags of a post](./publishing.md#the-hashtags-of-a-post). |
+Installs upgrading from a pre-0.6.0 version keep their TV values: the first upgrade runs the `migrate.gpm.php` pass (see [Installation → Upgrading](./installation.md#upgrading)), which carries the non-default TV values into `ap_resource` rows and removes the three template variables. Any save or backfill also carries a still-unmigrated resource's TV values over lazily.
 
-The `activitypubAudience` options are `Public==public||Unlisted==unlisted||Followers==followers` — the stored values are the lowercase levels the plugin validates against. An invalid or missing value addresses the post as `public`.
-
-**What breaks if they are missing:** nothing fatals — a resource without the TVs federates as a public post, the [tab](./manager.md#the-activitypub-tab-of-the-resource-form) still renders, and saving it logs one warning per request that the tab values could not be persisted (the choice still applies to that save's row).
+**What breaks if the migration did not run:** nothing fatals — a resource without a row reads as the defaults, and the first save (or backfill) migrates its TV values. The stale TVs can be deleted by hand afterwards.

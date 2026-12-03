@@ -14,8 +14,11 @@ return static function (string $appEnv) {
         'base_path_app' => '',
         // The Slim app boots before MODX, so it cannot read the
         // activitypub.base_path system setting; it mirrors that setting via
-        // ACTIVITYPUB_BASE_PATH (or base_path_manage in local.php). Keep the
-        // values in sync: the plugin and Service::ownerUri() read the setting.
+        // ACTIVITYPUB_BASE_PATH (or base_path_manage in local.php). This
+        // mirror exists ONLY for the route table boot ($app->setBasePath in
+        // public/index.php): every actor URI, keyId and inbox owner
+        // derivation after the modX initialize comes from the one formula in
+        // Service::ownerUriFor(). Keep the values in sync.
         'base_path_manage' => Service::normalizeBasePath(
             $_ENV['ACTIVITYPUB_BASE_PATH'] ?? $_SERVER['ACTIVITYPUB_BASE_PATH'] ?? null
         ),

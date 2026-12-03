@@ -20,13 +20,15 @@ All routes are relative to the `activitypub.base_path` mount point (default `/ac
 | `/inbox` | GET, POST | Shared inbox |
 | `/users/{alias}` | GET | Actor document (`Accept: application/activity+json`) |
 | `/users/{alias}/inbox` | GET, POST | Personal inbox |
-| `/users/{alias}/followers`, `/following` | GET | Follower/following collections |
+| `/users/{alias}/followers`, `/following`, `/liked` | GET | Follower/following/liked collections |
 | `/users/{alias}/outbox` | GET | Outbox collection |
 | `/users/{alias}/posts[/{id}]` | GET | Post objects (paging); a browser `Accept` redirects to the resource |
 | `/users/{alias}/posts/{id}/activity` | GET | The Create activity of a post |
 | `/users/{alias}/posts/{id}/replies` / `likes` / `shares` | GET | Interaction collections |
 
-The outbox and per-user inbox are paged `OrderedCollection`s (page size 10); each page is an `OrderedCollectionPage` with `partOf`, `next` and `prev` links.
+The outbox, per-user inbox, followers/following and `liked` collections are paged `OrderedCollection`s (page size 10); each page is an `OrderedCollectionPage` with `partOf`, `next` and `prev` links. The `liked` collection of an actor lists the ids of the `Like` activities the manager sent to remote posts (see [Manager → Remote](./manager.md#remote)).
+
+Query parameters are additionally read back from the request URI, so proxied or rewritten setups that drop the PHP query array (a rewrite without QSA) still page (`?page=`) and resolve (`?resource=`) correctly. The front controller also restores the PHP query array from the request URI before the request is built, because MODX's request hardening (`modX::protect()`) html-encodes the CGI query string — a proxied setup needs no QSA-preserving rewrite for the API to see its parameters correctly.
 
 ## JSON shapes
 
@@ -106,6 +108,8 @@ Constraints:
 - the whole batch runs under a **5-second time budget**; inboxes not reached before the budget are skipped and logged, there is **no retry** and no queue,
 - every POST reports per inbox: `ok`, the HTTP status and the error string; failures are logged, they never break the document save,
 - a batch whose recipients are all blocked produces no delivery at all.
+
+The same pipeline carries the manager's outbound interactions: a `Like` of a remote post is POSTed to the remote actor's personal inbox, an `Announce` (boost) additionally fans out to the actor's followers — see [Manager → Remote](./manager.md#remote).
 
 ## Follows, Accept and unfollow
 

@@ -1,16 +1,19 @@
 // The ActivityPub tab of the resource edit form: per-post audience,
-// hashtags, and inbound post activity (replies, likes, shares). The plugin on
-// OnDocFormPrerender registers this file, injects the activitypub.config blob
-// (resource id, current TV values, connector, the actions the post-activity
-// viewer calls) and adds the tab itself, whose body is the
-// activitypub-resource-tab widget below.
+// hashtags, exclude state, and inbound post activity (replies, likes,
+// shares). The plugin on OnDocFormPrerender registers this file, injects
+// the activitypub.config blob (resource id, the stored ap_resource state,
+// connector, the actions the post-activity viewer calls) and adds the tab
+// itself, whose body is the activitypub-resource-tab widget below.
 //
 // The fields submit with the resource form: the resource FormPanel
 // serializes the whole <form> DOM on save (Ext 3.4 BasicForm.getValues →
 // serializeForm), so every rendered control inside modx-resource-tabs is
 // sent. The combo keeps its value in the hidden input Ext 3.4 creates for
 // hiddenName — the display input loses its name there (submitValue false),
-// so the POST carries the option value, never the display label.
+// so the POST carries the option value, never the display label. The
+// exclude state lives in a hidden input the checkbox toggles: an unchecked
+// DOM checkbox is never serialized, so a plain checkbox would make an
+// uncheck indistinguishable from "the tab was not on the form".
 
 activitypub.combo.Audience = function (config) {
     config = config || {};
@@ -65,6 +68,42 @@ activitypub.field.Hashtags = function (config) {
 };
 Ext.extend(activitypub.field.Hashtags, Ext.form.TextField);
 Ext.reg('activitypub-field-hashtags', activitypub.field.Hashtags);
+
+// The exclude checkbox of the tab: the visible checkbox carries no name, a
+// hidden input named activitypub_exclude holds '0'/'1' so the POST carries
+// the exclude state whether the checkbox is checked or not.
+activitypub.field.Exclude = function (config) {
+    config = config || {};
+    var checked = !!parseInt(config.exclude || 0, 10);
+    Ext.applyIf(config, {
+        layout: 'form',
+        border: false,
+        preventRender: true,
+        defaults: { border: false },
+        items: [{
+            xtype: 'hidden',
+            name: 'activitypub_exclude',
+            value: checked ? '1' : '0',
+            ref: '../excludeValue',
+        }, {
+            xtype: 'checkbox',
+            boxLabel: _('activitypub.resource.exclude'),
+            checked: checked,
+            preventRender: true,
+            listeners: {
+                check: function (cb, checked) {
+                    var hidden = cb.findParentByType('activitypub-field-exclude');
+                    if (hidden && hidden.excludeValue) {
+                        hidden.excludeValue.setValue(checked ? '1' : '0');
+                    }
+                },
+            },
+        }],
+    });
+    activitypub.field.Exclude.superclass.constructor.call(this, config);
+};
+Ext.extend(activitypub.field.Exclude, Ext.Container);
+Ext.reg('activitypub-field-exclude', activitypub.field.Exclude);
 
 // Type filter combo for post interactions (Create/Reply, Like, Announce/Share)
 activitypub.combo.ResourceActivityType = function (config) {
@@ -277,10 +316,16 @@ Ext.extend(activitypub.grid.ResourceActivity, MODx.grid.Grid, {
 });
 Ext.reg('activitypub-grid-resource-activity', activitypub.grid.ResourceActivity);
 
-// The tab body containing the audience/hashtags settings and the post-activity viewer.
+// The tab body containing the exclude checkbox, the audience/hashtags
+// settings and the post-activity viewer.
 activitypub.panel.Resource = function (config) {
     config = config || {};
     var resourceId = config.resource || (activitypub.config && activitypub.config.resource ? activitypub.config.resource.id : 0);
+    var excluded = !!parseInt(config.exclude || 0, 10);
+    var banner = excluded
+        ? '<div class="activitypub-excluded-banner" style="margin: 0 0 10px 0; padding: 6px 10px; background: #fff8e1; border: 1px solid #e0c97f; color: #7a5c00;">' +
+          '&#9888; ' + _('activitypub.resource.excluded') + '</div>'
+        : '';
     Ext.applyIf(config, {
         layout: 'form',
         labelAlign: 'top',
@@ -296,11 +341,18 @@ activitypub.panel.Resource = function (config) {
             cls: 'panel-desc ls-panel-desc',
             preventRender: true,
         }, {
+            html: banner,
+            cls: 'activitypub-excluded-banner-wrap',
+            preventRender: true,
+        }, {
             xtype: 'activitypub-combo-audience',
             audience: config.audience || 'public',
         }, {
             xtype: 'activitypub-field-hashtags',
             hashtags: config.hashtags || '',
+        }, {
+            xtype: 'activitypub-field-exclude',
+            exclude: excluded,
         }, {
             html: '<div style="margin: 20px 0 10px 0;">' +
                   '<h4 style="font-weight: bold; margin-bottom: 4px;">' + _('activitypub.resource.activity_title') + '</h4>' +

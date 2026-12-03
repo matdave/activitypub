@@ -57,11 +57,36 @@ class FakeResource extends modResource
 {
     public $context_key = 'web';
     public array $data;
-    public ?string $tv = null; // null = TV not attached at all
+    public ?string $tv = null; // null = TV not attached at all (the pre-0.6.0 state)
     public function __construct(array $data = []) { $this->data = $data; }
     public function set($k, $v = null, $vType = '') { $this->data[$k] = $v; return $this; }
     public function get($k, $format = null, $formatTemplate = null) { return $this->data[$k] ?? null; }
     public function getTVValue($pk) { return $this->tv; }
+}
+
+class FakeResourceData extends \MatDave\ActivityPub\Model\ResourceData
+{
+    public FakeModx $modx;
+    public array $data = ['id' => null, 'resource' => 0, 'exclude' => 0, 'audience' => 'public', 'hashtags' => '[]', 'createdon' => 0];
+
+    public function __construct(array $data = []) { $this->data = $data + $this->data; }
+
+    public function set($k, $v = null, $vType = '') { $this->data[$k] = $v; return $this; }
+
+    public function get($k, $format = null, $formatTemplate = null) { return $this->data[$k] ?? null; }
+
+    public function save($cacheFlag = null) {
+        if ($this->data['id'] === null) {
+            $this->data['id'] = 1 + count($this->modx->resourceData);
+            $this->modx->resourceData[(int)$this->data['resource']] = $this;
+        }
+        return true;
+    }
+
+    public function remove($ancestors = []) {
+        unset($this->modx->resourceData[(int)$this->data['resource']]);
+        return true;
+    }
 }
 
 class FakeServices
@@ -100,7 +125,7 @@ class FakeCountQuery
 class FakePdo
 {
     public int $probes = 0;
-    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower']) {}
+    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower', 'modx_ap_resource']) {}
     public function query($sql) {
         $this->probes++;
         return preg_match('/FROM `([^`]+)`/', $sql, $m) && in_array($m[1], $this->tables, true)
@@ -112,6 +137,8 @@ class FakeModx extends modX
 {
     public array $actors = [];
     public array $activities = [];
+    /** the ap_resource rows, keyed by resource id */
+    public array $resourceData = [];
     public array $users = [];
     public array $logs = [];
     public bool $activityTableMissing = false;
@@ -130,6 +157,7 @@ class FakeModx extends modX
             \MatDave\ActivityPub\Model\Actor::class => 'ap_actor',
             \MatDave\ActivityPub\Model\Activity::class => 'ap_activity',
             \MatDave\ActivityPub\Model\Follower::class => 'ap_follower',
+            \MatDave\ActivityPub\Model\ResourceData::class => 'ap_resource',
         ];
         $table = $tables[$className] ?? null;
         return $table === null ? null : '`modx_' . $table . '`';
@@ -144,6 +172,10 @@ class FakeModx extends modX
         return new \ArrayIterator([]); // no follower fixtures in this harness
     }
     public function getCount($className, $criteria = null) {
+        if (is_a((string)$className, \MatDave\ActivityPub\Model\ResourceData::class, true)) {
+            $resourceId = (int)($criteria['resource'] ?? 0);
+            return isset($this->resourceData[$resourceId]) ? 1 : 0;
+        }
         if (is_a((string)$className, Activity::class, true)) {
             if ($this->activityTableMissing) {
                 throw new PDOException("Table activitypub.ap_activity doesn't exist");
@@ -159,6 +191,10 @@ class FakeModx extends modX
         return 0;
     }
     public function getObject($className, $criteria = null, $cacheFlag = true) {
+        if (is_a((string)$className, \MatDave\ActivityPub\Model\ResourceData::class, true)) {
+            $resourceId = (int)($criteria['resource'] ?? 0);
+            return $this->resourceData[$resourceId] ?? null;
+        }
         if (str_ends_with((string)$className, 'modUser')) {
             foreach ($this->users as $u) {
                 if ($u->get('id') == ($criteria['id'] ?? null)) return $u;
@@ -175,6 +211,11 @@ class FakeModx extends modX
         return null;
     }
     public function newObject($className, $fields = []) {
+        if (is_a((string)$className, \MatDave\ActivityPub\Model\ResourceData::class, true)) {
+            $row = new FakeResourceData();
+            $row->modx = $this;
+            return $row;
+        }
         if (is_a((string)$className, Activity::class, true)) {
             $a = new $this->newActivityClass();
             $a->modx = $this;
@@ -464,27 +505,43 @@ $resource = makeResource(['published' => 0, 'createdby' => 2]);
 runPluginEvent($m, ['mode' => 'new', 'id' => 42, 'resource' => $resource]);
 check('10 unpublished w/o history skipped', count($m->activities), 0);
 
-echo "--- 11. plugin: TV opt-out ---\n";
+echo "--- 11. plugin: the ap_resource opt-out (the TV values migrate) ---\n";
 
+// the excluded TV of a pre-0.6.0 install carries into ap_resource on the
+// first save: the resource skips and the row keeps the opt-out
 $m = freshModx('site');
 $resource = makeResource(['createdby' => 2]);
 $resource->tv = '1';
 runPluginEvent($m, ['mode' => 'new', 'id' => 42, 'resource' => $resource]);
-check('11 tv checked skips', count($m->activities), 0);
-$resource->tv = ''; // unchecked checkbox value
+check('11 the excluded resource skips', count($m->activities), 0);
+check('11 the exclusion persisted to ap_resource', count($m->resourceData), 1);
+check('11 the row carries the exclude flag', (int)$m->resourceData[42]->get('exclude'), 1);
+$resource->tv = null; // the upgrade removed the TV, the row is the only source now
+runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
+check('11 the stored exclusion still skips', count($m->activities), 0);
+
+// an empty, missing or zero TV includes: the defaults, and no row is written
+$m = freshModx('site');
+$resource = makeResource(['createdby' => 2]);
+$resource->tv = '';
 runPluginEvent($m, ['mode' => 'new', 'id' => 42, 'resource' => $resource]);
 check('11 tv empty string includes', count($m->activities), 1);
-$resource->tv = null; // TV not attached to template
+check('11 a default resource needs no row', count($m->resourceData), 0);
+$resource->tv = null;
 runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
 check('11 tv missing includes', count($m->activities), 2);
 $resource->tv = '0';
 runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
 check('11 tv zero includes', count($m->activities), 3);
+
+// an excluded resource does not retract either, from the row alone
+$m = freshModx('site');
+$resource = makeResource(['createdby' => 2, 'deleted' => 1]);
+$m->resourceData[42] = new FakeResourceData(['resource' => 42, 'exclude' => 1]);
+$m->activities[] = makeActivityRow();
 $m->event->name = 'OnDocFormDelete';
-$resource->tv = '1';
-$resource->set('deleted', 1);
 runPluginEvent($m, ['id' => 42, 'resource' => $resource]);
-check('11 tv checked skips delete too', count($m->activities), 3);
+check('11 the excluded resource does not retract', count($m->activities), 1);
 
 echo "--- 12. plugin: attribution branches ---\n";
 

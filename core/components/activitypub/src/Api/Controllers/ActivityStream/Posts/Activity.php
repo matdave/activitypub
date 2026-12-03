@@ -33,9 +33,11 @@ class Activity extends Restful
             throw RestfulException::notFound();
         }
 
-        // one query for the row that published this post
+        // one query for the row that published this post, one for its
+        // ap_resource hashtags
         $activityBuilder = new ActivityBuilder($this->modx);
         $activityBuilder->primeCanonicalIds([$activity]);
+        $activityBuilder->primeResourceTags([$activity]);
         $response = $activityBuilder->buildActivity($activity, $owner);
 
         return $this->respondWithItem($request, $response);

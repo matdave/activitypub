@@ -3,6 +3,7 @@
 namespace MatDave\ActivityPub\Utils;
 
 use MatDave\ActivityPub\Model\Activity;
+use MatDave\ActivityPub\Model\ResourceData;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
 use Throwable;
@@ -32,10 +33,10 @@ class ActivityBuilder
     /** Object type stored on Delete rows; the AP tombstone type */
     public const TOMBSTONE_TYPE = 'Tombstone';
 
-    /** The most entries the activitypubHashtags TV may carry */
-    public const HASHTAG_TV_MAX_TAGS = 25;
-    /** The most characters of one hashtag from the activitypubHashtags TV */
-    public const HASHTAG_TV_MAX_LENGTH = 100;
+    /** The most entries the ap_resource hashtags field may carry */
+    public const HASHTAG_MAX_TAGS = 25;
+    /** The most characters of one hashtag from the ap_resource hashtags field */
+    public const HASHTAG_MAX_LENGTH = 100;
 
     /** The collections a published post exposes */
     public const COLLECTIONS = ['replies', 'likes', 'shares'];
@@ -47,6 +48,10 @@ class ActivityBuilder
     private array $countCache = [];
     /** @var array<string, array{id:int, createdon:int}> the row that published a resource, keyed by actor and resource */
     private array $canonicalIds = [];
+    /** @var array<int, string[]> the clean hashtags of the ap_resource rows, keyed by resource */
+    private array $tagCache = [];
+    /** resources whose ap_resource row was already read (a miss is remembered too) */
+    private array $tagsLoaded = [];
 
     public function __construct(modX $modx, ?InboundCounts $counts = null, ?Mentions $mentions = null)
     {
@@ -303,11 +308,12 @@ class ActivityBuilder
         if ($this->hasCollections($activity)) {
             $object = array_merge($object, $this->collections($activity, $owner));
         }
-        // the hashtags TV merges into the content-parsed tags, deduped by the
-        // lowercased tag; the parsed tags keep their place and shape
+        // the ap_resource hashtags merge into the content-parsed tags,
+        // deduped by the lowercased tag; the parsed tags keep their place
+        // and shape
         $tags = $mentions['tags'];
-        $tvTags = $this->hashtagTv($resource);
-        if ($tvTags !== []) {
+        $rowTags = $this->resourceTags($resource);
+        if ($rowTags !== []) {
             $siteUrl = rtrim($this->siteUrl(), '/');
             $known = [];
             foreach ($tags as $tag) {
@@ -315,7 +321,7 @@ class ActivityBuilder
                     $known[mb_strtolower(ltrim($tag['name'], '#'), 'UTF-8')] = true;
                 }
             }
-            foreach ($tvTags as $tag) {
+            foreach ($rowTags as $tag) {
                 $key = mb_strtolower($tag, 'UTF-8');
                 if (isset($known[$key])) {
                     continue;
@@ -332,12 +338,12 @@ class ActivityBuilder
     }
 
     /**
-     * The hashtags of the activitypubHashtags TV as clean tags: entries split
-     * on commas, '#' prefixes stripped, trimmed, whitespace-free, deduped
-     * case-insensitively, capped at HASHTAG_TV_MAX_TAGS entries of at most
-     * HASHTAG_TV_MAX_LENGTH characters. The one parser of that TV, shared by
-     * the save-side sanitize (the resource tab's POST) and this read-side
-     * merge, so both sides see the same tags.
+     * The hashtags of a raw comma list as clean tags: entries split on
+     * commas, '#' prefixes stripped, trimmed, whitespace-free, deduped
+     * case-insensitively, capped at HASHTAG_MAX_TAGS entries of at most
+     * HASHTAG_MAX_LENGTH characters. The one sanitizer of the ap_resource
+     * hashtags field, applied at WRITE time (the tab's POST and the TV
+     * migration); the read side only decodes the stored JSON.
      */
     public static function parseHashtags(?string $raw): array
     {
@@ -347,15 +353,15 @@ class ActivityBuilder
             if ($tag === '' || preg_match('~\s~u', $tag)) {
                 continue;
             }
-            if (mb_strlen($tag) > self::HASHTAG_TV_MAX_LENGTH) {
-                $tag = mb_substr($tag, 0, self::HASHTAG_TV_MAX_LENGTH);
+            if (mb_strlen($tag) > self::HASHTAG_MAX_LENGTH) {
+                $tag = mb_substr($tag, 0, self::HASHTAG_MAX_LENGTH);
             }
             $key = mb_strtolower($tag, 'UTF-8');
             if (isset($tags[$key])) {
                 continue;
             }
             $tags[$key] = $tag;
-            if (count($tags) >= self::HASHTAG_TV_MAX_TAGS) {
+            if (count($tags) >= self::HASHTAG_MAX_TAGS) {
                 break;
             }
         }
@@ -363,19 +369,123 @@ class ActivityBuilder
     }
 
     /**
-     * The parsed activitypubHashtags TV of a resource, an empty list when the
-     * TV is absent or unreadable: a TV read must never break a post. One TV
-     * read per built post — the per-page cost is noted in the roadmap as a
-     * future denormalization into ap_activity.
+     * Decode the stored hashtags column of an ap_resource row into clean
+     * tags, an empty list for a missing or broken value: the sanitize
+     * happened at write time, a broken store must never break a post.
      */
-    private function hashtagTv(modResource $resource): array
+    public static function decodeTags(?string $json): array
     {
-        try {
-            $value = $resource->getTVValue('activitypubHashtags');
-        } catch (Throwable) {
+        $decoded = $json !== null && $json !== '' ? json_decode($json, true) : null;
+        if (!is_array($decoded)) {
             return [];
         }
-        return self::parseHashtags(is_string($value) ? $value : null);
+        $tags = [];
+        foreach ($decoded as $tag) {
+            if (is_string($tag) && $tag !== '') {
+                $tags[] = $tag;
+            }
+        }
+        return $tags;
+    }
+
+    /**
+     * The content signature of a resource: a hash over exactly the inputs
+     * that change the federated object — title, generated note content,
+     * permalink/alias url, audience level, the stored hashtags and the
+     * sensitive flag. Derived from the inputs the builder consumes, never
+     * from the built JSON, so volatile timestamps (updated, editedon) and
+     * activity ids never leak into the hash.
+     *
+     * The publish plugin compares it with the newest Create/Update row of
+     * the resource to suppress a no-op Update; the Create/Update rows store
+     * it so the next save can compare again.
+     *
+     * @param string[] $tags the clean hashtags of the resource's ap_resource row
+     */
+    public function contentSignature(modResource $resource, string $audience, array $tags = [], bool $sensitive = false): string
+    {
+        // a volatile input that cannot be computed hashes as empty: the save
+        // must never break because of the signature
+        try {
+            $content = $resource->parseContent();
+        } catch (Throwable) {
+            $content = '';
+        }
+        try {
+            $url = (string)$this->modx->makeUrl((int)$resource->get('id'), (string)$resource->get('context_key'), '', 'full');
+        } catch (Throwable) {
+            $url = '';
+        }
+        return md5(implode("\n", [
+            'v1',
+            (string)$resource->get('pagetitle'),
+            $content,
+            $url,
+            $audience,
+            implode(',', $tags),
+            $sensitive ? 'sensitive' : 'plain',
+        ]));
+    }
+
+    /**
+     * Load the ap_resource hashtags of a set of activities with one query
+     * for a whole page of posts, the same per-page batching shape as the
+     * canonical-id map.
+     *
+     * @param Activity[] $activities
+     */
+    public function primeResourceTags(array $activities): void
+    {
+        $resources = [];
+        foreach ($activities as $activity) {
+            $resource = (int)$activity->get('resource');
+            if ($resource > 0 && !isset($this->tagsLoaded[$resource])) {
+                $resources[$resource] = $resource;
+            }
+        }
+        if ($resources === []) {
+            return;
+        }
+        $this->loadResourceTags(array_values($resources));
+    }
+
+    /**
+     * The clean hashtags of a resource's ap_resource row, an empty list when
+     * the resource has no row. One query per post when the page was not
+     * primed.
+     */
+    private function resourceTags(modResource $resource): array
+    {
+        $resourceId = (int)$resource->get('id');
+        if (!isset($this->tagsLoaded[$resourceId])) {
+            $this->loadResourceTags([$resourceId]);
+        }
+        return $this->tagCache[$resourceId] ?? [];
+    }
+
+    /**
+     * The ap_resource rows of the given resources in one query.
+     *
+     * @param int[] $resourceIds
+     */
+    private function loadResourceTags(array $resourceIds): void
+    {
+        if ($resourceIds === []) {
+            return;
+        }
+        foreach ($resourceIds as $resourceId) {
+            $this->tagsLoaded[$resourceId] = true;
+        }
+        try {
+            $c = $this->modx->newQuery(ResourceData::class);
+            $c->where(['resource:IN' => $resourceIds]);
+            foreach ($this->modx->getIterator(ResourceData::class, $c) as $row) {
+                $resourceId = (int)$row->get('resource');
+                $this->tagCache[$resourceId] = self::decodeTags((string)$row->get('hashtags'));
+            }
+        } catch (Throwable) {
+            // a missing ap_resource table or a broken query leaves the tags empty
+        }
     }
 
     /**

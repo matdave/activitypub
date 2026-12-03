@@ -25,6 +25,7 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
             'to' => NULL,
             'cc' => NULL,
             'inReplyTo' => NULL,
+            'contenthash' => NULL,
             'createdon' => 0,
         ),
         'fieldMeta' => 
@@ -94,6 +95,13 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
             'inReplyTo' => 
             array (
                 'dbtype' => 'text',
+                'phptype' => 'string',
+                'null' => true,
+            ),
+            'contenthash' => 
+            array (
+                'dbtype' => 'varchar',
+                'precision' => '32',
                 'phptype' => 'string',
                 'null' => true,
             ),

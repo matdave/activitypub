@@ -1,0 +1,254 @@
+activitypub.grid.Remote = function (config) {
+    config = config || {};
+    this.sm = new Ext.grid.CheckboxSelectionModel();
+
+    Ext.applyIf(config, {
+        url: activitypub.config.connectorUrl,
+        baseParams: {
+            action: 'MatDave\\ActivityPub\\Processors\\Outbound\\GetList'
+        },
+        fields: [
+            'id',
+            'type',
+            'object',
+            'remoteactor',
+            'actorname',
+            'createdon'
+        ],
+        autoHeight: true,
+        paging: true,
+        remoteSort: false,
+        autoExpandColumn: 'object',
+        sm: this.sm,
+        columns: [
+            this.sm,
+            {
+                header: _('id'),
+                dataIndex: 'id',
+                sortable: true,
+                hidden: true
+            },
+            {
+                header: _('activitypub.field.createdon'),
+                dataIndex: 'createdon',
+                width: 140
+            },
+            {
+                header: _('activitypub.field.type'),
+                dataIndex: 'type',
+                width: 90
+            },
+            {
+                header: _('activitypub.field.actor'),
+                dataIndex: 'actorname',
+                width: 120
+            },
+            {
+                header: _('activitypub.field.object'),
+                dataIndex: 'object'
+            },
+            {
+                header: _('activitypub.field.remoteactor'),
+                dataIndex: 'remoteactor',
+                width: 200
+            }
+        ],
+        tbar: this.getTbar(config)
+    });
+
+    activitypub.grid.Remote.superclass.constructor.call(this, config);
+
+    this.getSelectionModel().on('selectionchange', this.updateBulkButton, this);
+};
+
+Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
+    getTbar: function () {
+        return [
+            {
+                xtype: 'textfield',
+                itemId: 'activitypub-remote-object',
+                emptyText: _('activitypub.remote.object_url'),
+                flex: 1,
+                listeners: {
+                    render: {
+                        fn: function (cmp) {
+                            new Ext.KeyMap(cmp.getEl(), {
+                                key: Ext.EventObject.ENTER,
+                                fn: function () {
+                                    this.blur();
+                                    return true;
+                                },
+                                scope: cmp
+                            });
+                        },
+                        scope: this
+                    }
+                }
+            },
+            {
+                xtype: 'activitypub-combo-actor',
+                itemId: 'activitypub-remote-actor',
+                emptyText: _('activitypub.field.actor'),
+                width: 180,
+                // the site actor is the default author of outbound Likes/Boosts
+                value: (activitypub.config.siteActor || {}).id || ''
+            },
+            {
+                text: _('activitypub.remote.like'),
+                itemId: 'activitypub-remote-like',
+                handler: this.sendLike,
+                scope: this
+            },
+            {
+                text: _('activitypub.remote.boost'),
+                itemId: 'activitypub-remote-boost',
+                handler: this.sendBoost,
+                scope: this
+            },
+            '->',
+            {
+                text: _('selected_remove'),
+                itemId: 'activitypub-remote-remove-multiple',
+                handler: this.removeOutbounds,
+                disabled: true
+            }
+        ];
+    },
+
+    updateBulkButton: function () {
+        var button = this.getTopToolbar().getComponent('activitypub-remote-remove-multiple');
+        if (button) {
+            button.setDisabled(this.getSelectionModel().getSelections().length === 0);
+        }
+    },
+
+    sendLike: function () {
+        this.send(
+            'MatDave\\ActivityPub\\Processors\\Outbound\\Like',
+            _('activitypub.remote.like_confirm')
+        );
+    },
+
+    sendBoost: function () {
+        this.send(
+            'MatDave\\ActivityPub\\Processors\\Outbound\\Announce',
+            _('activitypub.remote.boost_confirm')
+        );
+    },
+
+    send: function (action, confirmText) {
+        var toolbar = this.getTopToolbar();
+        var actor = toolbar.getComponent('activitypub-remote-actor').getValue();
+        var object = Ext.util.Format.trim(toolbar.getComponent('activitypub-remote-object').getValue());
+        if (!actor || !object) {
+            MODx.msg.alert(_('activitypub.manage.remote'), _('activitypub.remote_err_input'));
+            return;
+        }
+        MODx.msg.confirm({
+            title: _('activitypub.manage.remote'),
+            text: confirmText,
+            url: this.config.url,
+            params: {
+                action: action,
+                actor: actor,
+                object: object
+            },
+            listeners: {
+                success: {
+                    fn: function () {
+                        toolbar.getComponent('activitypub-remote-object').setValue('');
+                        this.getBottomToolbar().changePage(1);
+                        this.refresh();
+                    },
+                    scope: this
+                }
+            }
+        });
+    },
+
+    getMenu: function () {
+        return [
+            {
+                text: _('activitypub.remote.undo'),
+                handler: this.undoOutbound
+            },
+            '-',
+            {
+                text: _('remove'),
+                handler: this.removeOutbound
+            },
+            {
+                text: _('selected_remove'),
+                handler: this.removeOutbounds
+            }
+        ];
+    },
+
+    undoOutbound: function () {
+        this.getSelectionModel().selectRow(this.menu.recordIndex, false);
+        var record = this.menu.record;
+        var name = [
+            Ext.util.Format.htmlEncode(record.type),
+            Ext.util.Format.htmlEncode(record.object)
+        ].filter(Boolean).join(' - ') || record.id;
+        MODx.msg.confirm({
+            title: _('activitypub.remote.undo'),
+            text: _('activitypub.remote_undo_confirm').replace('[[+name]]', name),
+            url: this.config.url,
+            params: {
+                action: 'MatDave\\ActivityPub\\Processors\\Outbound\\Undo',
+                id: record.id
+            },
+            listeners: {
+                success: {
+                    fn: function () {
+                        this.refresh();
+                    },
+                    scope: this
+                }
+            }
+        });
+    },
+
+    removeOutbound: function () {
+        this.getSelectionModel().selectRow(this.menu.recordIndex, false);
+        this.menu.record.name = [
+            Ext.util.Format.htmlEncode(this.menu.record.type),
+            Ext.util.Format.htmlEncode(this.menu.record.object)
+        ].filter(Boolean).join(' - ') || this.menu.record.id;
+        this.remove(
+            'activitypub.remote_remove_confirm',
+            'MatDave\\ActivityPub\\Processors\\Outbound\\Remove'
+        );
+    },
+
+    removeOutbounds: function () {
+        var outbounds = this.getSelectedAsList();
+        if (!outbounds) {
+            return false;
+        }
+
+        MODx.msg.confirm({
+            title: _('selected_remove'),
+            text: _('activitypub.remote_remove_multiple_confirm'),
+            url: this.config.url,
+            params: {
+                action: 'MatDave\\ActivityPub\\Processors\\Outbound\\RemoveMultiple',
+                outbounds: outbounds
+            },
+            listeners: {
+                success: {
+                    fn: function () {
+                        this.getSelectionModel().clearSelections();
+                        this.refresh();
+                    },
+                    scope: this
+                }
+            }
+        });
+
+        return true;
+    }
+});
+
+Ext.reg('activitypub-grid-remote', activitypub.grid.Remote);

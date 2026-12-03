@@ -6,6 +6,7 @@ use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Inbound;
+use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\TargetResolver;
 use MODX\Revolution\modX;
@@ -154,20 +155,16 @@ abstract class PostCollection extends Restful
     }
 
     /**
-     * Keep in sync with base_path_manage in core/components/activitypub/config/settings.php
+     * The owner URI comes from Service::ownerUriFor() — the one formula of
+     * this extra.
      */
     private function ownerUri(Actor $actor): string
     {
-        $basePath = rtrim($this->modx->config['site_url'] ?? '', '/')
-            . $this->config->get('base_path_manage', '/activitypub');
-        return $basePath . '/users/' . $actor->get('username');
+        return Service::ownerUriFor($this->modx, (string)$actor->get('username'));
     }
 
     private function getResolver(): TargetResolver
     {
-        return $this->resolver ??= new TargetResolver(
-            $this->modx,
-            $this->config->get('base_path_manage', '/activitypub')
-        );
+        return $this->resolver ??= new TargetResolver($this->modx);
     }
 }

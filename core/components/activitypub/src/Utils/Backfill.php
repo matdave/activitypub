@@ -45,7 +45,8 @@ class Backfill
      *  - context: the context key to read, '' for every context
      *  - deliver: federate the created rows, off by default
      *  - dry_run: report what would be created without writing anything
-     *  - include_excluded: ignore the activitypubExclude TV
+     *  - include_excluded: ignore the per-resource opt-out (the ActivityPub
+     *          tab's exclude checkbox)
      *  - actor: the id of the actor that owns the rows, the attribution
      *           setting decides when it is empty
      *  - site_url: the base URL of the site for this run, an in-memory
@@ -311,7 +312,9 @@ class Backfill
         }
 
         try {
-            if (!$includeExcluded && $this->isExcluded($resource)) {
+            // the opt-out read migrates the pre-0.6.0 template variables of
+            // the resource when needed (never on a dry run)
+            if (!$includeExcluded && $this->isExcluded($resource, $dryRun)) {
                 $summary['skipped_excluded']++;
                 return;
             }
@@ -345,11 +348,24 @@ class Backfill
                 return;
             }
 
+            // the row stores the content signature of the resource, so a
+            // later manager save that changes nothing federates nothing
+            $settings = $this->service->resourceSettings($resource);
+            $tags = $settings !== null
+                ? ActivityBuilder::decodeTags((string)$settings->get('hashtags'))
+                : [];
+            $contentHash = (new ActivityBuilder($modx))->contentSignature(
+                $resource,
+                Service::AUDIENCE_PUBLIC,
+                $tags
+            );
             $activity = $this->service->createActivityRow(
                 $resourceId,
                 $owner,
                 ActivityBuilder::ACTION_CREATE,
-                ActivityBuilder::OBJECT_TYPE
+                ActivityBuilder::OBJECT_TYPE,
+                Service::AUDIENCE_PUBLIC,
+                $contentHash
             );
             if (!$activity) {
                 $summary['failed']++;
@@ -426,12 +442,22 @@ class Backfill
     }
 
     /**
-     * The activitypubExclude TV opt-out with the truthiness of the publish
-     * plugin: '1', 'on' and 'true' exclude, '0', '' and a missing TV include.
+     * The per-resource opt-out of ap_resource with the truthiness the
+     * publish plugin applies: an excluded resource is skipped. A resource
+     * with no row yet gets its pre-0.6.0 template variables migrated first
+     * (the lazy migration), except on a dry run, where the would-be values
+     * decide without writing anything.
      */
-    private function isExcluded(modResource $resource): bool
+    private function isExcluded(modResource $resource, bool $dryRun): bool
     {
-        return (bool)$resource->getTVValue('activitypubExclude');
+        $report = $this->service->migrateResourceTvs($resource, $dryRun);
+        if ($report['row'] !== null) {
+            return (int)$report['row']->get('exclude') === 1;
+        }
+        if ($report['status'] === 'would_migrate') {
+            return $report['exclude'] === true;
+        }
+        return false;
     }
 
     /**

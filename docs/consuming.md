@@ -8,6 +8,8 @@ sidebar_position: 7
 
 Every inbox POST (shared and personal) is verified first — see [Federation → HTTP signatures](./federation.md#http-signatures) and the [response matrix](./federation.md#inbox-response-matrix). Only verified activities are applied.
 
+(The mirror direction — your site liking and boosting remote posts — is the manager's [Remote tab](./manager.md#remote).)
+
 ## What is stored
 
 A verified `Create`, `Like` or `Announce` is stored as a row in `ap_inbound`:

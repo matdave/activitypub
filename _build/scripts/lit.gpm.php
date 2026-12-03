@@ -1,12 +1,19 @@
 <?php
 
-use MODX\Revolution\modSystemSetting;
-use MODX\Revolution\modX;
+/**
+ * Writes the `activitypub.lit` setting on install (a cache-bust marker for
+ * the manager assets).
+ *
+ * No `use` statements: GPM's packing strips them with a dollar-anchored
+ * regex PCRE does not match before a `\r`, so a CRLF script would keep them
+ * inside the packed wrapper and fatal the install — the classes are
+ * qualified instead.
+ */
 
 return new class() {
-    protected modX $modx;
+    protected \MODX\Revolution\modX $modx;
     protected $action;
-    public function __invoke(modX $modx, $action)
+    public function __invoke(\MODX\Revolution\modX $modx, $action)
     {
         $this->modx = $modx;
         $this->action = $action;
@@ -16,9 +23,9 @@ return new class() {
 
     private function run(): void
     {
-        $setting = $this->modx->getObject(modSystemSetting::class, ['key' => 'activitypub.lit']);
+        $setting = $this->modx->getObject(\MODX\Revolution\modSystemSetting::class, ['key' => 'activitypub.lit']);
         if (!$setting) {
-            $setting = $this->modx->newObject(modSystemSetting::class);
+            $setting = $this->modx->newObject(\MODX\Revolution\modSystemSetting::class);
             $setting->set('key', 'activitypub.lit');
             $setting->set('namespace', 'activitypub');
             $setting->set('xtype', 'textfield');

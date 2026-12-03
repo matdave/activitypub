@@ -19,6 +19,8 @@ $_lang['activitypub.field.follower'] = 'Follower';
 $_lang['activitypub.field.approved'] = 'Approved';
 $_lang['activitypub.field.target'] = 'Target';
 $_lang['activitypub.field.remoteid'] = 'Remote ID';
+$_lang['activitypub.field.object'] = 'Remote post';
+$_lang['activitypub.field.remoteactor'] = 'Remote actor';
 
 $_lang['activitypub.manage.actor'] = 'Actors';
 $_lang['activitypub.manage.actor_desc'] = 'Manage Actors in your ActivityPub application.';
@@ -28,6 +30,8 @@ $_lang['activitypub.manage.follower'] = 'Followers';
 $_lang['activitypub.manage.follower_desc'] = 'Review and approve the followers of your actors.';
 $_lang['activitypub.manage.inbound'] = 'Inbound';
 $_lang['activitypub.manage.inbound_desc'] = 'Review the activities delivered to your inboxes.';
+$_lang['activitypub.manage.remote'] = 'Remote';
+$_lang['activitypub.manage.remote_desc'] = 'Like and boost (Announce) posts of the fediverse with your actors, and review what was sent.';
 
 $_lang['activitypub.home.page_title'] = 'ActivityPub Dashboard';
 
@@ -64,6 +68,26 @@ $_lang['activitypub.inbound_err_ns'] = 'No inbound activity specified.';
 $_lang['activitypub.inbound_err_nfs'] = 'The inbound activity was not found.';
 $_lang['activitypub.inbound_err_remove'] = 'Unable to remove the inbound activity.';
 
+// the Remote tab: outbound Like/Boost (Announce) to remote posts
+$_lang['activitypub.remote.object_url'] = 'URL of the remote post';
+$_lang['activitypub.remote.like'] = 'Like';
+$_lang['activitypub.remote.boost'] = 'Boost';
+$_lang['activitypub.remote.undo'] = 'Undo';
+$_lang['activitypub.remote.like_confirm'] = 'Like this post with the selected actor? The Like is signed and delivered to its author.';
+$_lang['activitypub.remote.boost_confirm'] = 'Boost this post with the selected actor? The Announce is delivered to its author and your followers.';
+$_lang['activitypub.remote_err_input'] = 'Choose an actor and paste the URL of the remote post.';
+$_lang['activitypub.remote_err_ns'] = 'No outbound record specified.';
+$_lang['activitypub.remote_err_nfs'] = 'The outbound record was not found.';
+$_lang['activitypub.remote_err_already_liked'] = 'This actor has already liked this post.';
+$_lang['activitypub.remote_err_already_announced'] = 'This actor has already boosted this post.';
+$_lang['activitypub.remote_err_blocked_host'] = 'The remote host is on the blocklist; nothing was sent.';
+$_lang['activitypub.remote_err_remote_unreachable'] = 'The remote object or actor could not be fetched, or the delivery was not accepted.';
+$_lang['activitypub.remote_err_placeholder_base'] = 'The base URL of this site is a placeholder (e.g. http://localhost); nothing is federated.';
+$_lang['activitypub.remote_err_not_ready'] = 'The ActivityPub tables are not installed yet.';
+$_lang['activitypub.remote_err_not_found'] = 'No stored Like or Boost of this post was found.';
+$_lang['activitypub.remote_err_undo_failed'] = 'The Undo was not delivered; the record is kept, nothing was retracted.';
+$_lang['activitypub.remote_err_save_failed'] = 'The activity was sent but could not be recorded locally; try again (it may be sent twice).';
+
 // remove confirmations, [[+name]] is the removed row's label
 $_lang['activitypub.actor_remove_confirm'] = 'Remove the actor [[+name]] and all of its followers and activities?';
 $_lang['activitypub.actor_remove_multiple_confirm'] = 'Remove the selected actors and all of their followers and activities?';
@@ -73,16 +97,22 @@ $_lang['activitypub.activity_remove_confirm'] = 'Remove the activity [[+name]] f
 $_lang['activitypub.activity_remove_multiple_confirm'] = 'Remove the selected activities?';
 $_lang['activitypub.inbound_remove_confirm'] = 'Remove the inbound activity [[+name]]?';
 $_lang['activitypub.inbound_remove_multiple_confirm'] = 'Remove the selected inbound activities?';
+$_lang['activitypub.remote_undo_confirm'] = 'Undo the stored [[+name]]? A federated Undo is sent and the post is freed for a new Like or Boost.';
+$_lang['activitypub.remote_remove_confirm'] = 'Remove the record of [[+name]] from the local history only? Nothing is undone on the remote server.';
+$_lang['activitypub.remote_remove_multiple_confirm'] = 'Remove the selected records from the local history only? Nothing is undone on the remote servers.';
 
 // combo empty text, referenced by the manager combos
 $_lang['activitypub.combo.empty.directive'] = '- select -';
 
 // the resource edit tab (the ActivityPub tab of the resource form)
-$_lang['activitypub.resource.tab_desc'] = 'How this resource federates as an ActivityPub post. The audience and hashtags below apply when the resource is saved.';
+$_lang['activitypub.resource.tab_desc'] = 'How this resource federates as an ActivityPub post. The audience and hashtags below apply when the resource is saved; the exclude checkbox opts the resource out.';
 $_lang['activitypub.resource.audience'] = 'Audience';
 $_lang['activitypub.resource.audience_desc'] = 'Who receives the post: Public lists it in the public outbox, Unlisted keeps it readable but out of the public timeline, Followers delivers it to your followers only.';
 $_lang['activitypub.resource.hashtags'] = 'Hashtags';
 $_lang['activitypub.resource.hashtags_desc'] = 'Comma-separated hashtags merged into the post tags, e.g. modx, webdev.';
+$_lang['activitypub.resource.exclude'] = 'Exclude from ActivityPub';
+$_lang['activitypub.resource.exclude_desc'] = 'Never federate this resource.';
+$_lang['activitypub.resource.excluded'] = 'This resource is excluded from ActivityPub. Uncheck "Exclude from ActivityPub" to federate it again.';
 $_lang['activitypub.resource.viewer_coming'] = 'A viewer for the replies, likes and shares of this post arrives in the next release.';
 $_lang['activitypub.resource.activity_title'] = 'Interactions & Post Activity';
 $_lang['activitypub.resource.activity_desc'] = 'Inbound fediverse activity received for this post, including replies, likes, and shares.';
@@ -104,7 +134,7 @@ $_lang['activitypub.snippet.backfill_limit_desc'] = 'The number of resources to 
 $_lang['activitypub.snippet.backfill_context_desc'] = 'The context key to read, empty for every context.';
 $_lang['activitypub.snippet.backfill_deliver_desc'] = 'Federate the created posts, off by default.';
 $_lang['activitypub.snippet.backfill_dry_run_desc'] = 'Report what would be created without writing anything.';
-$_lang['activitypub.snippet.backfill_include_excluded_desc'] = 'Ignore the activitypubExclude template variable.';
+$_lang['activitypub.snippet.backfill_include_excluded_desc'] = 'Ignore the per-resource opt-out (the ActivityPub tab of the resource).';
 $_lang['activitypub.snippet.backfill_site_url_desc'] = 'The base URL of the site, e.g. https://example.tld; the override applies to this run only and is never written to the database.';
 $_lang['activitypub.snippet.backfill_allow_placeholder_desc'] = 'Write the rows even when the base URL is a placeholder, e.g. http://localhost.';
 $_lang['activitypub.snippet.backfill_repair_cc_desc'] = 'Rewrite the cc of the rows that were written already, no new rows.';

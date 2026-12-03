@@ -9,6 +9,7 @@ use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Inbound;
+use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Blocklist;
 use MatDave\ActivityPub\Utils\Delivery;
@@ -677,44 +678,38 @@ class Inbox extends Restful
     }
 
     /**
-     * The username of a local actor URI, or a bare alias, else null.
+     * The username of a local owner URI, or a bare alias, else null. The
+     * owner URI parse is Service::usernameFromOwnerUri() — the strict
+     * parser of the one owner-URI formula — so an inbox that receives a
+     * Follow accepts exactly the actors the delivery side advertises. A URI
+     * without a host is the route's bare alias.
      */
     private function localUsernameFromUri(?string $uri): ?string
     {
         if ($uri === null || $uri === '') {
             return null;
         }
-        $host = parse_url($uri, PHP_URL_HOST);
-        if (empty($host)) {
+        if (parse_url($uri, PHP_URL_HOST) === false || parse_url($uri, PHP_URL_HOST) === null) {
             // route alias fallback
             return $uri;
         }
-        $siteHost = parse_url(rtrim($this->modx->config['site_url'] ?? '', '/'), PHP_URL_HOST);
-        if (
-            $host === $siteHost &&
-            preg_match('~/users/([\w\-]+)$~', $uri, $matches)
-        ) {
-            return $matches[1];
-        }
-        return null;
+        return Service::usernameFromOwnerUri($this->modx, $uri);
     }
 
     /**
-     * Keep in sync with base_path_manage in core/components/activitypub/config/settings.php
+     * The owner URI comes from Service::ownerUriFor() — the one formula of
+     * this extra — so the Accept ids and keyIds this inbox builds match the
+     * actor URIs the delivery side advertises, whatever
+     * activitypub.base_path is set to.
      */
     private function ownerUri(Actor $actor): string
     {
-        $basePath = rtrim($this->modx->config['site_url'] ?? '', '/')
-            . $this->config->get('base_path_manage', '/activitypub');
-        return $basePath . '/users/' . $actor->get('username');
+        return Service::ownerUriFor($this->modx, (string)$actor->get('username'));
     }
 
     private function getResolver(): TargetResolver
     {
-        return $this->resolver ??= new TargetResolver(
-            $this->modx,
-            $this->config->get('base_path_manage', '/activitypub')
-        );
+        return $this->resolver ??= new TargetResolver($this->modx);
     }
 
     private function getBlocklist(): Blocklist

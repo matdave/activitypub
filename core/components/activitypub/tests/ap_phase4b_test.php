@@ -691,9 +691,10 @@ $modx->queries = [];
 $page = bodyOf($outbox->get(outboxRequest('alice', 1)));
 check('9.1 the page holds every activity', count($page['orderedItems']), 6);
 check('9.1 exactly one grouped count query', $modx->groupedQueries(), 1);
-// the page costs four queries since Phase 4c: the count, the activities, the
-// grouped counts and the row that published every post of the page
-check('9.1 the page costs four queries in total', count($modx->queries), 4);
+// the page costs five queries since 0.6.0: the count, the activities, the
+// grouped counts, the row that published every post of the page and the
+// ap_resource hashtags of the whole page
+check('9.1 the page costs five queries in total', count($modx->queries), 5);
 $counts = [];
 foreach ($page['orderedItems'] as $item) {
     if (isset($item['object']['likes'])) {

@@ -39,6 +39,7 @@
         <field key="to" dbtype="text" phptype="string" null="true" />
         <field key="cc" dbtype="text" phptype="string" null="true" />
         <field key="inReplyTo" dbtype="text" phptype="string" null="true" />
+        <field key="contenthash" dbtype="varchar" precision="32" phptype="string" null="true" />
         <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
 
         <index alias="action" name="type" primary="false" unique="false" type="BTREE">
@@ -102,6 +103,38 @@
         </index>
         <index alias="remoteid" name="remoteid" primary="false" unique="false" type="BTREE">
             <column key="remoteid" length="191" collation="A" null="true" />
+        </index>
+
+        <aggregate alias="Resource" class="MODX\Revolution\modResource" local="resource" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="Outbound" table="ap_outbound">
+        <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="type" dbtype="varchar" precision="15" phptype="string" null="false" default="" />
+        <field key="object" dbtype="text" phptype="string" null="false" default="" />
+        <field key="remoteactor" dbtype="text" phptype="string" null="false" default="" />
+        <field key="payload" dbtype="text" phptype="string" null="false" default="" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+        </index>
+        <index alias="actor_type_object" name="actor_type_object" primary="false" unique="true" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+            <column key="type" length="" collation="A" null="false" />
+            <column key="object" length="191" collation="A" null="false" />
+        </index>
+
+        <aggregate alias="Actor" class="Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="ResourceData" table="ap_resource">
+        <field key="resource" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="exclude" dbtype="tinyint" attributes="unsigned" precision="1" phptype="boolean" null="false" default="0" />
+        <field key="audience" dbtype="varchar" precision="16" phptype="string" null="false" default="public" />
+        <field key="hashtags" dbtype="text" phptype="string" null="true" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="resource" name="resource" primary="false" unique="true" type="BTREE">
+            <column key="resource" length="" collation="A" null="false" />
         </index>
 
         <aggregate alias="Resource" class="MODX\Revolution\modResource" local="resource" foreign="id" cardinality="one" owner="foreign" />

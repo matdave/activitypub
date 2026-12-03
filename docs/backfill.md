@@ -33,7 +33,7 @@ A cron job (manager → Dashboard → Cron) can run the same snippet; the summar
 | `context` | textfield | *(empty)* | The context key to read, empty for every context. |
 | `deliver` | checkbox | `0` | Federate the created posts. |
 | `dry_run` | checkbox | `1` | Report what would be created, write nothing. |
-| `include_excluded` | checkbox | `0` | Ignore the `activitypubExclude` TV. |
+| `include_excluded` | checkbox | `0` | Ignore the per-resource opt-out (the ActivityPub tab). |
 | `site_url` | textfield | *(empty)* | The base URL of the site for this run, e.g. `https://example.com`; an in-memory override, never written to the database. |
 | `allow_placeholder` | checkbox | `0` | Write the rows even when the base URL is a placeholder (see [below](#site_url-placeholder-rules-and---repair-cc)). |
 | `repair_cc` | checkbox | `0` | Rewrite the `cc` of the existing rows, create nothing. |
@@ -59,7 +59,7 @@ php core/components/activitypub/cli/backfill.php --context=web --deliver
 | `--context=` | *(empty)* | The context key to read, empty for every context. |
 | `--deliver` | off | Federate the created posts. |
 | `--dry-run` | off | Report what would be created, write nothing. |
-| `--include-excluded` | off | Ignore the `activitypubExclude` TV. |
+| `--include-excluded` | off | Ignore the per-resource opt-out (the ActivityPub tab). |
 | `--actor=0` | `0` | The id of the actor that owns the rows; `0` lets the `activitypub.attribution` setting decide. |
 | `--site-url=URL` | *(empty)* | The base URL of the site for this run; drives the actor URIs, the followers collection and the post URLs. An in-memory override, never written to the database. |
 | `--allow-placeholder` | off | Write the rows even when the base URL is a placeholder. |
@@ -73,8 +73,8 @@ Unlike the snippet, the CLI **writes** by default: without `--dry-run` it create
 - **The run is idempotent.** A resource that already has an `ap_activity` row is skipped and counted as `skipped_existing`, so a run can be repeated safely and a re-run never duplicates a post.
 - **The run is resumable.** The summary ends with the cursor (`next cursor`), the id of the last resource that was read. Pass it as `start_id` (or `--start-id=`) to continue where the run stopped.
 - **The delivery is opt-in.** A fresh install has no followers, and a backfill burst of deliveries is rarely wanted, so neither the snippet nor the CLI federates anything unless `deliver`/`--deliver` is set. The delivery budget is per post; an exhausted budget is logged and the run continues.
-- **The opt-out is honoured.** A resource with a truthy `activitypubExclude` TV is skipped, exactly like the plugin does (see the [truthiness table](./publishing.md#the-activitypubexclude-tv)). `include_excluded`/`--include-excluded` ignores the TV.
-- **The template filter applies.** The `activitypub.templates` setting gates a backfill exactly like it gates the plugin: resources of a filtered-out template are counted as `skipped_template` and get no row (see [Configuration](./configuration.md#activitypubtemplates)). The filter always applies — there is no `include`-style escape for it, `include_excluded`/`--include-excluded` governs the `activitypubExclude` TV only.
+- **The opt-out is honoured.** A resource excluded on its [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) (the `exclude` flag of its `ap_resource` row) is skipped, exactly like the plugin does. A resource with no row yet has its pre-0.6.0 template variables migrated first — on a dry run the would-be values decide without writing. `include_excluded`/`--include-excluded` ignores the opt-out.
+- **The template filter applies.** The `activitypub.templates` setting gates a backfill exactly like it gates the plugin: resources of a filtered-out template are counted as `skipped_template` and get no row (see [Configuration](./configuration.md#activitypubtemplates)). The filter always applies — there is no `include`-style escape for it, `include_excluded`/`--include-excluded` governs the per-resource opt-out only.
 - **A failing resource never aborts the run.** It is counted as `failed`, listed in the errors of the summary (capped at 50 entries), and the run continues with the next resource.
 
 The counters of the summary: `scanned` (resources read), `created` (rows written), `skipped_existing`, `skipped_excluded`, `skipped_template` (resources whose template the `activitypub.templates` filter filters out), `skipped_no_actor` (no actor to attribute the post to), `failed` and the cursor `last_id`. The snippet returns something like:

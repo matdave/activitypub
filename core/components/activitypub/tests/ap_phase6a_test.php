@@ -9,6 +9,7 @@ require __DIR__ . '/../vendor/autoload.php';
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
+use MatDave\ActivityPub\Model\ResourceData;
 use MatDave\ActivityPub\Processors\Follower\UpdateFromGrid;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
@@ -107,7 +108,7 @@ class FakeResource extends modResource
 {
     public $context_key = 'web';
     public array $data;
-    public ?string $tv = null; // null = TV not attached at all
+    public ?string $tv = null; // null = TV not attached at all (the pre-0.6.0 state)
 
     public function __construct(array $data = []) { $this->data = $data + ['id' => 42, 'pagetitle' => 'Hello', 'description' => 'A page', 'publishedon' => 1000, 'editedon' => 2000, 'published' => 1, 'deleted' => 0, 'createdby' => 2]; }
 
@@ -115,7 +116,54 @@ class FakeResource extends modResource
 
     public function get($k, $format = null, $formatTemplate = null) { return $this->data[$k] ?? null; }
 
-    public function getTVValue($pk) { return $this->tv; }
+    // the single value stands for the exclude TV only: the toggles of this
+    // harness are always about the opt-out
+    public function getTVValue($pk) {
+        return $pk === 'activitypubExclude' ? $this->tv : null;
+    }
+}
+
+class FakeResourceData extends \MatDave\ActivityPub\Model\ResourceData
+{
+    public FakeModx $modx;
+    public array $data = ['id' => null, 'resource' => 0, 'exclude' => 0, 'audience' => 'public', 'hashtags' => '[]', 'createdon' => 0];
+
+    public function __construct(array $data = []) { $this->data = $data + $this->data; }
+
+    public function set($k, $v = null, $vType = '') { $this->data[$k] = $v; return $this; }
+
+    public function get($k, $format = null, $formatTemplate = null) { return $this->data[$k] ?? null; }
+
+    public function save($cacheFlag = null) {
+        if ($this->data['id'] === null) {
+            $this->data['id'] = 1 + count($this->modx->resourceData);
+            $this->modx->resourceData[(int)$this->data['resource']] = $this;
+        }
+        return true;
+    }
+
+    public function remove($ancestors = []) {
+        unset($this->modx->resourceData[(int)$this->data['resource']]);
+        return true;
+    }
+}
+
+// The query of the suppression and tags lookups, conditions + sort + limit
+// captured for the FakeModx::getIterator evaluation.
+class FakeQuery
+{
+    public array $conditions = [];
+    public ?string $sortby = null;
+    public string $sortdir = 'ASC';
+    public int $limit = 0;
+    public int $offset = 0;
+
+    public function where($conditions, $conjunction = 'AND') { $this->conditions[] = (array)$conditions; return $this; }
+    public function orCondition($conditions) { return $this->where($conditions, 'OR'); }
+    public function sortby($column, $direction = 'ASC') { $this->sortby = $column; $this->sortdir = $direction; return $this; }
+    public function limit($limit, $offset = 0) { $this->limit = (int)$limit; $this->offset = (int)$offset; return $this; }
+    public function select($columns) { return $this; }
+    public function groupby($column, $direction = '') { return $this; }
 }
 
 class FakeServices
@@ -135,7 +183,7 @@ class FakeLexicon
 class FakePdo
 {
     public int $probes = 0;
-    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower']) {}
+    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower', 'modx_ap_resource']) {}
     public function query($sql) {
         $this->probes++;
         return preg_match('/FROM `([^`]+)`/', $sql, $m) && in_array($m[1], $this->tables, true)
@@ -149,6 +197,8 @@ class FakeModx extends modX
     public array $activities = [];
     public array $followers = [];
     public array $resources = [];
+    /** the ap_resource rows, keyed by resource id */
+    public array $resourceData = [];
     public array $users = [];
     public array $logs = [];
 
@@ -169,6 +219,7 @@ class FakeModx extends modX
             \MatDave\ActivityPub\Model\Actor::class => 'ap_actor',
             \MatDave\ActivityPub\Model\Activity::class => 'ap_activity',
             \MatDave\ActivityPub\Model\Follower::class => 'ap_follower',
+            \MatDave\ActivityPub\Model\ResourceData::class => 'ap_resource',
         ];
         $table = $tables[$className] ?? null;
         return $table === null ? null : '`modx_' . $table . '`';
@@ -183,6 +234,7 @@ class FakeModx extends modX
         $obj = match (true) {
             is_a((string)$className, Activity::class, true) => new FakeActivity(),
             is_a((string)$className, Follower::class, true) => new FakeFollower(),
+            is_a((string)$className, ResourceData::class, true) => new FakeResourceData(),
             is_a((string)$className, modUser::class, true) => new FakeUser(),
             default => new FakeActor(),
         };
@@ -211,7 +263,50 @@ class FakeModx extends modX
     }
 
     public function getIterator($className, $criteria = null, $cacheFlag = true) {
+        if ($criteria instanceof FakeQuery) {
+            return new ArrayIterator($this->queryRows($this->rowsFor($className), $criteria));
+        }
         return new ArrayIterator($this->matchRows($this->rowsFor($className), $criteria));
+    }
+
+    public function newQuery($className, $criteria = null, $cacheFlag = true) {
+        return new FakeQuery();
+    }
+
+    /** The rows a query selects, conditions + sort + limit evaluated. */
+    private function queryRows(array $rows, FakeQuery $query): array {
+        foreach ($query->conditions as $conditions) {
+            $rows = array_values(array_filter($rows, function ($row) use ($conditions) {
+                foreach ($conditions as $key => $value) {
+                    $column = (string)$key;
+                    $operator = '=';
+                    if (str_contains($column, ':')) {
+                        [$column, $operator] = explode(':', $column, 2);
+                    }
+                    $actual = $row->get($column);
+                    $ok = match ($operator) {
+                        'IN' => is_array($value) && in_array($actual, $value, true),
+                        default => (string)$actual === (string)$value,
+                    };
+                    if (!$ok) {
+                        return false;
+                    }
+                }
+                return true;
+            }));
+        }
+        if ($query->sortby !== null) {
+            $column = $query->sortby;
+            usort($rows, function ($a, $b) use ($column, $query) {
+                $left = $a->get($column);
+                $right = $b->get($column);
+                return $query->sortdir === 'DESC' ? $right <=> $left : $left <=> $right;
+            });
+        }
+        if ($query->limit > 0) {
+            $rows = array_slice($rows, $query->offset, $query->limit);
+        }
+        return $rows;
     }
 
     public function rowsFor(string $className): array {
@@ -219,6 +314,7 @@ class FakeModx extends modX
             is_a($className, Follower::class, true) => $this->followers,
             is_a($className, Activity::class, true) => $this->activities,
             is_a($className, Actor::class, true) => $this->actors,
+            is_a($className, ResourceData::class, true) => array_values($this->resourceData),
             is_a($className, modResource::class, true) => $this->resources,
             is_a($className, modUser::class, true) => $this->users,
             default => [],
@@ -479,7 +575,7 @@ $m->event->name = 'OnDocFormSave';
 runPluginEvent($m, ['mode' => 'new', 'id' => 42, 'resource' => $resource]);
 check('7 reverse order one row', count($m->activities), 1);
 
-echo "--- 8. plugin: sequential form saves of the same state still record rows ---\n";
+echo "--- 8. plugin: unchanged saves federate nothing, a change does ---\n";
 $m = makeEnv();
 $m->services->get('activitypub')->ensureSiteActor();
 $resource = new FakeResource();
@@ -487,8 +583,15 @@ $m->event->name = 'OnDocFormSave';
 runPluginEvent($m, ['mode' => 'new', 'id' => 42, 'resource' => $resource]);
 runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
 runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
-check('8 rows accumulate', count($m->activities), 3);
-check('8 latest action Update', $m->activities[2]->get('action'), 'Update');
+check('8 the unchanged saves stay at the Create row', count($m->activities), 1);
+check('8 the stored row is the Create', $m->activities[0]->get('action'), 'Create');
+$resource->set('pagetitle', 'Hello changed');
+runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
+check('8 the changed content records the Update', count($m->activities), 2);
+check('8 latest action Update', $m->activities[1]->get('action'), 'Update');
+// the content hash rides the rows so the next save can compare again
+check('8 the Create row carries the hash', strlen((string)$m->activities[0]->get('contenthash')), 32);
+check('8 the Update row carries the hash', strlen((string)$m->activities[1]->get('contenthash')), 32);
 
 echo "--- 9. plugin: sequential saves with different states in one request both record ---\n";
 $m = makeEnv();
@@ -543,7 +646,7 @@ runPluginEvent($m, ['id' => 42, 'resource' => $resource]);
 check('11 form delete deduped', count(array_filter($m->activities, fn($a) => $a->get('action') === 'Delete')), 1);
 check('11 form delete two rows total', count($m->activities), 2);
 
-echo "--- 12. plugin: tree events honor the TV opt-out and skip without a service ---\n";
+echo "--- 12. plugin: the opt-out migrates from the TV and is reversible on the tab ---\n";
 $m = makeEnv();
 $svc = $m->services->get('activitypub');
 $svc->ensureSiteActor();
@@ -551,10 +654,18 @@ $resource = new FakeResource();
 $resource->tv = '1';
 $m->event->name = 'OnDocPublished';
 runPluginEvent($m, ['id' => 42, 'docid' => 42, 'resource' => $resource]);
-check('12 tv checked skips tree publish', count($m->activities), 0);
+check('12 the checked TV migrates and skips the tree publish', count($m->activities), 0);
+check('12 the exclusion is stored in ap_resource', (int)($m->resourceData[42]->get('exclude') ?? 0), 1);
 $resource->tv = null;
 runPluginEvent($m, ['id' => 42, 'docid' => 42, 'resource' => $resource]);
-check('12 tv missing includes', count($m->activities), 1);
+check('12 the migrated row still skips without the TV', count($m->activities), 0);
+// the tab un-includes: the tab posts the unchecked checkbox, the row governs
+$_POST = ['activitypub_exclude' => '0'];
+$m->event->name = 'OnDocFormSave';
+runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
+$_POST = [];
+check('12 the tab un-includes', count($m->activities), 1);
+check('12 the row carries the unchecked flag', (int)$m->resourceData[42]->get('exclude'), 0);
 $m = makeEnv();
 $m->services->items = [];
 $m->event->name = 'OnDocPublished';
@@ -570,6 +681,18 @@ runPluginEvent($m, ['id' => 42, 'docid' => 42, 'resource' => new FakeResource()]
 check('13 cc carries the configured base path', json_decode($m->activities[0]->get('cc'), true), ['https://social.mysite.tld/fed/users/site-admin/followers']);
 
 echo "--- 14. plugin re-included in same request -> no redeclare fatal ---\n";
+// the marker dedupes after a CHANGED save federated its Update
+$m = makeEnv();
+$m->services->get('activitypub')->ensureSiteActor();
+$m->event->name = 'OnDocFormSave';
+$resource = new FakeResource();
+runPluginEvent($m, ['mode' => 'new', 'id' => 42, 'resource' => $resource]);
+$resource->set('pagetitle', 'Hello v2');
+runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
+$m->event->name = 'OnDocPublished';
+runPluginEvent($m, ['id' => 42, 'docid' => 42, 'resource' => $resource]);
+check('14 three invocations ok, third deduped', count($m->activities), 2);
+// an unchanged second save federates nothing, and the marker still dedupes
 $m = makeEnv();
 $m->services->get('activitypub')->ensureSiteActor();
 $m->event->name = 'OnDocFormSave';
@@ -578,7 +701,7 @@ runPluginEvent($m, ['mode' => 'new', 'id' => 42, 'resource' => $resource]);
 runPluginEvent($m, ['mode' => 'upd', 'id' => 42, 'resource' => $resource]);
 $m->event->name = 'OnDocPublished';
 runPluginEvent($m, ['id' => 42, 'docid' => 42, 'resource' => $resource]);
-check('14 three invocations ok, third deduped', count($m->activities), 2);
+check('14 unchanged saves and the marker compose to one row', count($m->activities), 1);
 
 echo $fail === 0 ? "\nALL CHECKS PASSED\n" : "\n{$fail} CHECK(S) FAILED\n";
 exit($fail === 0 ? 0 : 1);

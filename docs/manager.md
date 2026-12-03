@@ -1,12 +1,12 @@
 ---
 title: Manager
-description: The four tabs of the ActivityPub manager page — actors, followers, inbound and activities — plus the ActivityPub tab of the resource edit form.
+description: The five tabs of the ActivityPub manager page — actors, followers, inbound, activities and remote — plus the ActivityPub tab of the resource edit form.
 sidebar_position: 8
 ---
 
 # The manager page
 
-The extra ships one manager page: **manager → ActivityPub** (`/?a=home&namespace=activitypub`). It has four tabs.
+The extra ships one manager page: **manager → ActivityPub** (`/?a=home&namespace=activitypub`). It has five tabs.
 
 ## Actors
 
@@ -33,18 +33,39 @@ The received activities (from `ap_inbound`): time, type, actor, target and the l
 
 The outbox history (from `ap_activity`): type, time, attributed actor, the local resource. This tab is read-only except for removal: removing an activity row removes the post and its collections from the served outbox.
 
+## Remote
+
+The outbound-interactions tab. From here your actors can **like** and **boost** (send an `Announce`) any remote ActivityPub post:
+
+1. paste the **URL of the remote post** into the toolbar field — it must be the URL of an ActivityPub object (a `Note` etc.); the extra fetches it with an `Accept: application/activity+json` request and reads its `attributedTo` (or `actor`) to find the author,
+2. pick the **local actor** that sends the interaction — the combo defaults to the site actor,
+3. press **Like** or **Boost** and confirm.
+
+What happens then:
+
+- the activity is built with a stable id (`{actor URI}#likes/{md5 of the post URI}`, or `#announces/…`), signed with the actor's key and delivered: a **Like** goes to the remote author's inbox, a **Boost** also goes to the inboxes of your actor's approved followers (it is public-addressed, so it lands in remote timelines),
+- the sent activity is stored as a row in `ap_outbound` and listed in the grid below — type, time, actor, the remote post and its author,
+- a post this actor already liked or boosted is refused with a message; an Undo frees it for a new Like,
+- posts on `activitypub.blocklist` hosts are refused **before any HTTP request**,
+- nothing is sent and no row is written while the site's base URL is a placeholder (e.g. `http://localhost` on a CLI run) or before the tables exist.
+
+The grid's context menu offers **Undo** — it re-sends the stored activity as an `Undo` wrapping the exact original, which retracts the Like/Boost federatedly, and removes the row. **Remove** (single or selected) deletes the local record only: nothing is retracted on the remote server, and the post can be liked again afterwards.
+
+Each actor exposes its likes as a real collection at `/users/{alias}/liked` (see [Federation](./federation.md#route-map)), so remote servers can see what the actor liked.
+
 ## Removing an actor
 
 Removing an actor **cascades**: its follower rows and its whole activity (outbox) history are deleted with it, so no rows are left pointing at a gone actor id. The outbox history is not preserved — plan a removal accordingly (e.g. keep the actor and let it sit unused instead).
 
 ## The ActivityPub tab of the resource form
 
-A plugin on `OnDocFormPrerender` adds an **ActivityPub** tab to the resource edit form. The tab shows only for resources that will actually federate: it is hidden for a new resource, before the ActivityPub tables exist, for resources ticked with the `activitypubExclude` TV and for resources of a template filtered out by `activitypub.templates`.
+A plugin on `OnDocFormPrerender` adds an **ActivityPub** tab to the resource edit form. The tab shows for resources whose state actually federates: it is hidden for a new resource, before the ActivityPub tables exist and for resources of a template filtered out by `activitypub.templates`. **An excluded resource keeps its tab** — the exclude checkbox is how exclusion is undone.
 
-The tab carries two configuration fields and an embedded post-activity viewer:
+The tab carries the per-resource state and an embedded post-activity viewer:
 
-- **Audience** — a select of `Public`, `Unlisted` and `Followers` (the [audience levels](./publishing.md#audience)). It shows the resource's current `activitypubAudience` value and writes back to that TV on save.
-- **Hashtags** — a comma-separated list merged into the post's `tag` array (see [the hashtags of a post](./publishing.md#the-hashtags-of-a-post)). It shows the current `activitypubHashtags` value and writes back to that TV on save.
+- **Exclude from ActivityPub** — the checkbox opts the resource out of federation (the [opt-out](./publishing.md#the-opt-out)). When the resource is excluded, the tab shows an "excluded" banner; unchecking re-includes the resource on the next save.
+- **Audience** — a select of `Public`, `Unlisted` and `Followers` (the [audience levels](./publishing.md#audience)). It shows the audience stored on the resource and writes back to it on save.
+- **Hashtags** — a comma-separated list merged into the post's `tag` array (see [the hashtags of a post](./publishing.md#the-hashtags-of-a-post)). It shows the stored hashtags and writes back to them on save.
 - **Interactions & Post Activity viewer** — displays inbound fediverse activity (replies, likes, and announces/shares) scoped to this resource:
   - **Summary counts**: shows a breakdown of replies, likes, and shares alongside total interactions.
   - **Interactions grid**: columns display the interaction **Type** (Reply, Like, Share), the remote **Actor** (with external link), the **Target / Object** URI, and the **Created On** timestamp.
@@ -52,12 +73,13 @@ The tab carries two configuration fields and an embedded post-activity viewer:
   - **Pagination**: pages through interactions (10 per page) with server-side filtering via `Inbound\GetList`.
   - **Empty state**: displays a friendly empty notice if the post has not yet received remote fediverse activity.
 
-Both audience and hashtags fields submit with the resource form (plain field names, serialized with everything else the resource FormPanel sends), so no extra request is involved: save the resource and the values land in the TVs, and the recorded `Create`/`Update` row is addressed with the audience in the same request.
+All three fields submit with the resource form (plain field names, serialized with everything else the resource FormPanel sends), so no extra request is involved: save the resource and the values land in the resource's `ap_resource` row, and the recorded `Create`/`Update` row is addressed with the audience in the same request.
 
 Notes:
 
-- The values are persisted **only when the tab posted them** — a publish/unpublish from the resource tree does not change the TVs; the row it records still follows the audience already stored on the resource.
-- The audience of **this** save drives the addressing even when the TV cannot be persisted (the TV is missing on an exotic install): the save continues with the choice in the tab and one warning is logged per request.
+- The values are persisted **only when the tab posted them** — a publish/unpublish from the resource tree does not change the stored state; the row it records still follows the audience already stored on the resource.
+- The audience of **this** save drives the addressing even when the persistence cannot complete (the table is missing on a broken install): the save continues with the choice in the tab and one warning is logged per request.
+- A save that changes none of the federated content (title, content, permalink, audience, hashtags) records **no** `Update` row — see [Publishing → The no-op suppression](./publishing.md#the-no-op-suppression).
 
 ## Known UI warts
 

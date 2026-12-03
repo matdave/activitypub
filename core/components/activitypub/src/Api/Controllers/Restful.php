@@ -78,7 +78,16 @@ abstract class Restful implements RequestHandlerInterface
             }
         }
 
-        $allParams = array_merge($defaultParams, $request->getQueryParams(), $parsedParams);
+        // a host may drop the query string before PHP sees it (rewrite
+        // without QSA), so the raw URI query is an additional source;
+        // $_GET still wins when both exist, path segments override both
+        $uriParams = [];
+        $query = $request->getUri()->getQuery();
+        if ($query !== '') {
+            parse_str($query, $uriParams);
+        }
+
+        $allParams = array_merge($defaultParams, $uriParams, $request->getQueryParams(), $parsedParams);
 
         try {
             Caster::castArray($allParams, $paramsCast);

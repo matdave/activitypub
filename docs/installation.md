@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Installing the transport package, attaching the opt-out TV, first run, and upgrading.
+description: Installing the transport package, first run, and upgrading.
 sidebar_position: 2
 ---
 
@@ -16,7 +16,7 @@ MODX 2.x is not supported yet.
 ## Install the transport package
 
 1. Build or download the transport package (the GPM build packs `_build/`, `core/` and `assets/` — see [Development](./development.md)) and install it through **Package Management**.
-2. The install creates the plugin (with its document events), the `activitypubExclude` TV, the system settings, the `ap_actor`, `ap_activity`, `ap_follower` and `ap_inbound` tables and the manager menu entry.
+2. The install creates the plugin (with its document events), the system settings, the `ap_actor`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound` and `ap_resource` tables and the manager menu entry.
 
 ## First run
 
@@ -24,9 +24,7 @@ Nothing else has to be bootstrapped: **the site actor is created automatically o
 
 Before the install has run its table resolver, the plugin's activity writes skip quietly (a table pre-flight keeps the error log clean); from the next request on, everything is recorded normally.
 
-## Attach the opt-out TV
-
-The installer does **not** attach the `activitypubExclude` TV to any template. Attach it to the templates you want the "Exclude from ActivityPub" checkbox on. Without the TV attached (or without the checkbox ticked), **every published page federates** — see [Publishing → The every-page-federates caveat](./publishing.md#the-every-page-federates-caveat).
+The onboarding is now just: **install → set `activitypub.attribution` (and `activitypub.site_user` if the site user is not user 1) → publish**. Per-resource options (audience, hashtags, the opt-out) live on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) of each resource — no template variables to attach.
 
 ## Review the settings
 
@@ -45,6 +43,7 @@ curl -s 'https://example.com/activitypub/users/admin/inbox'
 
 ## Upgrading
 
+- **Upgrading to 0.6.0 from an install that used the template variables:** the first upgrade to 0.6.0 runs the `migrate.gpm.php` pass, which carries the non-default values of `activitypubExclude`, `activitypubAudience` and `activitypubHashtags` into `ap_resource` rows and then removes the three template variables, their template joins and their stored values. The pass keeps the template variables when a row could not be written (the next successful upgrade retries), so stored values are never destroyed unread. Every save and every backfill also carries a still-unmigrated resource's TV values over lazily, so a resource is never lost even if the upgrade pass could not run. After the upgrade the per-resource state lives on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) and in the `ap_resource` table.
 - **Upgrading from an install that predates the element-naming fix:** older transports registered the backfill snippet as `activitypub:backfill` — a name MODX can never call (a colon splits an element call, see [Development → Element naming convention](./development.md#element-naming-convention)). After the upgrade, delete that stale snippet element from the Elements tree if it is still there; the current transport registers the snippet as `activitypubBackfill`.
 - **If you backfilled before the `site_url` fix:** the CLI used to derive the site base URL from the request, which a command-line run does not have (it falls back to `http://localhost`). Rows written by such a run carry a bogus followers `cc`. Repair them without a second pass over the resources:
 

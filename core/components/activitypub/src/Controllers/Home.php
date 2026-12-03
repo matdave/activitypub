@@ -4,8 +4,14 @@ namespace MatDave\ActivityPub\Controllers;
 
 class Home extends Base
 {
+    /** the actor outbound Likes/Boosts default to: the site actor */
+    private ?\MatDave\ActivityPub\Model\Actor $siteActor = null;
+
     public function process(array $scriptProperties = []): void
     {
+        // the Remote tab's actor combo defaults to the site actor; a missing
+        // actor (fresh install, tables not ready) leaves the combo empty
+        $this->siteActor = $this->activitypub?->ensureSiteActor();
     }
 
     public function getPageTitle(): string
@@ -20,6 +26,7 @@ class Home extends Base
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/follower/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/inbound/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/activity/grid.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/remote/grid.js');
 
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/home/panel.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/sections/home.js');
@@ -28,6 +35,10 @@ class Home extends Base
             '
             <script type="text/javascript">
                 Ext.onReady(function() {
+                    activitypub.config.siteActor = ' . $this->modx->toJSON([
+                        'id' => $this->siteActor ? (int)$this->siteActor->get('id') : 0,
+                        'username' => (string)($this->siteActor ? $this->siteActor->get('username') : ''),
+                    ]) . ';
                     MODx.load({ xtype: "activitypub-page-home"});
                 });
             </script>

@@ -80,6 +80,21 @@ activitypub.panel.Home = function (config) {
                                 preventRender: true
                             }
                         ]
+                    },
+                    {
+                        title: _('activitypub.manage.remote'),
+                        layout: 'form',
+                        items: [
+                            {
+                                html: _('activitypub.manage.remote_desc'),
+                                cls: 'panel-desc'
+                            },
+                            {
+                                xtype: 'activitypub-grid-remote',
+                                cls: 'main-wrapper activitypub-manager-grid',
+                                preventRender: true
+                            }
+                        ]
                     }
                 ]
             }

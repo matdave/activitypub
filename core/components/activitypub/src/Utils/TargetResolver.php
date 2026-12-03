@@ -4,6 +4,7 @@ namespace MatDave\ActivityPub\Utils;
 
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Service;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
 
@@ -22,10 +23,15 @@ class TargetResolver
     private const POST_URI_PATTERN = '~^%s/users/([\w\-]+)/posts/(\d+)(?:/(?:activity|replies|likes|shares))?/?$~';
 
     private modX $modx;
-    private string $basePathManage;
+    private ?string $basePathManage;
     private ?ActivityBuilder $builder = null;
 
-    public function __construct(modX $modx, string $basePathManage)
+    /**
+     * $basePathManage overrides the activitypub.base_path setting; it is only
+     * set by tests. Production builds every owner URI through
+     * Service::ownerUriFor().
+     */
+    public function __construct(modX $modx, ?string $basePathManage = null)
     {
         $this->modx = $modx;
         $this->basePathManage = $basePathManage;
@@ -33,11 +39,11 @@ class TargetResolver
 
     /**
      * The owner URI of an actor, e.g. https://example.com/activitypub/users/alice
-     * Keep in sync with base_path_manage in core/components/activitypub/config/settings.php
+     * — Service::ownerUriFor(), the one owner-URI formula.
      */
     public function ownerUri(Actor $actor): string
     {
-        return rtrim($this->modx->getOption('site_url', null, ''), '/') . $this->basePathManage . '/users/' . $actor->get('username');
+        return Service::ownerUriFor($this->modx, (string)$actor->get('username'));
     }
 
     /**
@@ -248,7 +254,9 @@ class TargetResolver
     {
         $siteUrl = rtrim($this->modx->getOption('site_url', null, ''), '/');
         $sitePath = parse_url($siteUrl, PHP_URL_PATH);
-        return rtrim((is_string($sitePath) ? $sitePath : '') . rtrim($this->basePathManage, '/'), '/');
+        $basePathManage = $this->basePathManage
+            ?? Service::normalizeBasePath($this->modx->getOption('activitypub.base_path', null, null));
+        return rtrim((is_string($sitePath) ? $sitePath : '') . rtrim($basePathManage, '/'), '/');
     }
 
     private function getBuilder(): ActivityBuilder

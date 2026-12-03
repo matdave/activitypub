@@ -1,5 +1,5 @@
 name: ActivityPub
-version: 0.4.0
+version: 0.6.1
 lowCaseName: activitypub
 namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'
@@ -18,24 +18,6 @@ plugins:
             - OnDocPublished
             - OnDocUnPublished
             - OnDocFormPrerender
-tvs:
-    -
-        name: activitypubExclude
-        caption: Exclude from ActivityPub
-        type: checkbox
-        defaultValue: '0'
-        inputOptionValues: 'Exclude==1'
-    -
-        name: activitypubAudience
-        caption: ActivityPub audience
-        type: listbox
-        defaultValue: 'public'
-        inputOptionValues: 'Public==public||Unlisted==unlisted||Followers==followers'
-    -
-        name: activitypubHashtags
-        caption: ActivityPub hashtags
-        type: textfield
-        defaultValue: ''
 snippets:
     -
         name: activitypubBackfill
@@ -130,6 +112,11 @@ database:
         - MatDave\ActivityPub\Model\Activity
         - MatDave\ActivityPub\Model\Follower
         - MatDave\ActivityPub\Model\Inbound
+        - MatDave\ActivityPub\Model\Outbound
+        - MatDave\ActivityPub\Model\ResourceData
 build:
+    scriptsBefore:
+        - migrate.gpm.php
     scriptsAfter:
         - lit.gpm.php
+        - clear_compiled.gpm.php

@@ -6,6 +6,7 @@ use MatDave\ActivityPub\Api\Controllers\ActivityStream\Actor;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Followers;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Following;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Inbox;
+use MatDave\ActivityPub\Api\Controllers\ActivityStream\Liked;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Outbox;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts\Activity;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts\Likes;
@@ -64,6 +65,7 @@ return new class {
                 );
                 $group->get('/' . self::ALIAS. '/following[/' . self::PARAMS.']', Following::class);
                 $group->get('/' . self::ALIAS . '/followers[/' . self::PARAMS.']', Followers::class);
+                $group->get('/' . self::ALIAS . '/liked[/' . self::PARAMS.']', Liked::class);
                 $group->get('/' . self::ALIAS . '/posts/' . self::ID.'/activity', Activity::class);
                 $group->get('/' . self::ALIAS . '/posts/' . self::ID . '/replies', Replies::class);
                 $group->get('/' . self::ALIAS . '/posts/' . self::ID . '/likes', Likes::class);

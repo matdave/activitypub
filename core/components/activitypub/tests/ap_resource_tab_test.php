@@ -1,18 +1,23 @@
 <?php
-// Harness: the ActivityPub resource tab (part 1 of the tab feature).
+// Harness: the ActivityPub resource tab (the 0.6.0 ap_resource storage).
 //
 // Covers the OnDocFormPrerender injection of the tab — the gating matrix
-// (new resource, missing resource, no service, tables not ready, TV
-// excluded, template filtered) and the artifacts the allowed case injects
-// (the manager scripts with the ?lit cache buster, the config JSON, the tab
-// skeleton) — plus the save side: the audience/hashtags persistence of the
-// tab POST, the audience fallback chain (post > TV > public), the
-// TV-missing install (one warning, the save proceeds), and the audience
-// addressing matrix of Service::audienceFor()/createActivityRow() with the
-// placeholder-base branches. The backfill keeps the public default, the
-// builder merges the hashtags TV with the content-parsed tags (byte
-// identical when the TV is empty), the Outbox excludes followers-only rows
-// and _build/gpm.yaml carries conforming unattached TVs.
+// (new resource, missing resource, tables not ready, template filtered → no
+// injection; an excluded resource KEEPS its tab, the checkbox is how
+// exclusion is undone) and the artifacts the allowed case injects (the
+// manager scripts with the ?lit cache buster, the config JSON of the
+// resource's ap_resource row, the tab skeleton) — plus the save side: the
+// tab POST persists audience/hashtags/exclude into ap_resource, the audience
+// fallback chain (post > stored row > public), the pre-migration TV values
+// migrating into the row, the missing-table install (one warning, the save
+// proceeds with the posted audience), the exclude checkbox round trip, the
+// drafts, and the audience addressing matrix of
+// Service::audienceFor()/createActivityRow() with the placeholder-base
+// branches. The backfill keeps the public default, the builder merges the
+// ap_resource hashtags with the content-parsed tags (byte identical when the
+// row has none, one query per page), the Outbox excludes followers-only rows
+// and _build/gpm.yaml carries no TVs, the migration script and the
+// ResourceData table.
 //
 // Patterns follow ap_template_filter_test.php (the plugin events, the
 // RecordingDelivery seam, the fakes), ap_phase3b_test.php (the builder
@@ -23,6 +28,7 @@ use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Outbox;
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Model\ResourceData;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Backfill;
@@ -154,6 +160,42 @@ class FakeResource extends modResource
     }
 }
 
+/** The ap_resource row: the per-resource state since 0.6.0. */
+class FakeResourceData extends \MatDave\ActivityPub\Model\ResourceData
+{
+    public FakeModx $modx;
+    public array $data = ['id' => null, 'resource' => 0, 'exclude' => 0, 'audience' => 'public', 'hashtags' => '[]', 'createdon' => 0];
+    /** save() returns false */
+    public bool $unsaveable = false;
+
+    public function __construct(array $data = []) { $this->data = $data + $this->data; }
+
+    public function set($k, $v = null, $vType = '') { $this->data[$k] = $v; return $this; }
+
+    public function get($k, $format = null, $formatTemplate = null) { return $this->data[$k] ?? null; }
+
+    public function save($cacheFlag = null) {
+        if ($this->unsaveable) {
+            return false;
+        }
+        if ($this->data['id'] === null) {
+            if (!isset($this->modx)) {
+                return true;
+            }
+            $this->data['id'] = 1 + count($this->modx->resourceData);
+            $this->modx->resourceData[(int)$this->data['resource']] = $this;
+        }
+        return true;
+    }
+
+    public function remove($ancestors = []) {
+        if (isset($this->modx)) {
+            unset($this->modx->resourceData[(int)$this->data['resource']]);
+        }
+        return true;
+    }
+}
+
 class FakeServices
 {
     public array $items = [];
@@ -177,7 +219,7 @@ class FakeController
 class FakePdo
 {
     public int $probes = 0;
-    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower']) {}
+    public function __construct(public array $tables = ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower', 'modx_ap_resource']) {}
     public function query($sql) {
         $this->probes++;
         return preg_match('/FROM `([^`]+)`/', $sql, $m) && in_array($m[1], $this->tables, true)
@@ -218,6 +260,8 @@ class FakeModx extends modX
     public array $actors = [];
     public array $activities = [];
     public array $resources = [];
+    /** the ap_resource rows, keyed by resource id */
+    public array $resourceData = [];
     public array $users = [];
     public array $logs = [];
     /** the regClientStartupScript paths, in call order */
@@ -228,6 +272,8 @@ class FakeModx extends modX
     public array $htmlBlocks = [];
     public $controller;
     public FakeQuery $lastQuery;
+    /** every newQuery() call, in call order */
+    public array $queries = [];
 
     public function __construct() {
         $this->event = new stdClass();
@@ -247,6 +293,7 @@ class FakeModx extends modX
             \MatDave\ActivityPub\Model\Activity::class => 'ap_activity',
             \MatDave\ActivityPub\Model\Follower::class => 'ap_follower',
             \MatDave\ActivityPub\Model\Inbound::class => 'ap_inbound',
+            \MatDave\ActivityPub\Model\ResourceData::class => 'ap_resource',
         ];
         $table = $tables[$className] ?? null;
         return $table === null ? null : '`modx_' . $table . '`';
@@ -262,6 +309,7 @@ class FakeModx extends modX
     public function newObject($className, $fields = []) {
         $obj = match (true) {
             is_a((string)$className, Activity::class, true) => new FakeActivity(),
+            is_a((string)$className, ResourceData::class, true) => new FakeResourceData(),
             is_a((string)$className, modUser::class, true) => new FakeUser(),
             default => new FakeActor(),
         };
@@ -282,6 +330,7 @@ class FakeModx extends modX
 
     public function newQuery($className, $criteria = null, $cacheFlag = true) {
         $this->lastQuery = new FakeQuery();
+        $this->queries[] = $this->lastQuery;
         return $this->lastQuery;
     }
 
@@ -302,6 +351,7 @@ class FakeModx extends modX
         return match (true) {
             is_a($className, Activity::class, true) => $this->activities,
             is_a($className, Actor::class, true) => $this->actors,
+            is_a($className, ResourceData::class, true) => array_values($this->resourceData),
             is_a($className, modResource::class, true) => $this->resources,
             is_a($className, modUser::class, true) => $this->users,
             default => [],
@@ -531,10 +581,20 @@ $m->event->name = 'OnDocFormPrerender';
 runPluginEvent($m, ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => new FakeResource()]);
 check('1 an install without tables injects nothing', [$m->htmlBlocks, $m->clientScripts], [[], []]);
 
+// the excluded resource keeps its tab: the checkbox on the tab is how
+// exclusion is undone (the agreed 0.6.0 behavior change)
 $m = makeEnv();
 $m->event->name = 'OnDocFormPrerender';
 runPluginEvent($m, ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => new FakeResource([], ['activitypubExclude' => '1'])]);
-check('1 a TV-excluded resource injects nothing', [$m->htmlBlocks, $m->clientScripts], [[], []]);
+check('1 a TV-excluded resource still injects the tab', count($m->htmlBlocks), 2);
+check('1 the excluded config carries exclude', configBlock($m)['resource']['exclude'] ?? null, true);
+
+$m = makeEnv();
+$m->resourceData[42] = new FakeResourceData(['resource' => 42, 'exclude' => 1]);
+$m->event->name = 'OnDocFormPrerender';
+runPluginEvent($m, ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => new FakeResource()]);
+check('1 an ap_resource-excluded resource injects the tab', count($m->htmlBlocks), 2);
+check('1 the excluded row config carries exclude', configBlock($m)['resource']['exclude'] ?? null, true);
 
 $m = makeEnv(['templates' => '1']);
 $m->event->name = 'OnDocFormPrerender';
@@ -556,15 +616,16 @@ check('1 an error is never logged', count($m->logs), 0);
 // =====================================================================
 echo "--- 2. the prerender: the config blob and the tab skeleton ---\n";
 
-$resource = new FakeResource([], ['activitypubAudience' => 'followers', 'activitypubHashtags' => 'modx, web']);
 $m = makeEnv();
+$m->resourceData[42] = new FakeResourceData(['resource' => 42, 'audience' => 'followers', 'hashtags' => json_encode(['modx', 'web'])]);
 $m->event->name = 'OnDocFormPrerender';
-runPluginEvent($m, ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $resource]);
+runPluginEvent($m, ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => new FakeResource()]);
 $config = configBlock($m);
-check('2 the config carries the resource', $config['resource'] ?? null, ['id' => 42, 'audience' => 'followers', 'hashtags' => 'modx, web']);
+check('2 the config carries the resource', $config['resource'] ?? null, ['id' => 42, 'audience' => 'followers', 'hashtags' => 'modx, web', 'exclude' => false]);
 check('2 the config carries the connector', $config['connectorUrl'] ?? null, SITE . '/connectors/index.php');
 check('2 the config carries the actions', $config['actions'] ?? null, ['inbound' => 'MatDave\\ActivityPub\\Processors\\Inbound\\GetList']);
 
+// the pre-migration state: no row yet, the legacy TVs drive the config
 $invalidTv = new FakeResource([], ['activitypubAudience' => 'bogus']);
 $m = makeEnv();
 $m->event->name = 'OnDocFormPrerender';
@@ -577,6 +638,15 @@ $m->event->name = 'OnDocFormPrerender';
 runPluginEvent($m, ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $missingTv]);
 check('2 a missing TV audience falls back to public', configBlock($m)['resource']['audience'], 'public');
 check('2 a missing hashtags TV reads empty', configBlock($m)['resource']['hashtags'], '');
+check('2 a missing row and missing TVs read not-excluded', configBlock($m)['resource']['exclude'], false);
+
+// the pre-migration excluded state: the TV shows in the config, nothing writes
+$tvExcluded = new FakeResource([], ['activitypubExclude' => '1']);
+$m = makeEnv();
+$m->event->name = 'OnDocFormPrerender';
+runPluginEvent($m, ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $tvExcluded]);
+check('2 the excluded TV shows in the config', configBlock($m)['resource']['exclude'], true);
+check('2 the prerender writes no row', count($m->resourceData), 0);
 
 $tab = tabBlock($m);
 check('2 the tab block exists', is_string($tab), true);
@@ -586,6 +656,7 @@ check('2 the tab carries the tab widget', $tab !== null && str_contains($tab, 'x
 check('2 the tab wires the resource of the config', $tab !== null && str_contains($tab, 'activitypub.config.resource.id'), true);
 check('2 the tab wires the audience of the config', $tab !== null && str_contains($tab, 'activitypub.config.resource.audience'), true);
 check('2 the tab wires the hashtags of the config', $tab !== null && str_contains($tab, 'activitypub.config.resource.hashtags'), true);
+check('2 the tab wires the exclude of the config', $tab !== null && str_contains($tab, 'activitypub.config.resource.exclude'), true);
 check('2 the tab carries the description key', $tab !== null && str_contains($tab, 'activitypub.resource.tab_desc'), true);
 check('2 the config block precedes the tab block', [
     (bool)str_contains($m->htmlBlocks[0] ?? '', 'activitypub.config'),
@@ -597,6 +668,8 @@ check('2 the tab asset defines the resource activity grid', str_contains($tabJs,
 check('2 the tab asset calls Inbound GetList', str_contains($tabJs, 'MatDave\\\\ActivityPub\\\\Processors\\\\Inbound\\\\GetList'), true);
 check('2 the tab asset registers the type filter combo', str_contains($tabJs, 'activitypub-combo-resource-activity-type'), true);
 check('2 the tab asset handles no_activity emptyText', str_contains($tabJs, 'activitypub.resource.no_activity'), true);
+check('2 the tab asset submits the exclude in a hidden input', str_contains($tabJs, "name: 'activitypub_exclude'"), true);
+check('2 the tab asset shows the excluded banner', str_contains($tabJs, 'activitypub.resource.excluded'), true);
 $inboundGetList = new \MatDave\ActivityPub\Processors\Inbound\GetList($m);
 check('2 Inbound GetList dynamicFilter supports resource', $inboundGetList->dynamicFilter['resource'] ?? null, 'resource');
 
@@ -610,9 +683,9 @@ runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, '
     'activitypub_audience' => 'followers',
     'activitypub_hashtags' => '#ModX, webdev, #modx, , sp ace, #' . str_repeat('x', 150),
 ]);
-check('3 the audience TV keeps the posted level', $resource->tvs['activitypubAudience'], 'followers');
-check('3 the hashtags TV keeps the sanitized list', $resource->tvs['activitypubHashtags'],
-    'ModX,webdev,' . str_repeat('x', 100));
+check('3 the ap_resource row keeps the posted level', $m->resourceData[42]->get('audience'), 'followers');
+check('3 the ap_resource row keeps the sanitized list', json_decode((string)$m->resourceData[42]->get('hashtags'), true),
+    ['ModX', 'webdev', str_repeat('x', 100)]);
 check('3 the row is a Create', $m->activities[0]->get('action'), 'Create');
 check('3 the row is addressed followers', rowFields($m->activities[0]), [
     'action' => 'Create', 'type' => 'Note', 'resource' => 42, 'actor' => ACTOR_ID,
@@ -620,74 +693,107 @@ check('3 the row is addressed followers', rowFields($m->activities[0]), [
 ]);
 check('3 the row is delivered', count($recorder->deliveries), 1);
 
-// an invalid posted audience falls back to the stored TV, the row follows it
+// an invalid posted audience falls back to the stored row, the row follows it
 $m = makeEnv();
 service($m)->ensureSiteActor();
-$resource = new FakeResource([], ['activitypubAudience' => 'unlisted']);
+$m->resourceData[42] = new FakeResourceData(['resource' => 42, 'audience' => 'unlisted']);
+$resource = new FakeResource();
 runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $resource], [
     'activitypub_audience' => 'everyone',
     'activitypub_hashtags' => 'web',
 ]);
-check('3 an invalid post falls back to the TV value', $resource->tvs['activitypubAudience'], 'unlisted');
-check('3 the row follows the TV value', $m->activities[0]->get('public'), 1);
+check('3 an invalid post keeps the stored level', $m->resourceData[42]->get('audience'), 'unlisted');
+check('3 the row follows the stored level', $m->activities[0]->get('public'), 1);
 check('3 the unlisted cc is the Public audience', json_decode((string)$m->activities[0]->get('cc'), true), [PUBLIC_AUDIENCE]);
 check('3 the unlisted to is the followers', json_decode((string)$m->activities[0]->get('to'), true), [FOLLOWERS]);
 
-// no posted audience: the stored TV drives the addressing, nothing persists
+// the pre-migration state: the legacy TVs migrate into the row on the first save
 $m = makeEnv();
 service($m)->ensureSiteActor();
-$resource = new FakeResource([], ['activitypubAudience' => 'followers']);
+$resource = new FakeResource([], ['activitypubAudience' => 'followers', 'activitypubHashtags' => 'modx']);
 runEvent($m, 'OnDocPublished', ['id' => 42, 'resource' => $resource]);
-check('3 a tree event writes no TV', $resource->tvWrites, []);
-check('3 a tree event keeps the TV value', $resource->tvs['activitypubAudience'], 'followers');
-check('3 the tree event row is followers-only', $m->activities[0]->get('public'), 0);
-check('3 the tree event row has no Public to', json_decode((string)$m->activities[0]->get('to'), true), [FOLLOWERS]);
+check('3 the TV audience migrates into the row', $m->resourceData[42]->get('audience'), 'followers');
+check('3 the TV hashtags migrate sanitized', json_decode((string)$m->resourceData[42]->get('hashtags'), true), ['modx']);
+check('3 the migrated row drives the addressing', $m->activities[0]->get('public'), 0);
+check('3 the migrated row has no Public to', json_decode((string)$m->activities[0]->get('to'), true), [FOLLOWERS]);
 
-// an unset TV resolves to public
+// no posted audience and no row: the defaults
 $m = makeEnv();
 service($m)->ensureSiteActor();
 $resource = new FakeResource();
 runEvent($m, 'OnDocPublished', ['id' => 42, 'resource' => $resource]);
-check('3 a missing TV addresses public', rowFields($m->activities[0])['public'], 1);
-check('3 a missing TV keeps the default to', json_decode((string)$m->activities[0]->get('to'), true), [PUBLIC_AUDIENCE]);
+check('3 a missing row addresses public', rowFields($m->activities[0])['public'], 1);
+check('3 a missing row keeps the default to', json_decode((string)$m->activities[0]->get('to'), true), [PUBLIC_AUDIENCE]);
+check('3 a default resource needs no row', count($m->resourceData), 0);
 
 // =====================================================================
-echo "--- 4. the save side: the TV-missing install and the drafts ---\n";
+echo "--- 3b. the save side: the exclude checkbox round-trip ---\n";
 
+// checking the box on the tab excludes and persists
 $m = makeEnv();
 service($m)->ensureSiteActor();
 $resource = new FakeResource();
-$resource->failTvs = true;
+runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $resource], [
+    'activitypub_audience' => 'public',
+    'activitypub_hashtags' => 'web',
+    'activitypub_exclude' => '1',
+]);
+check('3b the checked box persists the exclusion', (int)$m->resourceData[42]->get('exclude'), 1);
+check('3b the excluded save federates nothing', count($m->activities), 0);
+
+// unchecking it on the tab re-includes the resource
+runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $resource], [
+    'activitypub_audience' => 'public',
+    'activitypub_hashtags' => 'web',
+    'activitypub_exclude' => '0',
+]);
+check('3b the unchecked box clears the exclusion', (int)$m->resourceData[42]->get('exclude'), 0);
+check('3b the re-included save federates', count($m->activities), 1);
+check('3b the re-included row is a Create', $m->activities[0]->get('action'), 'Create');
+
+// =====================================================================
+echo "--- 4. the save side: the missing table, the drafts and the opt-out ---\n";
+
+// an install whose ap_resource table does not exist yet: the tab persistence
+// skips with one warning, the save itself proceeds
+$m = makeEnv(['pdo_tables' => ['modx_ap_actor', 'modx_ap_activity', 'modx_ap_follower']]);
+service($m)->ensureSiteActor();
+$resource = new FakeResource();
 runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $resource], [
     'activitypub_audience' => 'followers',
     'activitypub_hashtags' => 'web',
 ]);
-check('4 the unwritable TV still saves the resource', count($m->activities), 1);
+check('4 the missing table still saves the resource', count($m->activities), 1);
 check('4 the row keeps the posted audience', $m->activities[0]->get('public'), 0);
-check('4 exactly one warning', count(array_filter(warns($m), fn($l) => str_contains($l[1], 'template variables'))), 1);
+check('4 exactly one warning', count(array_filter(warns($m), fn($l) => str_contains($l[1], 'could not be saved'))), 1);
 
 // the second event of the same request warns nothing again
 runEvent($m, 'OnDocPublished', ['id' => 42, 'resource' => $resource], [
     'activitypub_audience' => 'followers',
     'activitypub_hashtags' => 'web',
 ]);
-check('4 the warn is once per request', count(array_filter(warns($m), fn($l) => str_contains($l[1], 'template variables'))), 1);
+check('4 the warn is once per request', count(array_filter(warns($m), fn($l) => str_contains($l[1], 'could not be saved'))), 1);
 
-// a throwing TV write (a database error) must not fatal either
+// a failing row save (a database error) must not fatal either: the posted
+// audience still drives this save's addressing, only the persistence is lost
 $m = makeEnv();
 service($m)->ensureSiteActor();
 $resource = new FakeResource();
-$resource->throwTvWrites = true;
 runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $resource], [
-    'activitypub_audience' => 'unlisted',
+    'activitypub_audience' => 'public',
     'activitypub_hashtags' => 'web',
 ]);
-check('4 a throwing TV write still saves', count($m->activities), 1);
-check('4 the throwing TV row follows the posted audience', $m->activities[0]->get('public'), 1);
-check('4 the throwing TV to is the followers', json_decode((string)$m->activities[0]->get('to'), true), [FOLLOWERS]);
-check('4 the throwing TV warns', count(array_filter(warns($m), fn($l) => str_contains($l[1], 'template variables'))), 1);
+$failingRow = $m->resourceData[42];
+$failingRow->unsaveable = true;
+runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, 'resource' => $resource], [
+    'activitypub_audience' => 'followers',
+    'activitypub_hashtags' => 'web2',
+]);
+check('4 a failing row save still saves', count($m->activities), 2);
+check('4 the failing row save follows the posted audience', $m->activities[1]->get('public'), 0);
+check('4 the failing row save warns', count(array_filter(warns($m), fn($l) => str_contains($l[1], 'could not be saved'))), 1);
 
-// a draft (never published, no row) persists the tab values without a row
+// a draft (never published, no activity row) persists the tab values
 $m = makeEnv();
 service($m)->ensureSiteActor();
 $resource = new FakeResource(['published' => 0]);
@@ -695,11 +801,12 @@ runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, '
     'activitypub_audience' => 'unlisted',
     'activitypub_hashtags' => 'web',
 ]);
-check('4 a draft persists the audience TV', $resource->tvs['activitypubAudience'], 'unlisted');
-check('4 a draft persists the hashtags TV', $resource->tvs['activitypubHashtags'], 'web');
-check('4 a draft records no row', count($m->activities), 0);
+check('4 a draft persists the audience in ap_resource', $m->resourceData[42]->get('audience'), 'unlisted');
+check('4 a draft persists the hashtags in ap_resource', json_decode((string)$m->resourceData[42]->get('hashtags'), true), ['web']);
+check('4 a draft records no activity row', count($m->activities), 0);
 
-// a TV-excluded resource neither persists nor federates, even with a POST
+// a TV-excluded resource persists the tab (exclusion is reversible) and
+// records no activity row
 $m = makeEnv();
 service($m)->ensureSiteActor();
 $resource = new FakeResource([], ['activitypubExclude' => '1']);
@@ -707,8 +814,9 @@ runEvent($m, 'OnDocFormSave', ['mode' => modSystemEvent::MODE_UPD, 'id' => 42, '
     'activitypub_audience' => 'unlisted',
     'activitypub_hashtags' => 'web',
 ]);
-check('4 a TV-excluded resource persists nothing', $resource->tvWrites, []);
-check('4 a TV-excluded resource records no row', count($m->activities), 0);
+check('4 a TV-excluded resource persists the tab', count($m->resourceData), 1);
+check('4 a TV-excluded resource records no activity row', count($m->activities), 0);
+check('4 the persisted audience of the excluded resource', $m->resourceData[42]->get('audience'), 'unlisted');
 
 // =====================================================================
 echo "--- 5. the addressing: audienceFor ---\n";
@@ -803,7 +911,7 @@ $m2->resources[] = new FakeResource();
 check('7 the plugin and the backfill rows are identical', $pluginRow, rowFields($m2->activities[0]));
 
 // =====================================================================
-echo "--- 8. the builder: the hashtags TV merge ---\n";
+echo "--- 8. the builder: the ap_resource hashtag merge ---\n";
 
 function mergeRow(FakeModx $m, FakeResource $resource, array $data = [], string $content = 'Hello'): FakeActivity {
     $row = new FakeActivity($data + ['id' => 7, 'action' => 'Create', 'type' => 'Note', 'resource' => 42, 'actor' => 101, 'createdon' => 500]);
@@ -813,29 +921,29 @@ function mergeRow(FakeModx $m, FakeResource $resource, array $data = [], string 
     return $row;
 }
 
-// a TV-only hashtag set, mention-free content
+// a row-only hashtag set, mention-free content
 $m = makeEnv();
-$resource = new FakeResource([], ['activitypubHashtags' => 'ModX, web, #web']);
-$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, $resource), OWNER);
-check('8 the TV tags merge into the tag array', $object['tag'] ?? null, [
+$m->resourceData[42] = new FakeResourceData(['resource' => 42, 'hashtags' => json_encode(['ModX', 'web', 'web'])]);
+$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, new FakeResource()), OWNER);
+check('8 the row tags merge into the tag array', $object['tag'] ?? null, [
     ['type' => 'Hashtag', 'name' => '#ModX', 'href' => SITE . '?tag=ModX'],
     ['type' => 'Hashtag', 'name' => '#web', 'href' => SITE . '?tag=web'],
 ]);
 
-// a content-parsed hashtag wins over the same TV tag, different ones append
+// a content-parsed hashtag wins over the same row tag, different ones append
 $m = makeEnv();
-$resource = new FakeResource([], ['activitypubHashtags' => 'foo, Bar']);
-$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, $resource, [], 'About #Foo here'), OWNER);
+$m->resourceData[42] = new FakeResourceData(['resource' => 42, 'hashtags' => json_encode(['foo', 'Bar'])]);
+$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, new FakeResource(), [], 'About #Foo here'), OWNER);
 check('8 the parsed tag keeps its place', $object['tag'][0] ?? null, ['type' => 'Hashtag', 'name' => '#Foo', 'href' => SITE . '?tag=Foo']);
-check('8 the TV tags dedupe by the lowercased tag', count($object['tag']), 2);
-check('8 the new TV tag appends', $object['tag'][1] ?? null, ['type' => 'Hashtag', 'name' => '#Bar', 'href' => SITE . '?tag=Bar']);
+check('8 the row tags dedupe by the lowercased tag', count($object['tag']), 2);
+check('8 the new row tag appends', $object['tag'][1] ?? null, ['type' => 'Hashtag', 'name' => '#Bar', 'href' => SITE . '?tag=Bar']);
 
-// an empty (and a missing) TV keeps the output byte-identical to today
+// an empty list and a missing row keep the output byte-identical to today
 $m = makeEnv();
-$resource = new FakeResource();
-$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, $resource), OWNER);
-check('8 the empty TV keeps no tag key', array_key_exists('tag', $object), false);
-check('8 the empty TV object is byte-identical', $object, [
+$m->resourceData[42] = new FakeResourceData(['resource' => 42, 'hashtags' => json_encode([])]);
+$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, new FakeResource()), OWNER);
+check('8 an empty row keeps no tag key', array_key_exists('tag', $object), false);
+check('8 an empty row object is byte-identical', $object, [
     'id' => OWNER . '/posts/7',
     'type' => 'Note',
     'url' => SITE . '/r42',
@@ -850,16 +958,28 @@ check('8 the empty TV object is byte-identical', $object, [
 ]);
 
 $m = makeEnv();
-$resource = new FakeResource([], ['activitypubHashtags' => '']);
-$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, $resource, [], 'About #Foo here'), OWNER);
-check('8 an empty TV keeps the parsed tags only', $object['tag'], [['type' => 'Hashtag', 'name' => '#Foo', 'href' => SITE . '?tag=Foo']]);
+$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, new FakeResource(), [], 'About #Foo here'), OWNER);
+check('8 a missing row keeps the parsed tags only', $object['tag'], [['type' => 'Hashtag', 'name' => '#Foo', 'href' => SITE . '?tag=Foo']]);
 
-// a TV read that throws must never break the post
+// a broken hashtags column must never break the post
 $m = makeEnv();
-$resource = new FakeResource();
-$resource->throwTvReads = true;
-$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, $resource), OWNER);
-check('8 an unreadable TV keeps the post intact', array_key_exists('tag', $object), false);
+$m->resourceData[42] = new FakeResourceData(['resource' => 42, 'hashtags' => 'not-json[[']);
+$object = (new ActivityBuilder($m))->buildObject(mergeRow($m, new FakeResource()), OWNER);
+check('8 a broken tags column keeps the post intact', array_key_exists('tag', $object), false);
+
+// the per-page batching: priming the tags of a page costs one query
+$m = makeEnv();
+$activities = [];
+foreach ([41, 42, 43] as $resourceId) {
+    $m->resourceData[$resourceId] = new FakeResourceData(['resource' => $resourceId, 'hashtags' => json_encode(['tag' . $resourceId])]);
+    $activities[] = mergeRow($m, new FakeResource(['id' => $resourceId]), ['resource' => $resourceId]);
+}
+$builder = new ActivityBuilder($m);
+$builder->primeResourceTags($activities);
+$afterFirst = count($m->queries);
+check('8 the tags of a page cost one query', count($m->queries), 1);
+$builder->primeResourceTags($activities);
+check('8 the repeated prime is free', count($m->queries) - $afterFirst, 0);
 
 // =====================================================================
 echo "--- 9. the outbox excludes followers-only rows ---\n";
@@ -880,7 +1000,7 @@ check('9 the outbox query filters public', in_array('public', array_keys($m->las
 check('9 the outbox query wants public true', $m->lastQuery->conditions[0]['public'] ?? null, true);
 
 // =====================================================================
-echo "--- 10. the build config: the TVs, the event and the version ---\n";
+echo "--- 10. the build config: no TVs, the migration, the tables, the version ---\n";
 
 /** The YAML subset reader of ap_element_naming_test.php. */
 function readYaml(string $file): array {
@@ -993,21 +1113,25 @@ $gpmFile = $repoRoot . '/_build/gpm.yaml';
 $gpmConfig = readYaml($gpmFile);
 $tvs = $gpmConfig['tvs'] ?? [];
 $events = $gpmConfig['plugins'][0]['events'] ?? [];
+$tables = $gpmConfig['database']['tables'] ?? [];
 
-check('10 three TVs ship', array_map(fn($t) => $t['name'] ?? null, $tvs), ['activitypubExclude', 'activitypubAudience', 'activitypubHashtags']);
-check('10 the audience TV is a public listbox', ['type' => $tvs[1]['type'] ?? null, 'defaultValue' => $tvs[1]['defaultValue'] ?? null], ['type' => 'listbox', 'defaultValue' => 'public']);
-check('10 the audience TV options', $tvs[1]['inputOptionValues'] ?? null, 'Public==public||Unlisted==unlisted||Followers==followers');
-check('10 the audience TV caption', $tvs[1]['caption'] ?? null, 'ActivityPub audience');
-check('10 the hashtags TV is an empty textfield', ['type' => $tvs[2]['type'] ?? null, 'defaultValue' => $tvs[2]['defaultValue'] ?? null], ['type' => 'textfield', 'defaultValue' => '']);
-check('10 the hashtags TV caption', $tvs[2]['caption'] ?? null, 'ActivityPub hashtags');
-check('10 no TV ships attached or as a file', array_map(fn($t) => array_key_exists('templates', $t) || array_key_exists('file', $t), $tvs), [false, false, false]);
+check('10 no TV ships since 0.6.0', $tvs, []);
 check('10 the plugin carries the prerender event', in_array('OnDocFormPrerender', $events, true), true);
 check('10 the plugin carries all six events', $events, ['OnPageNotFound', 'OnDocFormSave', 'OnDocFormDelete', 'OnDocPublished', 'OnDocUnPublished', 'OnDocFormPrerender']);
+check('10 the ap_resource table ships', in_array('MatDave\\ActivityPub\\Model\\ResourceData', $tables, true), true);
+check('10 the upgrade migration ships as a script before', ($gpmConfig['build']['scriptsBefore'] ?? []) === ['migrate.gpm.php'], true);
+check('10 the migration source file exists', is_file($repoRoot . '/_build/scripts/migrate.gpm.php'), true);
+$migration = (string)file_get_contents($repoRoot . '/_build/scripts/migrate.gpm.php');
+check('10 the migration carries the TV names', [
+    str_contains($migration, 'activitypubExclude'),
+    str_contains($migration, 'activitypubAudience'),
+    str_contains($migration, 'activitypubHashtags'),
+], [true, true, true]);
 
 $yamlVersion = $gpmConfig['version'] ?? null;
 $php = (string)file_get_contents(__DIR__ . '/../src/Service.php');
 preg_match("~const VERSION = '([^']+)';~", $php, $mVersion);
-check('10 the yaml version is 0.4.0', $yamlVersion, '0.4.0');
+check('10 the yaml version is 0.6.1', $yamlVersion, '0.6.1');
 check('10 the service version matches the yaml', $mVersion[1] ?? null, $yamlVersion);
 
 echo $fail === 0 ? "\nALL CHECKS PASSED\n" : "\n{$fail} CHECK(S) FAILED\n";

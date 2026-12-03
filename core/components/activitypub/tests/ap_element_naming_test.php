@@ -202,8 +202,9 @@ $chunks = is_array($config['chunks'] ?? null) ? $config['chunks'] : [];
 
 check('1d the snippets section is read', count($snippets) > 0, true);
 check('1e the plugins section is read', count($plugins) > 0, true);
-check('1f the tvs section is read', count($tvs) > 0, true);
+check('1f the tvs section is gone since 0.6.0', count($tvs), 0);
 check('1g the menus section is read', count($menus) > 0, true);
+check('1h the build scripts ship the migration', ($config['build']['scriptsBefore'] ?? []) === ['migrate.gpm.php'], true);
 
 // ---------- the inventory ----------
 

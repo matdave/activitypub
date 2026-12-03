@@ -8,24 +8,30 @@
  * discovery works without any webserver rewrite rules.
  *
  * OnDocFormPrerender: injects the ActivityPub tab into the resource edit
- * form (the mediascanner house pattern) — an audience combo and a hashtags
- * field, driven by the config JSON of the resource's current TV values. The
- * tab only shows for resources that will federate: it bails on a new
- * resource, before the tables exist, for activitypubExclude resources and
- * for resources of a filtered template. The fields submit with the resource
- * form under plain names; the manager JS lives in
+ * form (the mediascanner house pattern) — an audience combo, a hashtags
+ * field and the exclude checkbox, driven by the config JSON of the
+ * resource's ap_resource row (before the 0.6.0 upgrade migration has run,
+ * by the legacy template variable values). The tab shows for excluded
+ * resources too — the checkbox is how exclusion is undone — and only hides
+ * for a new resource, before the tables exist or for a resource of a
+ * filtered template. The fields submit with the resource form under plain
+ * names; the manager JS lives in
  * assets/components/activitypub/js/mgr/widgets/resource/tab.js.
  *
  * OnDocFormSave / OnDocFormDelete / OnDocPublished / OnDocUnPublished: records
  * Create/Update/Delete ap_activity rows attributed through the
- * activitypub.attribution setting, honoring the activitypubExclude TV and
- * the activitypub.templates template filter, then
- * delivers the saved row to follower inboxes. The audience and hashtags the
- * tab posted are persisted to the activitypubAudience/activitypubHashtags
- * TVs and the audience drives the to/cc addressing and the public flag of
- * the Create/Update row (a Delete keeps the minimal public form). Before the
- * package install has
- * created the tables, the writes skip quietly (Service::tablesReady()). The
+ * activitypub.attribution setting, honoring the per-resource opt-out stored
+ * in ap_resource (the tab's exclude checkbox) and the activitypub.templates
+ * template filter, then delivers the saved row to follower inboxes. The
+ * audience, hashtags and exclude state the tab posted are persisted to the
+ * resource's ap_resource row and the audience drives the to/cc addressing
+ * and the public flag of the Create/Update row (a Delete keeps the minimal
+ * public form). A save that changes none of the federated content is
+ * suppressed: the content signature of the save (ActivityBuilder::
+ * contentSignature()) matches the newest Create/Update row, no row is
+ * written and nothing is delivered (the first publish always federates, a
+ * Delete is never suppressed). Before the package install has created the
+ * tables, the writes skip quietly (Service::tablesReady()). The
  * tree Publish/Unpublish processors fire OnDocPublished/OnDocUnPublished
  * instead of OnDocFormSave, and both events can land in one request for the
  * same resource; a per-request marker on the modX instance keeps the first
@@ -60,7 +66,7 @@ switch ($modx->event->name) {
         $query = parse_url($requestUri, PHP_URL_QUERY);
 
         // activitypub.base_path drives the API mount point; normalized the same
-        // way by config/settings.php and Service::ownerUri()
+        // way by config/settings.php and Service::ownerUriFor()
         $basePathManage = Service::normalizeBasePath(
             $modx->getOption('activitypub.base_path', null, Service::DEFAULT_BASE_PATH)
         );
@@ -100,13 +106,60 @@ switch ($modx->event->name) {
                     return;
                 }
 
-                // TV opt-out, missing TV counts as included
-                if ($resource->getTVValue('activitypubExclude')) {
+                $service = $modx->services->get('activitypub');
+                if (!$service instanceof Service) {
                     return;
                 }
 
-                $service = $modx->services->get('activitypub');
-                if (!$service instanceof Service) {
+                $resourceId = (int)$resource->get('id');
+
+                // the per-resource settings live in ap_resource since 0.6.0.
+                // The tab posts the audience, hashtags and exclude checkbox
+                // with the resource form; the POST is authoritative then.
+                // The tree events carry no tab, so the stored row wins, with
+                // the pre-0.6.0 template variables migrated one last time
+                // when the resource has no row yet.
+                $tabPosted = array_key_exists('activitypub_audience', $_POST)
+                    || array_key_exists('activitypub_hashtags', $_POST)
+                    || array_key_exists('activitypub_exclude', $_POST);
+                $postedAudience = null;
+                $postedHashtags = null;
+                $settings = null;
+                if ($tabPosted) {
+                    $postedAudience = $_POST['activitypub_audience'] ?? null;
+                    $postedHashtags = $_POST['activitypub_hashtags'] ?? null;
+                    // the widget carries the checkbox in a hidden input, so
+                    // the key is present whether it is checked or not
+                    $savedSettings = $service->saveResourceData(
+                        $resource,
+                        is_string($postedAudience) && in_array($postedAudience, Service::AUDIENCES, true)
+                            ? $postedAudience
+                            : null,
+                        is_string($postedHashtags) ? $postedHashtags : null,
+                        array_key_exists('activitypub_exclude', $_POST)
+                            ? (bool)$_POST['activitypub_exclude']
+                            : null
+                    );
+                    if ($savedSettings === null) {
+                        // pre-install: the ap_resource table is not there yet,
+                        // the tab is not persisted, the save continues
+                        $settings = null;
+                    } else {
+                        $settings = $savedSettings['row'];
+                    }
+                    // the tab the manager posted still drives the addressing
+                    // of this save even when the persistence failed
+                    if (($savedSettings === null || !$savedSettings['saved']) && empty($modx->activitypub_settings_warned)) {
+                        $modx->activitypub_settings_warned = true;
+                        $modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the ActivityPub settings of resource ' . $resourceId . ' could not be saved (the ap_resource table may not exist on this install); the save continues without persisting the tab.');
+                    }
+                } else {
+                    $settings = $service->resourceSettings($resource);
+                }
+
+                // the opt-out gate: a missing row means not excluded, so a
+                // pre-migration state never crashes
+                if ($settings !== null && (int)$settings->get('exclude') === 1) {
                     return;
                 }
 
@@ -125,49 +178,14 @@ switch ($modx->event->name) {
                     return;
                 }
 
-                $resourceId = (int)$resource->get('id');
-
-                // the tab posts the audience and hashtags with the resource
-                // form; the tree events carry no tab, so an unset key keeps
-                // the stored values. The audience of THIS save resolves from
-                // the post, then the stored TV, then public — the TV keeps a
-                // value the tab can fall back on for the next save.
-                $audience = null;
-                $postedAudience = $_POST['activitypub_audience'] ?? null;
-                if (is_string($postedAudience) && in_array($postedAudience, Service::AUDIENCES, true)) {
+                // the audience of THIS save comes from the ap_resource row;
+                // when the row could not be read (pre-install), a valid
+                // posted audience still drives this save
+                $audience = Service::AUDIENCE_PUBLIC;
+                if ($settings !== null && in_array((string)$settings->get('audience'), Service::AUDIENCES, true)) {
+                    $audience = (string)$settings->get('audience');
+                } elseif ($tabPosted && is_string($postedAudience) && in_array($postedAudience, Service::AUDIENCES, true)) {
                     $audience = $postedAudience;
-                }
-                if ($audience === null) {
-                    try {
-                        $tvAudience = $resource->getTVValue('activitypubAudience');
-                    } catch (\Throwable) {
-                        $tvAudience = null;
-                    }
-                    $audience = in_array((string)$tvAudience, Service::AUDIENCES, true)
-                        ? (string)$tvAudience
-                        : Service::AUDIENCE_PUBLIC;
-                }
-
-                // persist what the tab posted; a missing TV (setTVValue false
-                // or throwing) skips the persistence with one warning per
-                // request and never breaks the save
-                if (array_key_exists('activitypub_audience', $_POST) || array_key_exists('activitypub_hashtags', $_POST)) {
-                    $tvSaved = true;
-                    try {
-                        if (isset($_POST['activitypub_audience']) && is_string($_POST['activitypub_audience'])) {
-                            $tvSaved = (bool)$resource->setTVValue('activitypubAudience', $audience) && $tvSaved;
-                        }
-                        if (isset($_POST['activitypub_hashtags']) && is_string($_POST['activitypub_hashtags'])) {
-                            $hashtags = implode(',', ActivityBuilder::parseHashtags($_POST['activitypub_hashtags']));
-                            $tvSaved = (bool)$resource->setTVValue('activitypubHashtags', $hashtags) && $tvSaved;
-                        }
-                    } catch (\Throwable) {
-                        $tvSaved = false;
-                    }
-                    if (!$tvSaved && empty($modx->activitypub_tv_warned)) {
-                        $modx->activitypub_tv_warned = true;
-                        $modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the audience/hashtags template variables of resource ' . $resourceId . ' could not be saved (they may not exist on this install); the save continues without persisting the tab.');
-                    }
                 }
 
                 $actor = $service->resolveActor((int)$resource->get('createdby'));
@@ -206,15 +224,42 @@ switch ($modx->event->name) {
                 }
                 $modx->activitypub_handled[$resourceId . ':' . (int)$isLive] = $modx->event->name;
 
+                // the no-op Update suppression: a save that changes none of
+                // the federated content (title, rendered content, permalink,
+                // audience, hashtags, sensitive) writes no row and delivers
+                // nothing. A Create is never suppressed (the first publish
+                // always federates) and neither is a Delete. The newest row
+                // predating the hash column carries no hash, so the first
+                // save after the upgrade federates one Update and stores the
+                // hash; from then on the suppression works.
+                $builder = new ActivityBuilder($modx);
+                $tags = $settings !== null
+                    ? ActivityBuilder::decodeTags((string)$settings->get('hashtags'))
+                    : [];
+                $contentHash = null;
+                if ($action !== ActivityBuilder::ACTION_DELETE) {
+                    $contentHash = $builder->contentSignature($resource, $audience, $tags);
+                    if (
+                        $action === ActivityBuilder::ACTION_UPDATE
+                        && $service->latestContentHash($resourceId, (int)$actor->get('id')) === $contentHash
+                    ) {
+                        return;
+                    }
+                }
+
                 // the row and its delivery are the shared ones of the backfill
                 // engine, so a published and a backfilled post are identical;
                 // the audience of the tab drives the addressing of a
                 // Create/Update, a retraction keeps the minimal public form
                 $activity = $action === ActivityBuilder::ACTION_DELETE
                     ? $service->createActivityRow($resourceId, $actor, $action, $type)
-                    : $service->createActivityRow($resourceId, $actor, $action, $type, $audience);
+                    : $service->createActivityRow($resourceId, $actor, $action, $type, $audience, $contentHash);
                 if (!$activity) {
                     return;
+                }
+                if ($action === ActivityBuilder::ACTION_DELETE) {
+                    // the resource is going away, its settings row with it
+                    $service->deleteResourceData($resourceId);
                 }
 
                 // federation runs only after the row is saved; a slow or failed
@@ -235,12 +280,6 @@ switch ($modx->event->name) {
             try {
                 $resource = $scriptProperties['resource'] ?? null;
                 if (($scriptProperties['mode'] ?? null) === modSystemEvent::MODE_NEW || !$resource instanceof modResource) {
-                    return;
-                }
-
-                // TV opt-out, missing TV counts as included — the tab only
-                // shows for resources that will federate
-                if ($resource->getTVValue('activitypubExclude')) {
                     return;
                 }
 
@@ -267,20 +306,40 @@ switch ($modx->event->name) {
                 $modx->regClientStartupScript($jsUrl . 'mgr/activitypub.js?lit=' . $lit);
                 $modx->regClientStartupScript($jsUrl . 'mgr/widgets/resource/tab.js?lit=' . $lit);
 
-                // the config the tab widget reads: the resource, its current
-                // TV values, the connector and the actions the post-activity
-                // viewer (the next increment) will call
-                $audience = null;
-                try {
-                    $audience = $resource->getTVValue('activitypubAudience');
-                } catch (\Throwable) {
-                    $audience = null;
-                }
-                $hashtags = null;
-                try {
-                    $hashtags = $resource->getTVValue('activitypubHashtags');
-                } catch (\Throwable) {
-                    $hashtags = null;
+                // the config the tab widget reads: the resource, its stored
+                // ap_resource state (the legacy template variables until the
+                // 0.6.0 migration has run), the connector and the actions the
+                // post-activity viewer calls. Read only — the tab shows for
+                // excluded resources too, the checkbox is how exclusion is
+                // undone.
+                $audience = Service::AUDIENCE_PUBLIC;
+                $hashtags = '';
+                $exclude = false;
+                $settings = $service->getResourceData((int)$resource->get('id'));
+                if ($settings !== null) {
+                    $storedAudience = (string)$settings->get('audience');
+                    if (in_array($storedAudience, Service::AUDIENCES, true)) {
+                        $audience = $storedAudience;
+                    }
+                    $hashtags = implode(', ', ActivityBuilder::decodeTags((string)$settings->get('hashtags')));
+                    $exclude = (int)$settings->get('exclude') === 1;
+                } else {
+                    try {
+                        $storedAudience = (string)$resource->getTVValue(Service::TV_AUDIENCE);
+                        if (in_array($storedAudience, Service::AUDIENCES, true)) {
+                            $audience = $storedAudience;
+                        }
+                    } catch (\Throwable) {
+                    }
+                    try {
+                        $exclude = (bool)$resource->getTVValue(Service::TV_EXCLUDE);
+                    } catch (\Throwable) {
+                    }
+                    try {
+                        $rawTags = $resource->getTVValue(Service::TV_HASHTAGS);
+                        $hashtags = is_string($rawTags) ? $rawTags : '';
+                    } catch (\Throwable) {
+                    }
                 }
                 $modx->regClientStartupHTMLBlock('
                 <script type="text/javascript">
@@ -288,8 +347,9 @@ switch ($modx->event->name) {
                         activitypub.config = ' . $modx->toJSON([
                     'resource' => [
                         'id' => (int)$resource->get('id'),
-                        'audience' => in_array((string)$audience, Service::AUDIENCES, true) ? (string)$audience : Service::AUDIENCE_PUBLIC,
-                        'hashtags' => (string)$hashtags,
+                        'audience' => $audience,
+                        'hashtags' => $hashtags,
+                        'exclude' => $exclude,
                     ],
                     'connectorUrl' => $service->getOption('connectorUrl'),
                     'actions' => [
@@ -326,7 +386,8 @@ switch ($modx->event->name) {
                                 xtype: "activitypub-resource-tab",
                                 resource: activitypub.config.resource.id,
                                 audience: activitypub.config.resource.audience,
-                                hashtags: activitypub.config.resource.hashtags
+                                hashtags: activitypub.config.resource.hashtags,
+                                exclude: activitypub.config.resource.exclude
                             }]
                         })
                     }

@@ -16,6 +16,8 @@ use xPDO\xPDO;
  * @property boolean $public
  * @property string $summary
  * @property string $content
+ * @property string $inReplyTo
+ * @property string $contenthash
  * @property string $createdon
  *
  * @package MatDave\ActivityPub\Model

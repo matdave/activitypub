@@ -1,6 +1,13 @@
 <?php
 
+use MatDave\ActivityPub\Utils\RequestEnvironment;
+
 require dirname(__DIR__) . '/vendor/autoload.php';
+
+// modX::protect() html-encodes QUERY_STRING on every modX instantiation (the
+// manager boot, then the app's own modX), so Slim would build the request from
+// the mangled value. REQUEST_URI is untouched — restore from it first.
+RequestEnvironment::restoreQueryString();
 
 $dotenv = Dotenv\Dotenv::createImmutable(dirname(__DIR__));
 $dotenv->safeLoad();

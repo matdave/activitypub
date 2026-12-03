@@ -14,7 +14,8 @@
  *   context           the context key to read, empty for every context
  *   deliver           federate the created rows, off by default
  *   dry_run           report what would be created, write nothing
- *   include_excluded  ignore the activitypubExclude TV
+ *   include_excluded  ignore the per-resource opt-out (the ActivityPub tab
+ *                     of the resource)
  *   site_url          the base URL of the site, e.g. https://example.tld; the
  *                     override applies to this run only and is never written
  *                     to the database

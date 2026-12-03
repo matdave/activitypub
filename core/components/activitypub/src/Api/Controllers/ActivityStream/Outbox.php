@@ -76,9 +76,11 @@ class Outbox extends Restful
                 $activities[] = $activity;
             }
             // one grouped query for the counts of the whole page, one query for
-            // the row that published every post of the page
+            // the row that published every post of the page, one query for
+            // the ap_resource hashtags of the whole page
             $activityBuilder->primeCanonicalIds($activities);
             $activityBuilder->primeCounts($activities, $owner);
+            $activityBuilder->primeResourceTags($activities);
             foreach ($activities as $activity) {
                 $response['orderedItems'][] = $activityBuilder->buildActivity($activity, $owner);
             }
