@@ -312,16 +312,16 @@ class Backfill
         }
 
         try {
-            // the opt-out read migrates the pre-0.6.0 template variables of
-            // the resource when needed (never on a dry run)
-            if (!$includeExcluded && $this->isExcluded($resource, $dryRun)) {
+            // the per-resource opt-out of ap_resource: a missing row is the
+            // default state, not excluded
+            if (!$includeExcluded && $this->isExcluded($resource)) {
                 $summary['skipped_excluded']++;
                 return;
             }
 
             // the activitypub.templates filter always applies during a
             // backfill: publication is gated exactly like the plugin gates
-            // it, and include_excluded governs the TV only
+            // it, and include_excluded governs the opt-out only
             if (!$this->service->templateAllowed((int)$resource->get('template'))) {
                 $summary['skipped_template']++;
                 return;
@@ -442,22 +442,14 @@ class Backfill
     }
 
     /**
-     * The per-resource opt-out of ap_resource with the truthiness the
-     * publish plugin applies: an excluded resource is skipped. A resource
-     * with no row yet gets its pre-0.6.0 template variables migrated first
-     * (the lazy migration), except on a dry run, where the would-be values
-     * decide without writing anything.
+     * The per-resource opt-out of ap_resource: an excluded resource is
+     * skipped. A missing row is the default state: not excluded — there is
+     * no migration to fall back to.
      */
-    private function isExcluded(modResource $resource, bool $dryRun): bool
+    private function isExcluded(modResource $resource): bool
     {
-        $report = $this->service->migrateResourceTvs($resource, $dryRun);
-        if ($report['row'] !== null) {
-            return (int)$report['row']->get('exclude') === 1;
-        }
-        if ($report['status'] === 'would_migrate') {
-            return $report['exclude'] === true;
-        }
-        return false;
+        $row = $this->service->resourceSettings($resource);
+        return $row !== null && (int)$row->get('exclude') === 1;
     }
 
     /**

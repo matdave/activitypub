@@ -169,6 +169,11 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
     getMenu: function () {
         return [
             {
+                text: _('activitypub.remote.view_payload'),
+                handler: this.viewPayload
+            },
+            '-',
+            {
                 text: _('activitypub.remote.undo'),
                 handler: this.undoOutbound
             },
@@ -182,6 +187,24 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
                 handler: this.removeOutbounds
             }
         ];
+    },
+
+    viewPayload: function () {
+        var win = MODx.load({
+            xtype: 'activitypub-window-payload',
+            title: _('activitypub.remote.payload_title'),
+            note: _('activitypub.remote.payload_note'),
+            action: 'MatDave\\ActivityPub\\Processors\\Outbound\\GetPayload',
+            record: this.menu.record,
+            metaFields: [
+                {name: 'type', lexicon: 'activitypub.field.type'},
+                {name: 'object', lexicon: 'activitypub.field.object'},
+                {name: 'remoteactor', lexicon: 'activitypub.field.remoteactor'},
+                {name: 'createdon', lexicon: 'activitypub.field.createdon'}
+            ]
+        });
+        win.show();
+        return true;
     },
 
     undoOutbound: function () {

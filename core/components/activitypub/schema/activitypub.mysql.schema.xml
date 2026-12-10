@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <model package="MatDave\ActivityPub\Model\" baseClass="xPDO\Om\xPDOSimpleObject" platform="mysql" defaultEngine="InnoDB" version="3.0">
     <object class="User" extends="MODX\Revolution\modUser">
-        <composite alias="Actor" class="Actor" local="id" foreign="user" cardinality="one" owner="local" />
+        <composite alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="id" foreign="user" cardinality="one" owner="local" />
     </object>
     <object class="Actor" table="ap_actor">
         <field key="type" dbtype="varchar" precision="12" phptype="string" null="false" />
@@ -25,9 +25,9 @@
             <column key="username" length="" collation="A" null="false" />
         </index>
 
-        <aggregate alias="User" class="Actor" local="user" foreign="id" cardinality="one" owner="foreign" />
-        <composite alias="Activities" class="Activity" local="id" foreign="actor" cardinality="many" owner="local" />
-        <composite alias="Followers" class="Follower" local="id" foreign="actor" cardinality="many" owner="local" />
+        <aggregate alias="User" class="MatDave\ActivityPub\Model\Actor" local="user" foreign="id" cardinality="one" owner="foreign" />
+        <composite alias="Activities" class="MatDave\ActivityPub\Model\Activity" local="id" foreign="actor" cardinality="many" owner="local" />
+        <composite alias="Followers" class="MatDave\ActivityPub\Model\Follower" local="id" foreign="actor" cardinality="many" owner="local" />
     </object>
     <object class="Activity" table="ap_activity">
         <field key="action" dbtype="varchar" precision="15" phptype="string" null="false" />
@@ -59,7 +59,7 @@
         </index>
 
         <aggregate alias="Resource" class="MODX\Revolution\modResource" local="resource" foreign="id" cardinality="one" owner="foreign" />
-        <aggregate alias="Actor" class="Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
     </object>
     <object class="Follower" table="ap_follower">
         <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
@@ -80,7 +80,7 @@
             <column key="user" length="191" collation="A" null="false" />
         </index>
 
-        <aggregate alias="Actor" class="Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
     </object>
     <object class="Inbound" table="ap_inbound">
         <field key="actor" dbtype="text" phptype="string" null="false" default="" />
@@ -124,7 +124,7 @@
             <column key="object" length="191" collation="A" null="false" />
         </index>
 
-        <aggregate alias="Actor" class="Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
     </object>
     <object class="ResourceData" table="ap_resource">
         <field key="resource" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />

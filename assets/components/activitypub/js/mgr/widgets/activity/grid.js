@@ -95,6 +95,11 @@ Ext.extend(activitypub.grid.Activity, MODx.grid.Grid, {
     getMenu: function () {
         return [
             {
+                text: _('activitypub.activity.view_payload'),
+                handler: this.viewPayload
+            },
+            '-',
+            {
                 text: _('remove'),
                 handler: this.removeActivity
             },
@@ -103,6 +108,23 @@ Ext.extend(activitypub.grid.Activity, MODx.grid.Grid, {
                 handler: this.removeActivities
             }
         ];
+    },
+
+    viewPayload: function () {
+        var win = MODx.load({
+            xtype: 'activitypub-window-payload',
+            title: _('activitypub.activity.payload_title'),
+            note: _('activitypub.activity.payload_note'),
+            action: 'MatDave\\ActivityPub\\Processors\\Activity\\GetPayload',
+            record: this.menu.record,
+            metaFields: [
+                {name: 'action', lexicon: 'activitypub.field.type'},
+                {name: 'resource_pagetitle', lexicon: 'activitypub.field.pagetitle'},
+                {name: 'createdon', lexicon: 'activitypub.field.createdon'}
+            ]
+        });
+        win.show();
+        return true;
     },
 
     removeActivity: function () {

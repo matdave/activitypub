@@ -22,8 +22,8 @@ activitypub.combo.Audience = function (config) {
         hiddenName: 'activitypub_audience',
         hiddenId: 'activitypub-audience-hidden',
         fieldLabel: _('activitypub.resource.audience'),
-        // keep the labels in sync with the activitypubAudience TV's
-        // inputOptionValues (Public==public||Unlisted==unlisted||Followers==followers)
+        // keep the labels in sync with the audience levels of the
+        // ap_resource row (Public==public||Unlisted==unlisted||Followers==followers)
         store: new Ext.data.SimpleStore({
             fields: ['label', 'value'],
             data: [
@@ -57,7 +57,10 @@ activitypub.field.Hashtags = function (config) {
     Ext.applyIf(config, {
         name: 'activitypub_hashtags',
         fieldLabel: _('activitypub.resource.hashtags'),
-        emptyText: _('activitypub.resource.hashtags_desc'),
+        // no placeholder text here: Ext 3 renders the placeholder as the
+        // input's value, and the resource form serializes the raw form DOM —
+        // the hint would post as a value (the static desc paragraph in
+        // activitypub.panel.Resource carries it instead)
         selectOnFocus: false,
         preventRender: true,
         enableKeyEvents: true,
@@ -347,6 +350,10 @@ activitypub.panel.Resource = function (config) {
         }, {
             xtype: 'activitypub-combo-audience',
             audience: config.audience || 'public',
+        }, {
+            html: '<p>' + _('activitypub.resource.hashtags_desc') + '</p>',
+            cls: 'panel-desc ls-panel-desc',
+            preventRender: true,
         }, {
             xtype: 'activitypub-field-hashtags',
             hashtags: config.hashtags || '',

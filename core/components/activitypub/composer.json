@@ -4,6 +4,11 @@
             "MatDave\\ActivityPub\\": "src/"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "MatDave\\ActivityPub\\Tests\\": "tests/"
+        }
+    },
     "require": {
         "ext-json": "*",
         "guzzlehttp/guzzle": "^7.9",
@@ -18,7 +23,8 @@
         "vlucas/phpdotenv": "^5.6"
     },
     "require-dev": {
-        "modx/revolution": "^3.1"
+        "modx/revolution": "^3.1",
+        "phpunit/phpunit": "^10.5"
     },
     "config": {
         "process-timeout": 0,

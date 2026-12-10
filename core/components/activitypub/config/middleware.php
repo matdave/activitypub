@@ -20,7 +20,10 @@ return static function (App $app, array $settings) {
         $settings
     );
 
-    $errorMiddleware = $app->addErrorMiddleware(false, false, false);
+    // logErrors routes into the default ErrorHandler above, whose logger is
+    // the container's Monolog StreamHandler; logErrorDetails enriches only
+    // the log line, displayErrorDetails stays off (no trace in responses)
+    $errorMiddleware = $app->addErrorMiddleware(false, true, true);
     $errorMiddleware->setDefaultErrorHandler($errorHandler);
     $errorHandler->forceContentType('application/json');
 

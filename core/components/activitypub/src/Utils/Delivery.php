@@ -37,6 +37,9 @@ class Delivery
     private ?ActivityBuilder $builder = null;
     private ?Blocklist $blocklist = null;
 
+    /** signingCredentials() results, memoized per actor id (one request) */
+    private array $credentials = [];
+
     public function __construct(modX $modx, ?Client $client = null, array $config = [])
     {
         $this->modx = $modx;
@@ -106,20 +109,31 @@ class Delivery
     }
 
     /**
-     * Unsigned GET of a remote actor document, served from the MODX cache
-     * (TTL 300s) once fetched.
+     * Signed GET of a remote actor document (secure-mode remotes refuse
+     * unsigned fetches), served from the MODX cache (TTL 300s) once fetched.
+     * $signer is the local actor the HTTP signature is made with; without
+     * one (or without a usable key) the GET goes out unsigned, as before.
      */
-    public function fetchActor(string $url): ?array
+    public function fetchActor(string $url, ?Actor $signer = null): ?array
     {
         $cacheKey = 'actors/' . md5($url);
         $cached = $this->cacheGet($cacheKey);
         if (is_array($cached)) {
             return $cached;
         }
+        $request = new Request('GET', $url, [
+            'Accept' => 'application/activity+json',
+        ]);
+        $credentials = $this->signingCredentials($signer);
+        if ($credentials !== null) {
+            try {
+                $request = (new MessageSigner())->sign($request, $credentials['keyId'], $credentials['privateKey']);
+            } catch (Throwable $e) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: unable to sign the fetch of ' . $url . ', continuing unsigned: ' . $e->getMessage());
+            }
+        }
         try {
-            $response = $this->getClient()->request('GET', $url, [
-                'headers' => ['Accept' => 'application/activity+json'],
-            ]);
+            $response = $this->getClient()->send($request);
             if ($response->getStatusCode() !== 200) {
                 $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: fetch of remote actor ' . $url . ' returned status ' . $response->getStatusCode() . '.');
                 return null;
@@ -135,6 +149,40 @@ class Delivery
         }
         $this->cacheSet($cacheKey, $doc, self::ACTOR_CACHE_TTL);
         return $doc;
+    }
+
+    /**
+     * The credentials a remote GET is signed with: the given actor's key id
+     * and private PEM, exactly what the POST delivery signs with. Null when
+     * the actor carries none, with one warning per actor per instance — the
+     * GET then goes out unsigned, the behavior before the signature.
+     *
+     * @return array{keyId: string, privateKey: string}|null
+     */
+    public function signingCredentials(?Actor $actor): ?array
+    {
+        if ($actor === null) {
+            return null;
+        }
+        $memo = (string)$actor->get('id');
+        if (array_key_exists($memo, $this->credentials)) {
+            return $this->credentials[$memo];
+        }
+        try {
+            $actor->getPublicKey();
+        } catch (Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: unable to ensure the keypair for actor ' . $actor->get('username') . ', remote fetches stay unsigned: ' . $e->getMessage());
+            return $this->credentials[$memo] = null;
+        }
+        $privateKey = (string)$actor->get('privatekey');
+        if ($privateKey === '') {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: actor ' . $actor->get('username') . ' has no private key, remote fetches stay unsigned.');
+            return $this->credentials[$memo] = null;
+        }
+        return $this->credentials[$memo] = [
+            'keyId' => $this->ownerUri($actor) . '#main-key',
+            'privateKey' => $privateKey,
+        ];
     }
 
     /**
@@ -223,11 +271,11 @@ class Delivery
                         $blocked += $this->skipBlocked($followerUri);
                         continue;
                     }
-                    $this->collectInbox($this->fetchActor($followerUri), $inboxes);
+                    $this->collectInbox($this->fetchActor($followerUri, $actor), $inboxes);
                 }
                 continue;
             }
-            $this->collectInbox($this->fetchActor($audience), $inboxes);
+            $this->collectInbox($this->fetchActor($audience, $actor), $inboxes);
         }
         if ($blocked > 0) {
             $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub Delivery: ' . $blocked . ' blocked recipient(s) skipped for actor ' . $actor->get('username') . '.');

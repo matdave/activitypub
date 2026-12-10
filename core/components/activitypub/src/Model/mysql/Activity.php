@@ -193,7 +193,7 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
             ),
             'Actor' => 
             array (
-                'class' => 'Actor',
+                'class' => 'MatDave\\ActivityPub\\Model\\Actor',
                 'local' => 'actor',
                 'foreign' => 'id',
                 'cardinality' => 'one',

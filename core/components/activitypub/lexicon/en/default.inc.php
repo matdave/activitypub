@@ -88,6 +88,34 @@ $_lang['activitypub.remote_err_not_found'] = 'No stored Like or Boost of this po
 $_lang['activitypub.remote_err_undo_failed'] = 'The Undo was not delivered; the record is kept, nothing was retracted.';
 $_lang['activitypub.remote_err_save_failed'] = 'The activity was sent but could not be recorded locally; try again (it may be sent twice).';
 
+// the manager payload viewers ("View payload" in the grid menus): every
+// window renders the payload as encoded text only, never as HTML
+$_lang['activitypub.payload.title'] = 'Payload';
+$_lang['activitypub.payload.copy'] = 'Copy';
+$_lang['activitypub.payload.copied'] = 'Copied';
+$_lang['activitypub.payload.loading'] = 'Loading...';
+$_lang['activitypub.payload.err'] = 'The payload could not be loaded.';
+$_lang['activitypub.payload.not_json'] = 'The stored text is not valid JSON; showing it verbatim:';
+
+// the inbound payload viewer shows the raw stored activity as received
+$_lang['activitypub.inbound.view_payload'] = 'View payload';
+$_lang['activitypub.inbound.payload_title'] = 'Inbound payload - as received';
+$_lang['activitypub.inbound.payload_note'] = 'The raw activity document the remote server delivered to the inbox, stored as received.';
+$_lang['activitypub.inbound_err_payload_missing'] = 'The stored payload of this inbound activity is empty; nothing to show.';
+
+// the activity viewer rebuilds the document through the public API pipeline,
+// so it shows what the API serves now, never a historical snapshot
+$_lang['activitypub.activity.view_payload'] = 'View payload';
+$_lang['activitypub.activity.payload_title'] = 'Activity payload - as served now';
+$_lang['activitypub.activity.payload_note'] = 'Rebuilt from the current database state: what the public API serves now, not a historical snapshot.';
+$_lang['activitypub.activity_err_actor_missing'] = 'The actor of this activity no longer exists; the payload cannot be rebuilt.';
+
+// the outbound viewer shows the exact delivery bytes that were stored
+$_lang['activitypub.remote.view_payload'] = 'View payload';
+$_lang['activitypub.remote.payload_title'] = 'Outbound payload - as delivered';
+$_lang['activitypub.remote.payload_note'] = 'The exact delivery that was sent to the remote server.';
+$_lang['activitypub.remote_err_payload_missing'] = 'The stored payload of this outbound record is empty; nothing to show.';
+
 // remove confirmations, [[+name]] is the removed row's label
 $_lang['activitypub.actor_remove_confirm'] = 'Remove the actor [[+name]] and all of its followers and activities?';
 $_lang['activitypub.actor_remove_multiple_confirm'] = 'Remove the selected actors and all of their followers and activities?';

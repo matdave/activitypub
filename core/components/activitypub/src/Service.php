@@ -19,7 +19,7 @@ use Throwable;
 
 class Service extends BaseService
 {
-    public const VERSION = '0.6.1';
+    public const VERSION = '0.7.2';
 
     /** Fallback for the activitypub.base_path setting when it is unset or unusable */
     public const DEFAULT_BASE_PATH = '/activitypub';
@@ -31,11 +31,6 @@ class Service extends BaseService
 
     /** The audience levels audienceFor() and createActivityRow() accept */
     public const AUDIENCES = [self::AUDIENCE_PUBLIC, self::AUDIENCE_UNLISTED, self::AUDIENCE_FOLLOWERS];
-
-    /** The names of the template variables the pre-0.6.0 installs carried */
-    public const TV_EXCLUDE = 'activitypubExclude';
-    public const TV_AUDIENCE = 'activitypubAudience';
-    public const TV_HASHTAGS = 'activitypubHashtags';
 
     public const ATTRIBUTION_SITE = 'site';
     public const ATTRIBUTION_AUTHOR = 'author';
@@ -194,23 +189,22 @@ class Service extends BaseService
     }
 
     /**
-     * The per-resource settings of a resource: its ap_resource row, with the
-     * one-time lazy migration of the pre-0.6.0 template variables when the
-     * resource has no row yet. The read the publish plugin (tree events)
-     * and the backfill engine use.
+     * The per-resource settings of a resource: its ap_resource row, null
+     * when it has none. A missing row is the default state (not excluded,
+     * public, no hashtags) — there is no migration to fall back to. The
+     * read the publish plugin (tree events) and the backfill engine use.
      */
     public function resourceSettings(modResource $resource): ?ResourceData
     {
-        $report = $this->migrateResourceTvs($resource);
-        return $report['row'];
+        return $this->getResourceData((int)$resource->get('id'));
     }
 
     /**
      * Read-or-create the ap_resource row of a resource and apply the given
      * values — the save path of the resource tab. $audience must be a valid
      * level (or null to keep what the row carries), $hashtags the raw comma
-     * list the tab posted (sanitized here, same limits as the old TV),
-     * $exclude null keeps the stored checkbox.
+     * list the tab posted (sanitized here), $exclude null keeps the stored
+     * checkbox.
      *
      * The returned row carries the applied values even when the save
      * failed, so the tab the manager posted still drives the addressing of
@@ -224,7 +218,7 @@ class Service extends BaseService
         if (!$this->resourceTableReady()) {
             return null;
         }
-        $row = $this->migrateResourceTvs($resource)['row'] ?? null;
+        $row = $this->getResourceData((int)$resource->get('id'));
         if (!$row instanceof ResourceData) {
             $row = $this->newResourceData((int)$resource->get('id'));
         }
@@ -255,105 +249,6 @@ class Service extends BaseService
     }
 
     /**
-     * The one-time lazy migration of a resource's three template variables
-     * (activitypubExclude / activitypubAudience / activitypubHashtags) into
-     * an ap_resource row. The TV values are authoritative for this single
-     * pass; a resource whose TVs are all defaults gets no row. A resource
-     * that already has a row is left alone.
-     *
-     * The safety net of the bulk migration: whenever the 0.6.0 upgrade
-     * migration has not run for a resource yet, its first save (or backfill)
-     * carries the TV values over.
-     *
-     * @return array{status: string, row: ?ResourceData, had_tvs: bool, exclude: ?bool, audience: ?string, tags: ?string[]}
-     *         status: existing | migrated | clean | would_migrate | failed | not_ready
-     */
-    public function migrateResourceTvs(modResource $resource, bool $dryRun = false): array
-    {
-        $report = ['status' => 'not_ready', 'row' => null, 'had_tvs' => false, 'exclude' => null, 'audience' => null, 'tags' => null];
-        $resourceId = (int)$resource->get('id');
-        if ($resourceId <= 0 || !$this->resourceTableReady()) {
-            return $report;
-        }
-        $existing = $this->modx->getObject(ResourceData::class, ['resource' => $resourceId]);
-        if ($existing instanceof ResourceData) {
-            $report['status'] = 'existing';
-            $report['row'] = $existing;
-            return $report;
-        }
-        [$exclude, $audience, $tags, $hadError] = $this->readResourceTvs($resource);
-        if ($hadError) {
-            // a TV read that failed must not be read as a default: keep the
-            // template variables so the pass can retry on the next upgrade
-            $report['status'] = 'failed';
-            return $report;
-        }
-        $report['had_tvs'] = $exclude !== null || $audience !== null || $tags !== null;
-        $report['exclude'] = $exclude;
-        $report['audience'] = $audience;
-        $report['tags'] = $tags;
-        if (!$report['had_tvs']) {
-            $report['status'] = 'clean';
-            return $report;
-        }
-        if ($dryRun) {
-            $report['status'] = 'would_migrate';
-            return $report;
-        }
-        $row = $this->newResourceData($resourceId);
-        $row->set('exclude', $exclude ? 1 : 0);
-        $row->set('audience', $audience ?? self::AUDIENCE_PUBLIC);
-        $row->set('hashtags', json_encode($tags ?? []));
-        $row->set('createdon', time());
-        if (!$row->save()) {
-            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to save the migrated settings of resource ' . $resourceId . '.');
-            $report['status'] = 'failed';
-            return $report;
-        }
-        $report['status'] = 'migrated';
-        $report['row'] = $row;
-        return $report;
-    }
-
-    /**
-     * The bulk form of migrateResourceTvs(): carry the non-default template
-     * variable values of every resource into ap_resource rows. The 0.6.0
-     * upgrade migration runs this once, before the template variables are
-     * removed; the dry run reports what it would write.
-     *
-     * @return array{scanned:int, migrated:int, would_migrate:int, skipped:int, failed:int, dry_run:bool, errors:string[]}
-     */
-    public function migrateAllResourceTvs(bool $dryRun = false): array
-    {
-        $summary = ['scanned' => 0, 'migrated' => 0, 'would_migrate' => 0, 'skipped' => 0, 'failed' => 0, 'dry_run' => $dryRun, 'errors' => []];
-        if (!$this->resourceTableReady()) {
-            $summary['errors'][] = 'the ap_resource table does not exist yet';
-            return $summary;
-        }
-        foreach ($this->modx->getIterator(modResource::class) as $resource) {
-            $summary['scanned']++;
-            try {
-                $report = $this->migrateResourceTvs($resource, $dryRun);
-                $summary[match ($report['status']) {
-                    'migrated' => 'migrated',
-                    'would_migrate' => 'would_migrate',
-                    'failed' => 'failed',
-                    default => 'skipped',
-                }]++;
-                if ($report['status'] === 'failed') {
-                    $summary['errors'][] = 'resource ' . (int)$resource->get('id') . ': the template variables could not be migrated';
-                }
-            } catch (Throwable $e) {
-                $summary['failed']++;
-                if (count($summary['errors']) < 50) {
-                    $summary['errors'][] = 'resource ' . (int)$resource->get('id') . ': ' . $e->getMessage();
-                }
-            }
-        }
-        return $summary;
-    }
-
-    /**
      * A fresh ap_resource row for a resource, unsaved.
      */
     private function newResourceData(int $resourceId): ResourceData
@@ -365,48 +260,6 @@ class Service extends BaseService
         $row->set('hashtags', json_encode([]));
         $row->set('createdon', time());
         return $row;
-    }
-
-    /**
-     * The three template variable values of a resource for the migration
-     * pass: each null when the TV is missing or at its default. The
-     * hashtags come back sanitized (the TV stored the sanitized comma list,
-     * parsing it again is idempotent). $hadError is true when a read threw
-     * — a failed read is a migration failure, never a default.
-     *
-     * @return array{0:?bool,1:?string,2:string[]|null,3:bool}
-     */
-    private function readResourceTvs(modResource $resource): array
-    {
-        $exclude = null;
-        $audience = null;
-        $tags = null;
-        $hadError = false;
-        try {
-            if ((bool)$resource->getTVValue(self::TV_EXCLUDE)) {
-                $exclude = true;
-            }
-        } catch (Throwable) {
-            $hadError = true;
-        }
-        try {
-            $raw = (string)$resource->getTVValue(self::TV_AUDIENCE);
-            if (in_array($raw, self::AUDIENCES, true) && $raw !== self::AUDIENCE_PUBLIC) {
-                $audience = $raw;
-            }
-        } catch (Throwable) {
-            $hadError = true;
-        }
-        try {
-            $rawTags = $resource->getTVValue(self::TV_HASHTAGS);
-            $tags = ActivityBuilder::parseHashtags(is_string($rawTags) ? $rawTags : null);
-            if ($tags === []) {
-                $tags = null;
-            }
-        } catch (Throwable) {
-            $hadError = true;
-        }
-        return [$exclude, $audience, $tags, $hadError];
     }
 
     /**
@@ -455,7 +308,7 @@ class Service extends BaseService
         ];
 
         try {
-            $remote = $this->getDelivery()->fetchActor($followerUri);
+            $remote = $this->getDelivery()->fetchActor($followerUri, $actor);
         } catch (Throwable $e) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: unable to fetch the remote actor {$followerUri} for the manual approval: " . $e->getMessage());
             return ['ok' => false, 'status' => null, 'error' => 'fetch failed: ' . $e->getMessage()];
@@ -477,6 +330,91 @@ class Service extends BaseService
         }
         if (empty($result['ok'])) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: Accept for {$followerUri} was not accepted by {$inbox}: " . ($result['error'] ?? 'unknown error'));
+        }
+        return $result;
+    }
+
+    /**
+     * Federate an Undo(Follow) for a follower the manager unapproved: the
+     * remote must actually stop following (and drop its approval state), so
+     * the manager row change alone is not enough. The Follow is reconstructed
+     * exactly as in acceptFollower() — the original was never stored, and
+     * Mastodon matches on actor/object. Failures are logged and returned,
+     * never thrown, so the manager save keeps succeeding.
+     *
+     * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null]
+     */
+    public function undoFollower(Follower $follower, Actor $actor): array
+    {
+        return $this->notifyFollowerRemoval($follower, $actor, 'Undo');
+    }
+
+    /**
+     * Federate a Reject(Follow) for a still-pending follower the manager
+     * deleted: the remote clears its "follow requested" state instead of
+     * waiting on an Accept forever. Same reconstruction and failure
+     * tolerance as acceptFollower().
+     *
+     * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null]
+     */
+    public function rejectFollower(Follower $follower, Actor $actor): array
+    {
+        return $this->notifyFollowerRemoval($follower, $actor, 'Reject');
+    }
+
+    /**
+     * The shared delivery of undoFollower() and rejectFollower(): fetch the
+     * remote actor signed, resolve its current inbox, deliver the activity.
+     * The id continues the #accepts/followers family — the activity type
+     * pluralized over the follower the md5 hash pins. The embedded Follow
+     * carries no id, the same reconstruction the Accept path sends. Every
+     * failure warns and returns; the local row change must not depend on
+     * the remote.
+     *
+     * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null]
+     */
+    private function notifyFollowerRemoval(Follower $follower, Actor $actor, string $type): array
+    {
+        $followerUri = (string)$follower->get('user');
+        $owner = $this->ownerUri($actor);
+        $verb = $type === 'Undo' ? 'undos' : 'rejects';
+        $reason = $type === 'Undo' ? 'the unapproval' : 'the follow-request removal';
+        $activity = [
+            '@context' => ActivityBuilder::CONTEXT,
+            'id' => $owner . '#' . $verb . '/followers/' . md5($followerUri),
+            'type' => $type,
+            'actor' => $owner,
+            'object' => [
+                'type' => 'Follow',
+                'actor' => $followerUri,
+                'object' => $owner,
+            ],
+            'to' => [$followerUri],
+        ];
+
+        try {
+            $remote = $this->getDelivery()->fetchActor($followerUri, $actor);
+        } catch (Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: unable to fetch the remote actor {$followerUri} for {$reason}: " . $e->getMessage());
+            return ['ok' => false, 'status' => null, 'error' => 'fetch failed: ' . $e->getMessage()];
+        }
+        if ($remote === null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: remote actor {$followerUri} could not be fetched for {$reason}, {$type} not sent.");
+            return ['ok' => false, 'status' => null, 'error' => 'remote actor unfetchable'];
+        }
+        $inbox = $remote['inbox'] ?? null;
+        if (!is_string($inbox) || $inbox === '') {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: remote actor {$followerUri} exposes no inbox, {$type} not sent.");
+            return ['ok' => false, 'status' => null, 'error' => 'remote actor exposes no inbox'];
+        }
+        try {
+            $result = $this->getDelivery()->deliverToInbox($inbox, $activity, $actor);
+        } catch (Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: unable to send the {$type} to {$inbox}: " . $e->getMessage());
+            return ['ok' => false, 'status' => null, 'error' => $e->getMessage()];
+        }
+        if (empty($result['ok'])) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: {$type} for {$followerUri} was not accepted by {$inbox}: " . ($result['error'] ?? 'unknown error'));
         }
         return $result;
     }
@@ -685,7 +623,7 @@ class Service extends BaseService
     {
         try {
             if (!$fanout) {
-                $inbox = $this->outboundInbox($remoteActorUri);
+                $inbox = $this->outboundInbox($remoteActorUri, $actor);
                 if ($inbox === '') {
                     return ['ok' => false, 'status' => null, 'error' => 'remote_unreachable'];
                 }
@@ -715,10 +653,11 @@ class Service extends BaseService
     /**
      * The inbox of a remote actor document: sharedInbox wins, personal
      * inbox otherwise — the same resolution the delivery uses for followers.
+     * The fetch is signed with $signer's local key.
      */
-    private function outboundInbox(string $remoteActorUri): string
+    private function outboundInbox(string $remoteActorUri, ?Actor $signer = null): string
     {
-        $remote = $this->getDelivery()->fetchActor($remoteActorUri);
+        $remote = $this->getDelivery()->fetchActor($remoteActorUri, $signer);
         if ($remote === null) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: remote actor {$remoteActorUri} could not be fetched for the outbound delivery.");
             return '';

@@ -39,12 +39,16 @@ class UpdateFromGrid extends UpdateProcessor
 
     public function afterSave(): bool
     {
-        // only a falsy -> truthy transition federates; re-approving an approved
-        // row or unapproving sends nothing. On actors with
+        // the 0 -> 1 transition federates the Accept; on actors with
         // manuallyApprovesFollowers = 1 this approval is the only path to
-        // approved = 1, so the Accept must go out here.
+        // approved = 1, so the Accept must go out here. Unapproving (1 -> 0)
+        // federates an Undo so the remote actually stops following — a row
+        // that reached approved = 1 had an Accept sent (or arrived before the
+        // manual gate auto-accepted), either way the remote must be told.
         if ($this->priorApproved === 0 && (int)$this->object->get('approved') === 1) {
             $this->sendAccept();
+        } elseif ($this->priorApproved === 1 && (int)$this->object->get('approved') === 0) {
+            $this->sendUndo();
         }
         return parent::afterSave();
     }
@@ -69,6 +73,24 @@ class UpdateFromGrid extends UpdateProcessor
             $service->acceptFollower($this->object, $actor);
         } catch (\Throwable $e) {
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to send the Accept for follower ' . $this->object->get('user') . ': ' . $e->getMessage());
+        }
+    }
+
+    private function sendUndo(): void
+    {
+        try {
+            $service = $this->modx->services->get('activitypub');
+            if (!$service instanceof Service) {
+                return;
+            }
+            $actor = $this->modx->getObject(Actor::class, ['id' => (int)$this->object->get('actor')]);
+            if (!$actor instanceof Actor) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: follower ' . $this->object->get('user') . ' references a missing actor, Undo not sent.');
+                return;
+            }
+            $service->undoFollower($this->object, $actor);
+        } catch (\Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to send the Undo for follower ' . $this->object->get('user') . ': ' . $e->getMessage());
         }
     }
 }

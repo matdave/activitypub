@@ -20,10 +20,11 @@ class Outbox extends Restful
         $defaultParams = [
             'page' => 0,
         ];
-        $paramsCast = [
-            'page' => 'int'
-        ];
-        $params = $this->getParams($request, $defaultParams, $paramsCast, []);
+        // the page is cast here, not by Type::int: a Misskey-style pager asks
+        // ?page=true, which intval reads as 0 (the root), so the literal true
+        // promotes to the first page
+        $params = $this->getParams($request, $defaultParams, [], []);
+        $page = $this->castPage($params['page']);
         $basePath = rtrim($this->modx->config['site_url'], '/');
         $apiPath = $basePath . $this->config->get('base_path_manage', '/activitypub');
 
@@ -35,6 +36,10 @@ class Outbox extends Restful
         }
         $owner = $apiPath . '/users/' . $actor->get('username');
         $activityBuilder = new ActivityBuilder($this->modx);
+        // one fetch of every public activity row of the actor, because a
+        // post is retired by its newest row, which no COUNT can express:
+        // the table only grows on publish, edit and delete, so a blog keeps
+        // it small and the filter runs in PHP
         $c = $this->modx->newQuery(Activity::class);
         $c->where([
             'actor' => $actor->id,
@@ -45,8 +50,9 @@ class Outbox extends Restful
                 ActivityBuilder::ACTION_DELETE
             ]
         ]);
-        $total = $this->modx->getCount(Activity::class, $c);
-        if ($params['page'] > 0) {
+        $posts = $this->visiblePosts($this->modx->getIterator(Activity::class, $c));
+        $total = count($posts);
+        if ($page > 0) {
             $limit = 10;
             $response = [
                 "@context" => [
@@ -57,27 +63,22 @@ class Outbox extends Restful
                         "sensitive" => "as:sensitive",
                     ]
                 ],
-                "id" => $owner . "/outbox?page=" . $params['page'],
+                "id" => $owner . "/outbox?page=" . $page,
                 "type" => "OrderedCollectionPage",
                 "totalItems" => $total,
                 "partOf" => $owner . "/outbox",
             ];
-            if ($total > ($limit * $params['page'])) {
-                $response['next'] = $owner . "/outbox?page=" . ($params['page'] + 1);
+            if ($total > ($limit * $page)) {
+                $response['next'] = $owner . "/outbox?page=" . ($page + 1);
             }
-            if ($params['page'] > 1) {
-                $response['prev'] = $owner . "/outbox?page=" . ($params['page'] - 1);
+            if ($page > 1) {
+                $response['prev'] = $owner . "/outbox?page=" . ($page - 1);
             }
             $response['orderedItems'] = [];
-            $c->sortby('createdon', 'DESC');
-            $c->limit($limit, $limit * ($params['page'] - 1));
-            $activities = [];
-            foreach ($this->modx->getIterator(Activity::class, $c) as $activity) {
-                $activities[] = $activity;
-            }
             // one grouped query for the counts of the whole page, one query for
             // the row that published every post of the page, one query for
             // the ap_resource hashtags of the whole page
+            $activities = array_slice($posts, $limit * ($page - 1), $limit);
             $activityBuilder->primeCanonicalIds($activities);
             $activityBuilder->primeCounts($activities, $owner);
             $activityBuilder->primeResourceTags($activities);
@@ -95,5 +96,59 @@ class Outbox extends Restful
         }
 
         return $this->respondWithItem($request, $response);
+    }
+
+    /**
+     * The page number of the raw page parameter: the literal true is the
+     * first page (the Misskey pager form), every other value casts exactly
+     * as Type::int cast it before.
+     */
+    private function castPage(mixed $value): int
+    {
+        if (is_string($value) && strtolower(trim($value)) === 'true') {
+            return 1;
+        }
+        return intval($value);
+    }
+
+    /**
+     * The Create activities of the currently visible posts, newest first:
+     * one per resource whose newest row is not a tombstone. Rows append
+     * chronologically, so the id decides what is newest — an edit keeps the
+     * post listed by its Create row, a Delete retracts it entirely, and a
+     * later Create republishes it once. Update and Delete rows never appear
+     * as items, so paging stays consistent with totalItems.
+     *
+     * @param iterable<Activity> $activities every candidate row, in any order
+     * @return Activity[] the representative Create rows, createdon DESC
+     */
+    private function visiblePosts(iterable $activities): array
+    {
+        $newest = [];   // resource => [id, action] of the newest row seen
+        $creates = [];  // resource => [id, row] of the newest Create row seen
+        foreach ($activities as $activity) {
+            $resource = (int)$activity->get('resource');
+            $id = (int)$activity->get('id');
+            $action = (string)$activity->get('action');
+            if (!isset($newest[$resource]) || $id > $newest[$resource]['id']) {
+                $newest[$resource] = ['id' => $id, 'action' => $action];
+            }
+            if ($action === ActivityBuilder::ACTION_CREATE &&
+                (!isset($creates[$resource]) || $id > $creates[$resource]['id'])
+            ) {
+                $creates[$resource] = ['id' => $id, 'row' => $activity];
+            }
+        }
+        $posts = [];
+        foreach ($newest as $resource => $newestRow) {
+            if ($newestRow['action'] === ActivityBuilder::ACTION_DELETE || !isset($creates[$resource])) {
+                continue;
+            }
+            $posts[] = $creates[$resource]['row'];
+        }
+        usort($posts, fn(Activity $a, Activity $b) =>
+            ((int)$b->get('createdon') <=> (int)$a->get('createdon'))
+            ?: ((int)$b->get('id') <=> (int)$a->get('id')));
+        return $posts;
     }
 }

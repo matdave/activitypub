@@ -165,7 +165,7 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
         array (
             'Activities' => 
             array (
-                'class' => 'Activity',
+                'class' => 'MatDave\\ActivityPub\\Model\\Activity',
                 'local' => 'id',
                 'foreign' => 'actor',
                 'cardinality' => 'many',
@@ -173,7 +173,7 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
             ),
             'Followers' => 
             array (
-                'class' => 'Follower',
+                'class' => 'MatDave\\ActivityPub\\Model\\Follower',
                 'local' => 'id',
                 'foreign' => 'actor',
                 'cardinality' => 'many',
@@ -184,7 +184,7 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
         array (
             'User' => 
             array (
-                'class' => 'Actor',
+                'class' => 'MatDave\\ActivityPub\\Model\\Actor',
                 'local' => 'user',
                 'foreign' => 'id',
                 'cardinality' => 'one',

@@ -12,7 +12,7 @@ use xPDO\xPDO;
  * Turns @user@domain handles and #tags in the rendered HTML of a post into
  * ActivityStreams Mention/Hashtag tags, linked text and cc addressing.
  *
- * Matching heuristics (all proven in tests/ap_phase6b_test.php):
+ * Matching heuristics (all proven in tests/Unit/Api/MentionsTest.php):
  * - A handle is @username@domain (remote, resolved through WebFinger) or a
  *   bare @username (local, resolved from the ap_actor table). The local part
  *   follows the typical handle rules [A-Za-z0-9_]+; unicode local parts are

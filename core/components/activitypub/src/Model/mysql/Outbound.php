@@ -123,7 +123,7 @@ class Outbound extends \MatDave\ActivityPub\Model\Outbound
         array (
             'Actor' => 
             array (
-                'class' => 'Actor',
+                'class' => 'MatDave\\ActivityPub\\Model\\Actor',
                 'local' => 'actor',
                 'foreign' => 'id',
                 'cardinality' => 'one',

@@ -24,7 +24,7 @@ class User extends \MatDave\ActivityPub\Model\User
         array (
             'Actor' => 
             array (
-                'class' => 'Actor',
+                'class' => 'MatDave\\ActivityPub\\Model\\Actor',
                 'local' => 'id',
                 'foreign' => 'user',
                 'cardinality' => 'one',

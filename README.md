@@ -60,15 +60,17 @@ More hand tests: [`docs/federation.md#hand-tests`](docs/federation.md#hand-tests
 | [`docs/federation.md`](docs/federation.md) | Endpoint map, JSON shapes, signatures, delivery, inbox matrix |
 | [`docs/consuming.md`](docs/consuming.md) | Inbound handling, collections, mentions, moderation stance |
 | [`docs/manager.md`](docs/manager.md) | The five manager tabs and the known UI warts |
-| [`docs/development.md`](docs/development.md) | Repo layout, harnesses, GPM build, naming convention, contributing |
+| [`docs/development.md`](docs/development.md) | Repo layout, test suite, GPM build, naming convention, contributing |
 | [`docs/roadmap.md`](docs/roadmap.md) | Not-yet list and known technical debt |
 
 ## Developer quick reference
 
-Run the self-contained check harnesses (no database, no MODX install, no network):
+Run the PHPUnit suite (no database, no MODX install, no network):
 
 ```sh
-php core/components/activitypub/tests/ap_phase4b_test.php
+cd core/components/activitypub
+vendor/bin/phpunit                      # Unit + Conformance suites
+vendor/bin/phpunit --testsuite Unit     # the Unit suite only
 ```
 
 Backfill resources published before the extra was installed — the `activitypubBackfill` snippet (cron-friendly, dry run by default):
@@ -90,7 +92,7 @@ php core/components/activitypub/cli/backfill.php --site-url=https://example.com 
 
 Full flags, cursors and the `--repair-cc` pass: [`docs/backfill.md`](docs/backfill.md).
 
-Element names are camelCase and **never** carry a colon (`activitypubBackfill`, not `activitypub:backfill`) — MODX truncates an element call at the first `:`, so a colon-named element is unreachable. The convention is enforced by `core/components/activitypub/tests/ap_element_naming_test.php`. Details: [`docs/development.md#element-naming-convention`](docs/development.md#element-naming-convention).
+Element names are camelCase and **never** carry a colon (`activitypubBackfill`, not `activitypub:backfill`) — MODX truncates an element call at the first `:`, so a colon-named element is unreachable. The convention is enforced by the suite's `Conformance/GpmYamlElementsTest`. Details: [`docs/development.md#element-naming-convention`](docs/development.md#element-naming-convention).
 
 ## Building the documentation site
 

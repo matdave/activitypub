@@ -70,6 +70,7 @@ class Inbox extends Restful
             if (!empty($params['alias'])) {
                 $object = $params['alias'];
             } else {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: inbox request carries no object and the route has no alias (possibly an unreadable body), rejecting.');
                 throw RestfulException::badRequest(['error' => 'Object not found']);
             }
         }
@@ -84,13 +85,19 @@ class Inbox extends Restful
         $verifier = new MessageVerifier($this->modx);
         $keyId = $verifier->getKeyId($request);
         if ($keyId === '') {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: inbox rejecting a request without a usable Signature header (no keyId), actor: ' . ($activityActorUri ?? 'unknown') . '.');
             return $this->errorResponse($request, RestfulException::unauthorized(['error' => 'Signature missing', 'success' => false]));
         }
-        $key = $verifier->fetchKey($this->requestFactory, $this->client, $keyId);
+        // the fetch of the remote key goes out signed with a local actor's
+        // key — secure-mode remotes refuse unsigned fetches
+        $credentials = $this->getDelivery()->signingCredentials($this->signingActor($request));
+        $key = $verifier->fetchKey($this->requestFactory, $this->client, $keyId, $credentials);
         if ($key === null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: inbox rejecting a request whose public key could not be fetched (cause in the preceding fetch error), keyId: ' . $keyId . ', actor: ' . ($activityActorUri ?? 'unknown') . '.');
             return $this->errorResponse($request, RestfulException::unauthorized(['error' => 'Public key not found', 'success' => false]));
         }
         if (!$verifier->verify($request, $key['pem'])) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: inbox rejecting a request that failed signature verification (date, digest or signature), keyId: ' . $keyId . ', actor: ' . ($activityActorUri ?? 'unknown') . '.');
             return $this->errorResponse($request, RestfulException::unauthorized(['error' => 'Signature verification failed', 'success' => false]));
         }
         // the signing key must belong to the acting actor, not just to anyone with a key
@@ -353,8 +360,11 @@ class Inbox extends Restful
     }
 
     /**
-     * Store the follower and reply with a signed Accept. Runs only after
-     * post() verified the request signature.
+     * Store the follower and reply with a signed Accept, unless the local
+     * actor approves followers manually: then the row is stored pending
+     * (approved = 0), nothing is delivered yet and the Accept goes out when
+     * the manager approves the row in the grid. Runs only after post()
+     * verified the request signature.
      *
      * @param string|array $actor the Follow actor, a URI string or object with id
      * @param string|array $object the Follow object, the local actor URI or an embedded object
@@ -381,7 +391,7 @@ class Inbox extends Restful
             return false;
         }
 
-        $remote = $this->getDelivery()->fetchActor($followerUri);
+        $remote = $this->getDelivery()->fetchActor($followerUri, $nodeActor);
         if ($remote === null) {
             return false;
         }
@@ -391,17 +401,26 @@ class Inbox extends Restful
             return false;
         }
 
+        // read once: the approved column below and the Accept gate must agree
+        $manualApproval = (bool)$nodeActor->get('manuallyApprovesFollowers');
         $follower = $this->modx->getObject(Follower::class, ['actor' => $nodeActor->get('id'), 'user' => $followerUri]);
         if (!$follower) {
             $follower = $this->modx->newObject(Follower::class);
             $follower->set('actor', $nodeActor->get('id'));
             $follower->set('user', $followerUri);
-            $follower->set('approved', (int)!$nodeActor->get('manuallyApprovesFollowers'));
+            $follower->set('approved', (int)!$manualApproval);
             $follower->set('createdon', time());
             if (!$follower->save()) {
                 $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to store the follow of ' . $followerUri . ' on ' . $username . '.');
                 return false;
             }
+        }
+
+        // with manual approval the Accept is deferred: it goes out when the
+        // manager approves the row (Follower\UpdateFromGrid, on the 0 -> 1
+        // transition), not as a reaction to the Follow itself
+        if ($manualApproval) {
+            return true;
         }
 
         $owner = $this->ownerUri($nodeActor);
@@ -705,6 +724,25 @@ class Inbox extends Restful
     private function ownerUri(Actor $actor): string
     {
         return Service::ownerUriFor($this->modx, (string)$actor->get('username'));
+    }
+
+    /**
+     * The local actor whose key signs this inbox's outgoing fetches: the
+     * receiving actor of the route when it resolves, else the site actor —
+     * a remote in authorized-fetch mode verifies these GETs against the key
+     * our actor document advertises.
+     */
+    private function signingActor(ServerRequestInterface $request): ?Actor
+    {
+        $username = $request->getAttribute('alias');
+        if (is_string($username) && $username !== '') {
+            $actor = $this->modx->getObject(Actor::class, ['username' => $username]);
+            if ($actor) {
+                return $actor;
+            }
+        }
+        $service = $this->modx->services->get('activitypub');
+        return $service instanceof Service ? $service->ensureSiteActor() : null;
     }
 
     private function getResolver(): TargetResolver

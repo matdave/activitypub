@@ -27,6 +27,7 @@ class Home extends Base
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/inbound/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/activity/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/remote/grid.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/payload/window.js');
 
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/home/panel.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/sections/home.js');

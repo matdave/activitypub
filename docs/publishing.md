@@ -38,7 +38,7 @@ Ownership follows the resource **creator** (`createdby`), not the last editor.
 
 ## The opt-out
 
-A resource opts out of federation through the **Exclude from ActivityPub checkbox on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form)** — stored in the resource's `ap_resource` row since 0.6.0 (before that, the `activitypubExclude` TV; the upgrade migrates the values, see [Installation → Upgrading](./installation.md#upgrading)).
+A resource opts out of federation through the **Exclude from ActivityPub checkbox on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form)** — stored in the resource's `ap_resource` row since 0.6.0.
 
 An excluded resource records no activity rows: no `Create`, no `Update`, and no retraction either — an unpublish of an excluded resource sends no `Delete`. Exclusion is reversible from the tab: the tab shows for excluded resources (with an "excluded" banner) and unchecking the box re-includes the resource; the next save federates its `Create` again.
 
@@ -49,7 +49,7 @@ The `activitypub.templates` setting filters publication by resource template (th
 On a document event the plugin walks these gates in order:
 
 1. the resource is a `modResource`,
-2. **the tab state** — what the tab posted (audience, hashtags, exclude) is persisted to the resource's `ap_resource` row; a tree event (no tab POST) reads the stored row, lazily migrating the pre-0.6.0 template variables when needed,
+2. **the tab state** — what the tab posted (audience, hashtags, exclude) is persisted to the resource's `ap_resource` row; a tree event (no tab POST) reads the stored row, a missing row being the default state,
 3. the exclude gate — an excluded resource skips silently (a missing row means not excluded),
 4. `tablesReady()` — before the package install has created the tables, everything skips quietly,
 5. **the template filter** — a live resource whose template is filtered out skips silently (no row, no log line),

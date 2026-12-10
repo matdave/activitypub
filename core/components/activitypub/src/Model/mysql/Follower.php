@@ -118,7 +118,7 @@ class Follower extends \MatDave\ActivityPub\Model\Follower
         array (
             'Actor' => 
             array (
-                'class' => 'Actor',
+                'class' => 'MatDave\\ActivityPub\\Model\\Actor',
                 'local' => 'actor',
                 'foreign' => 'id',
                 'cardinality' => 'one',

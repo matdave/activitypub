@@ -129,6 +129,11 @@ Ext.extend(activitypub.grid.Inbound, MODx.grid.Grid, {
     getMenu: function () {
         return [
             {
+                text: _('activitypub.inbound.view_payload'),
+                handler: this.viewPayload
+            },
+            '-',
+            {
                 text: _('remove'),
                 handler: this.removeInbound
             },
@@ -137,6 +142,23 @@ Ext.extend(activitypub.grid.Inbound, MODx.grid.Grid, {
                 handler: this.removeInbounds
             }
         ];
+    },
+
+    viewPayload: function () {
+        var win = MODx.load({
+            xtype: 'activitypub-window-payload',
+            title: _('activitypub.inbound.payload_title'),
+            note: _('activitypub.inbound.payload_note'),
+            action: 'MatDave\\ActivityPub\\Processors\\Inbound\\GetPayload',
+            record: this.menu.record,
+            metaFields: [
+                {name: 'actor', lexicon: 'activitypub.field.actor'},
+                {name: 'type', lexicon: 'activitypub.field.type'},
+                {name: 'createdon', lexicon: 'activitypub.field.createdon'}
+            ]
+        });
+        win.show();
+        return true;
     },
 
     removeInbound: function () {

@@ -1,0 +1,280 @@
+<?php
+
+namespace MatDave\ActivityPub\Tests\Support;
+
+use MatDave\ActivityPub\Model\Activity;
+use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Model\Follower;
+use MatDave\ActivityPub\Model\Inbound;
+use MatDave\ActivityPub\Model\Outbound;
+use MatDave\ActivityPub\Model\ResourceData;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeCountQuery;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeLexicon;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeManagerLog;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeOutbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakePdo;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeResourceData;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeServices;
+use MODX\Revolution\Error\modError;
+use MODX\Revolution\modManagerLog;
+use MODX\Revolution\modResource;
+use MODX\Revolution\modUser;
+use MODX\Revolution\modX;
+
+/**
+ * The shared modX double of the PHPUnit suite: the model rows live in
+ * public arrays, the object/criteria dispatch is defined once here, and the
+ * divergences between the harness families are parameters, not forks.
+ *
+ * Parameters:
+ * - $config            the option map getOption() answers from (the site_url,
+ *                      the activitypub.* settings);
+ * - $existingTables    the table names FakePdo reports existing — flip to []
+ *                      to replay the pre-install window;
+ * - $decorateRow       a hook to decorate every newObject()-created row (the
+ *                      save-failure seam);
+ * - $fakeFactories     class-name factories for model classes the base map
+ *                      does not cover (a later wave's modUserProfile etc.);
+ *                      entries are callables(array $fields): object, matched
+ *                      by exact name first, then by is_a().
+ *
+ * Semantics fixed in one place:
+ * - getObject/getIterator match rows by loose (==) field comparison over the
+ *   criteria map, scalar criteria match the primary key, null matches nothing;
+ * - the user store holds plain row arrays: countable, but never returned from
+ *   getObject/getIterator (the harnesses only count users);
+ * - getTableName() quotes through the backtick shape the real xPDO driver
+ *   produces, so Service::tableExists() probes the same SQL.
+ */
+class FakeModx extends modX
+{
+    /** model class => row store property */
+    protected const STORES = [
+        Actor::class => 'actors',
+        Activity::class => 'activities',
+        Follower::class => 'followers',
+        Inbound::class => 'inbounds',
+        Outbound::class => 'outbounds',
+        ResourceData::class => 'resourceData',
+        modManagerLog::class => 'managerLogs',
+    ];
+
+    /** model class => xPDO table name (as getTableName reports it) */
+    protected const TABLES = [
+        Actor::class => 'ap_actor',
+        Activity::class => 'ap_activity',
+        Follower::class => 'ap_follower',
+        Inbound::class => 'ap_inbound',
+        Outbound::class => 'ap_outbound',
+        ResourceData::class => 'ap_resource',
+    ];
+
+    public array $actors = [];
+    public array $activities = [];
+    public array $followers = [];
+    public array $inbounds = [];
+    public array $outbounds = [];
+    public array $resourceData = [];
+    /** plain user rows (arrays); countable, never fetchable */
+    public array $users = [];
+    public array $resources = [];
+    /** @var array<array{int,string}> every log call as [level, message] */
+    public array $logs = [];
+
+    /** The tables the fake PDO answers FROM for — [] replays pre-install. */
+    public array $existingTables = [
+        'modx_ap_actor',
+        'modx_ap_activity',
+        'modx_ap_follower',
+        'modx_ap_inbound',
+        'modx_ap_outbound',
+        'modx_ap_resource',
+    ];
+
+    /** Created lazily on the first connect(), like the real modX. @var FakePdo|null */
+    public $pdo = null;
+
+    /** Optional hook: decorate every newObject()-created row (test seams). */
+    public ?\Closure $decorateRow = null;
+
+    /** Per-test extension point: class => callable(array $fields): object. */
+    public array $fakeFactories = [];
+
+    /** The manager action logs the real processors write on every save. */
+    public array $managerLogs = [];
+
+    public function __construct(array $config = [])
+    {
+        $this->event = new \stdClass();
+        $this->event->name = '';
+        $this->services = new FakeServices();
+        $this->lexicon = new FakeLexicon();
+        $this->error = new modError($this);
+        $this->config = $config;
+    }
+
+    public function log($level, $msg, $target = '', $def = '', $file = '', $line = '')
+    {
+        $this->logs[] = [$level, $msg];
+    }
+
+    /** The logged messages only, for needle counts. */
+    public function messages(): array
+    {
+        return array_column($this->logs, 1);
+    }
+
+    /** The log pairs of one level, for WARN/ERROR assertions. */
+    public function logsAt(int $level): array
+    {
+        return array_values(array_filter($this->logs, fn($l) => $l[0] === $level));
+    }
+
+    /** How many log calls of one level carry a needle (all levels when ''). */
+    public function logCount(int $level, string $needle = ''): int
+    {
+        return count(array_filter(
+            $this->logs,
+            fn($l) => $l[0] === $level && ($needle === '' || str_contains((string)$l[1], $needle)),
+        ));
+    }
+
+    public function getOption($key, $options = null, $default = null, $skipEmpty = false)
+    {
+        if ($options !== null && array_key_exists($key, $options)) {
+            return $options[$key];
+        }
+        return $this->config[$key] ?? $default;
+    }
+
+    public function connect($driverOptions = [], array $options = [])
+    {
+        $this->pdo ??= new FakePdo($this);
+        return true;
+    }
+
+    public function getTableName($className, $includeDb = false)
+    {
+        $table = self::tableOf((string)$className);
+        return $table === null ? null : '`modx_' . $table . '`';
+    }
+
+    public static function tableOf(string $className): ?string
+    {
+        foreach (self::TABLES as $class => $table) {
+            if (is_a($className, $class, true)) {
+                return $table;
+            }
+        }
+        return null;
+    }
+
+    public function getCount($className, $criteria = null)
+    {
+        return count(array_filter($this->rowsFor((string)$className), fn($row) => $this->matchesCriteria($row, $criteria)));
+    }
+
+    public function getObject($className, $criteria = null, $cacheFlag = true)
+    {
+        foreach ($this->rowsFor((string)$className) as $row) {
+            if (is_object($row) && $this->matchesCriteria($row, $criteria)) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    public function getIterator($className, $criteria = null, $cacheFlag = true)
+    {
+        $matched = [];
+        foreach ($this->rowsFor((string)$className) as $row) {
+            if (is_object($row) && $this->matchesCriteria($row, $criteria)) {
+                $matched[] = $row;
+            }
+        }
+        return new \ArrayIterator($matched);
+    }
+
+    public function newObject($className, $fields = [])
+    {
+        $row = $this->fakeFor((string)$className, (array)$fields);
+        if ($this->decorateRow) {
+            ($this->decorateRow)($row, (string)$className, (array)$fields);
+        }
+        return $row;
+    }
+
+    public function newQuery($className, $criteria = null, $cacheFlag = true)
+    {
+        return new FakeCountQuery();
+    }
+
+    public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = [])
+    {
+        return rtrim((string)($this->config['site_url'] ?? ''), '/') . '/r' . $id;
+    }
+
+    /** The rows of one model class: objects from its store, arrays for users. */
+    public function rowsFor(string $className): array
+    {
+        foreach (self::STORES as $class => $store) {
+            if (is_a($className, $class, true)) {
+                return $this->{$store};
+            }
+        }
+        if (is_a($className, modUser::class, true)) {
+            return $this->users;
+        }
+        if (is_a($className, modResource::class, true)) {
+            return $this->resources;
+        }
+        return [];
+    }
+
+    /** Build the fake row of a model class: the base map, then the hooks. */
+    protected function fakeFor(string $className, array $fields = []): ?object
+    {
+        foreach ($this->fakeFactories as $class => $factory) {
+            if ($class === $className || is_a($className, $class, true)) {
+                return $factory($fields);
+            }
+        }
+        $row = match (true) {
+            is_a($className, Actor::class, true) => new FakeActor($fields),
+            is_a($className, Activity::class, true) => new FakeActivity($fields),
+            is_a($className, Follower::class, true) => new FakeFollower($fields),
+            is_a($className, Inbound::class, true) => new FakeInbound($fields),
+            is_a($className, Outbound::class, true) => new FakeOutbound($fields),
+            is_a($className, ResourceData::class, true) => new FakeResourceData($fields),
+            is_a($className, modManagerLog::class, true) => new FakeManagerLog($fields),
+            default => null,
+        };
+        if ($row) {
+            $row->modx = $this;
+        }
+        return $row;
+    }
+
+    /** The ONE criteria matcher: loose field comparison, scalar => primary key. */
+    protected function matchesCriteria(mixed $row, mixed $criteria): bool
+    {
+        if (!is_array($criteria)) {
+            return $criteria !== null && $this->fieldOf($row, 'id') == $criteria;
+        }
+        foreach ($criteria as $key => $value) {
+            if ($this->fieldOf($row, (string)$key) != $value) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    protected function fieldOf(mixed $row, string $key): mixed
+    {
+        return is_object($row) ? $row->get($key) : ($row[$key] ?? null);
+    }
+}

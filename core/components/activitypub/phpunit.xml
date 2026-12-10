@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         colors="true"
+         cacheDirectory=".phpunit.cache"
+         defaultTestSuite="Unit">
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <!-- the artifact conformance: gpm.yaml element naming (GpmYamlElementsTest),
+             the GPM script packing (PackingTest) and the schema relation maps
+             (SchemaRelationsTest) -->
+        <testsuite name="Conformance">
+            <directory>tests/Conformance</directory>
+        </testsuite>
+    </testsuites>
+    <!-- The suite runs on PHP 8.1–8.3 (the composer platform pin) but the
+         local CLI is 8.5, which flags vendor xPDO (integer)/(boolean) casts
+         at compile time. The casts are inside vendor/, not this codebase. -->
+    <php>
+        <ini name="error_reporting" value="E_ALL &amp; ~E_DEPRECATED"/>
+    </php>
+</phpunit>

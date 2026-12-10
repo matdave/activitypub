@@ -95,6 +95,6 @@ The same gate runs in the [publish plugin](./publishing.md#the-activitypubtempla
 
 The extra ships **no template variables** anymore. Since 0.6.0 the per-resource state — the audience, the hashtags and the exclude checkbox — lives in the `ap_resource` table and is edited on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) of each resource in the manager. A resource without a row uses the defaults: not excluded, audience `public`, no hashtags.
 
-Installs upgrading from a pre-0.6.0 version keep their TV values: the first upgrade runs the `migrate.gpm.php` pass (see [Installation → Upgrading](./installation.md#upgrading)), which carries the non-default TV values into `ap_resource` rows and removes the three template variables. Any save or backfill also carries a still-unmigrated resource's TV values over lazily.
+Installs upgrading from a pre-0.6.0 state are **not** auto-migrated (see [Installation → Upgrading](./installation.md#upgrading)): TV values are ignored, and a resource without an `ap_resource` row reads as the defaults.
 
-**What breaks if the migration did not run:** nothing fatals — a resource without a row reads as the defaults, and the first save (or backfill) migrates its TV values. The stale TVs can be deleted by hand afterwards.
+**A missing row is the default state:** nothing fatals — a resource without a row reads as not excluded, audience `public`, no hashtags. Stale TVs from a pre-0.6.0 install can be deleted by hand.

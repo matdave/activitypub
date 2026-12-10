@@ -37,6 +37,20 @@ class ActivityBuilder
     public const HASHTAG_MAX_TAGS = 25;
     /** The most characters of one hashtag from the ap_resource hashtags field */
     public const HASHTAG_MAX_LENGTH = 100;
+    /**
+     * The punctuation parseHashtags() forgives around an entry before the
+     * shape rule judges it — a stray sentence dot must not cost the tag
+     */
+    public const HASHTAG_TRIM = '.,;:!?"';
+    /**
+     * The one hashtag shape on every layer, mirroring the mentions hashtag
+     * class (`[\p{L}\p{N}_]`, Mentions::PATTERN): unicode letters, numbers
+     * and underscore, joined by single hyphens that stay inside — never
+     * leading, trailing or doubled. One character is enough: the mentions
+     * pattern needs two to avoid false positives in prose, while a stored
+     * tag is explicit manager input.
+     */
+    private const HASHTAG_SHAPE = '~^[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*$~u';
 
     /** The collections a published post exposes */
     public const COLLECTIONS = ['replies', 'likes', 'shares'];
@@ -339,22 +353,26 @@ class ActivityBuilder
 
     /**
      * The hashtags of a raw comma list as clean tags: entries split on
-     * commas, '#' prefixes stripped, trimmed, whitespace-free, deduped
-     * case-insensitively, capped at HASHTAG_MAX_TAGS entries of at most
-     * HASHTAG_MAX_LENGTH characters. The one sanitizer of the ap_resource
+     * commas, '#' prefixes stripped, trimmed of whitespace and of stray
+     * punctuation (HASHTAG_TRIM), and only entries shaped like a hashtag
+     * are stored (HASHTAG_SHAPE — unicode letters, numbers or underscore,
+     * single hyphens inside only), deduped case-insensitively, capped at HASHTAG_MAX_TAGS
+     * entries of at most HASHTAG_MAX_LENGTH characters (the cut never
+     * leaves a trailing hyphen). The one sanitizer of the ap_resource
      * hashtags field, applied at WRITE time (the tab's POST and the TV
-     * migration); the read side only decodes the stored JSON.
+     * migration): the field holds valid hashtag-shaped tags only, so a
+     * stray `webdev.` federates as `#webdev`, not as the invalid `#webdev.`.
      */
     public static function parseHashtags(?string $raw): array
     {
         $tags = [];
         foreach (explode(',', (string)$raw) as $entry) {
-            $tag = ltrim(trim($entry), '#');
-            if ($tag === '' || preg_match('~\s~u', $tag)) {
+            $tag = trim(ltrim(trim($entry), '#'), self::HASHTAG_TRIM);
+            if ($tag === '' || preg_match('~\s~u', $tag) || !preg_match(self::HASHTAG_SHAPE, $tag)) {
                 continue;
             }
             if (mb_strlen($tag) > self::HASHTAG_MAX_LENGTH) {
-                $tag = mb_substr($tag, 0, self::HASHTAG_MAX_LENGTH);
+                $tag = rtrim(mb_substr($tag, 0, self::HASHTAG_MAX_LENGTH), '-');
             }
             $key = mb_strtolower($tag, 'UTF-8');
             if (isset($tags[$key])) {
@@ -370,8 +388,11 @@ class ActivityBuilder
 
     /**
      * Decode the stored hashtags column of an ap_resource row into clean
-     * tags, an empty list for a missing or broken value: the sanitize
-     * happened at write time, a broken store must never break a post.
+     * tags, an empty list for a missing or broken value. Defense in depth:
+     * the shape was enforced at write time, but rows written before the
+     * rule existed (the TV migration carried `["webdev."]` over) become
+     * inert here — invalid-shaped entries are dropped at read time with no
+     * migration needed, and a broken store must never break a post.
      */
     public static function decodeTags(?string $json): array
     {
@@ -381,7 +402,7 @@ class ActivityBuilder
         }
         $tags = [];
         foreach ($decoded as $tag) {
-            if (is_string($tag) && $tag !== '') {
+            if (is_string($tag) && preg_match(self::HASHTAG_SHAPE, $tag) === 1) {
                 $tags[] = $tag;
             }
         }

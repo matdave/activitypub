@@ -1,5 +1,5 @@
 name: ActivityPub
-version: 0.6.1
+version: 0.7.2
 lowCaseName: activitypub
 namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'
@@ -115,8 +115,6 @@ database:
         - MatDave\ActivityPub\Model\Outbound
         - MatDave\ActivityPub\Model\ResourceData
 build:
-    scriptsBefore:
-        - migrate.gpm.php
     scriptsAfter:
         - lit.gpm.php
         - clear_compiled.gpm.php

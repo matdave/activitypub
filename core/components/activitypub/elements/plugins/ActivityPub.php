@@ -10,8 +10,7 @@
  * OnDocFormPrerender: injects the ActivityPub tab into the resource edit
  * form (the mediascanner house pattern) — an audience combo, a hashtags
  * field and the exclude checkbox, driven by the config JSON of the
- * resource's ap_resource row (before the 0.6.0 upgrade migration has run,
- * by the legacy template variable values). The tab shows for excluded
+ * resource's ap_resource row. The tab shows for excluded
  * resources too — the checkbox is how exclusion is undone — and only hides
  * for a new resource, before the tables exist or for a resource of a
  * filtered template. The fields submit with the resource form under plain
@@ -48,6 +47,7 @@
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\RequestEnvironment;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modSystemEvent;
 use MODX\Revolution\modX;
@@ -88,6 +88,14 @@ switch ($modx->event->name) {
             return;
         }
 
+        // the FURL rewrite hands the API the client path plus MODX's internal
+        // ?q=<alias>, but a sender signs the request target without that query
+        // — drop the pair from the URI handed to Slim ($_GET['q'] stays for the
+        // MODX shutdown). Only reached by requests routed into the API.
+        RequestEnvironment::stripInternalParameter(
+            (string)$modx->getOption('request_param_alias', null, 'q')
+        );
+
         $frontController = $modx->getOption('activitypub.core_path', null,
                 $modx->getOption('core_path', null, MODX_CORE_PATH) . 'components/activitypub/'
             ) . 'public/index.php';
@@ -116,9 +124,8 @@ switch ($modx->event->name) {
                 // the per-resource settings live in ap_resource since 0.6.0.
                 // The tab posts the audience, hashtags and exclude checkbox
                 // with the resource form; the POST is authoritative then.
-                // The tree events carry no tab, so the stored row wins, with
-                // the pre-0.6.0 template variables migrated one last time
-                // when the resource has no row yet.
+                // The tree events carry no tab, so the stored row wins —
+                // a missing row is the default state.
                 $tabPosted = array_key_exists('activitypub_audience', $_POST)
                     || array_key_exists('activitypub_hashtags', $_POST)
                     || array_key_exists('activitypub_exclude', $_POST);
@@ -307,8 +314,7 @@ switch ($modx->event->name) {
                 $modx->regClientStartupScript($jsUrl . 'mgr/widgets/resource/tab.js?lit=' . $lit);
 
                 // the config the tab widget reads: the resource, its stored
-                // ap_resource state (the legacy template variables until the
-                // 0.6.0 migration has run), the connector and the actions the
+                // ap_resource state, the connector and the actions the
                 // post-activity viewer calls. Read only — the tab shows for
                 // excluded resources too, the checkbox is how exclusion is
                 // undone.
@@ -323,23 +329,6 @@ switch ($modx->event->name) {
                     }
                     $hashtags = implode(', ', ActivityBuilder::decodeTags((string)$settings->get('hashtags')));
                     $exclude = (int)$settings->get('exclude') === 1;
-                } else {
-                    try {
-                        $storedAudience = (string)$resource->getTVValue(Service::TV_AUDIENCE);
-                        if (in_array($storedAudience, Service::AUDIENCES, true)) {
-                            $audience = $storedAudience;
-                        }
-                    } catch (\Throwable) {
-                    }
-                    try {
-                        $exclude = (bool)$resource->getTVValue(Service::TV_EXCLUDE);
-                    } catch (\Throwable) {
-                    }
-                    try {
-                        $rawTags = $resource->getTVValue(Service::TV_HASHTAGS);
-                        $hashtags = is_string($rawTags) ? $rawTags : '';
-                    } catch (\Throwable) {
-                    }
                 }
                 $modx->regClientStartupHTMLBlock('
                 <script type="text/javascript">
