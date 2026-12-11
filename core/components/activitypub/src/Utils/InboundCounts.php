@@ -72,13 +72,22 @@ class InboundCounts
             'target' => 'target',
             'total' => 'COUNT(*)',
         ]);
-        $c->prepare();
-        if (!$c->stmt) {
-            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to read the inbound activity counts.');
+        // xPDOQuery::prepare() returns the prepared statement; the public
+        // $stmt property is not part of its contract.
+        $stmt = $c->prepare();
+        if (!is_object($stmt)) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to prepare the inbound activity counts query.');
             return $counts;
         }
-        $c->stmt->execute();
-        while ($row = $c->stmt->fetch(\PDO::FETCH_ASSOC)) {
+        if (!$stmt->execute()) {
+            $error = method_exists($stmt, 'errorInfo') ? $stmt->errorInfo() : null;
+            $this->modx->log(
+                modX::LOG_LEVEL_ERROR,
+                'ActivityPub: unable to execute the inbound activity counts query.' . ($error ? ' ' . print_r($error, true) : '')
+            );
+            return $counts;
+        }
+        while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
             $this->addRow($counts, $row, $postUris, $resources);
         }
 

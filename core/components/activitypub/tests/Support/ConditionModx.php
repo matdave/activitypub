@@ -29,6 +29,9 @@ class ConditionModx extends FakeModx
 
     public ?ConditionQuery $lastQuery = null;
 
+    /** Hand out queries whose prepare() only returns the statement. */
+    public bool $prepareReturnsOnly = false;
+
     public array $managerActions = [];
 
     /** the hasPermission() answers, defaulting to allowed */
@@ -69,6 +72,7 @@ class ConditionModx extends FakeModx
         $q = new ConditionQuery();
         $q->modx = $this;
         $q->class = is_string($class) ? $class : null;
+        $q->prepareReturnsOnly = $this->prepareReturnsOnly;
         $this->lastQuery = $q;
         $this->queries[] = $q;
         return $q;

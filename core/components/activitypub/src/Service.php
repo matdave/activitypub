@@ -4,12 +4,14 @@ namespace MatDave\ActivityPub;
 
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Model\Delivery as DeliveryRow;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Outbound;
 use MatDave\ActivityPub\Model\ResourceData;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Blocklist;
 use MatDave\ActivityPub\Utils\Delivery;
+use MatDave\ActivityPub\Utils\DeliveryQueue;
 use MatDave\ActivityPub\Utils\RemoteObject;
 use MatDave\MODXPackage\Service as BaseService;
 use MODX\Revolution\modResource;
@@ -19,7 +21,7 @@ use Throwable;
 
 class Service extends BaseService
 {
-    public const VERSION = '0.7.2';
+    public const VERSION = '0.8.1';
 
     /** Fallback for the activitypub.base_path setting when it is unset or unusable */
     public const DEFAULT_BASE_PATH = '/activitypub';
@@ -42,6 +44,12 @@ class Service extends BaseService
     /** The hosts that mean "this site has no public address" */
     public const PLACEHOLDER_HOSTS = ['localhost', '127.0.0.1', '::1', '0.0.0.0'];
 
+    /** The ap_delivery statuses that block the purge of a soft-deleted actor */
+    public const BLOCKING_DELIVERY_STATUSES = ['pending', 'sending'];
+
+    /** Seconds the one-off manager delete action spends draining its Deletes */
+    public const ACTOR_DELETE_BUDGET = 30.0;
+
     /** The reserved domains that never host a real site (RFC 2606, RFC 6761) */
     private const RESERVED_HOSTS = '/(^|\.)(example\.(com|org|net))$/';
 
@@ -53,6 +61,8 @@ class Service extends BaseService
     private ?Delivery $delivery = null;
 
     private ?RemoteObject $remoteObject = null;
+
+    private ?DeliveryQueue $queue = null;
 
     /** tableExists() results, memoized per service instance (one request) */
     private array $tableProbes = [];
@@ -89,8 +99,18 @@ class Service extends BaseService
     }
 
     /**
+     * Test seam: inject the delivery queue (or null to reset to the lazily
+     * created one) so the actor deletion path can run without a database.
+     */
+    public function setDeliveryQueue(?DeliveryQueue $queue): void
+    {
+        $this->queue = $queue;
+    }
+
+    /**
      * Ensure the actor owned by the site user (activitypub.site_user) exists,
-     * creating it on first run.
+     * creating it on first run. A soft-deleted site actor is not resurrected:
+     * the call returns null until its deletedon is cleared (or it is purged).
      */
     public function ensureSiteActor(): ?Actor
     {
@@ -153,6 +173,54 @@ class Service extends BaseService
             // fail-safe: a failed probe skips the write, it never breaks the request
         }
         return $this->tableProbes[$className];
+    }
+
+    /**
+     * Does the ap_actor table carry the deletedon column yet? The column
+     * arrives with the next package upgrade; until then every soft-delete
+     * filter must read as "nothing is deleted" instead of comparing against
+     * a missing column (which would silently empty the manager grid).
+     * Memoized per service instance like tableExists().
+     */
+    public function actorSoftDeleteReady(): bool
+    {
+        $probe = self::class . '::deletedon';
+        if (array_key_exists($probe, $this->tableProbes)) {
+            return $this->tableProbes[$probe];
+        }
+        $this->tableProbes[$probe] = false;
+        if (!$this->tableExists(Actor::class)) {
+            return false;
+        }
+        try {
+            $pdo = $this->modx->pdo ?? null;
+            if (!$pdo) {
+                $this->modx->connect();
+                $pdo = $this->modx->pdo ?? null;
+            }
+            if (!$pdo) {
+                return false;
+            }
+            $table = $this->modx->getTableName(Actor::class);
+            if (!is_string($table) || $table === '') {
+                return false;
+            }
+            if ($table[0] !== '`') {
+                $table = '`' . trim($table, '`') . '`';
+            }
+            $stmt = @$pdo->query("SHOW COLUMNS FROM {$table} LIKE 'deletedon'");
+            if (!$stmt) {
+                return false;
+            }
+            // a real PDOStatement answers with the column name; a driver that
+            // cannot answer at all is treated as upgraded (the table probe won)
+            $this->tableProbes[$probe] = method_exists($stmt, 'fetchColumn')
+                ? $stmt->fetchColumn() === 'deletedon'
+                : true;
+        } catch (Throwable) {
+            // fail-safe: an unreadable column means "not deleted"
+        }
+        return $this->tableProbes[$probe];
     }
 
     /**
@@ -276,6 +344,11 @@ class Service extends BaseService
         return $this->delivery ??= new Delivery($this->modx);
     }
 
+    private function getQueue(): DeliveryQueue
+    {
+        return $this->queue ??= new DeliveryQueue($this->modx);
+    }
+
     private function getRemoteObject(): RemoteObject
     {
         return $this->remoteObject ??= new RemoteObject($this->modx);
@@ -323,7 +396,7 @@ class Service extends BaseService
             return ['ok' => false, 'status' => null, 'error' => 'remote actor exposes no inbox'];
         }
         try {
-            $result = $this->getDelivery()->deliverToInbox($inbox, $accept, $actor);
+            $result = $this->getDelivery()->deliverToInboxFor($inbox, $followerUri, $accept, $actor);
         } catch (Throwable $e) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: unable to send the Accept to {$inbox}: " . $e->getMessage());
             return ['ok' => false, 'status' => null, 'error' => $e->getMessage()];
@@ -408,7 +481,7 @@ class Service extends BaseService
             return ['ok' => false, 'status' => null, 'error' => 'remote actor exposes no inbox'];
         }
         try {
-            $result = $this->getDelivery()->deliverToInbox($inbox, $activity, $actor);
+            $result = $this->getDelivery()->deliverToInboxFor($inbox, $followerUri, $activity, $actor);
         } catch (Throwable $e) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: unable to send the {$type} to {$inbox}: " . $e->getMessage());
             return ['ok' => false, 'status' => null, 'error' => $e->getMessage()];
@@ -417,6 +490,235 @@ class Service extends BaseService
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: {$type} for {$followerUri} was not accepted by {$inbox}: " . ($result['error'] ?? 'unknown error'));
         }
         return $result;
+    }
+
+    /**
+     * Soft-delete an actor: stamp deletedon and federate one signed
+     * Delete{Actor} to the approved followers. The row survives (the private
+     * key is still needed for queued retries, and remotes fetch the public
+     * key to verify the Delete signature); purgeDeletedActors() removes it
+     * once the queue has no open rows left.
+     *
+     * An actor that is already soft-deleted is not federated again: the
+     * manager delete is idempotent, and the first Delete carries a stable id.
+     * Reversibility: clear deletedon before the purge to restore the actor.
+     *
+     * @return array{ok: bool, queued: int, sent: int, failed: int, error: string|null, already_deleted?: bool}
+     */
+    public function deleteActor(Actor $actor): array
+    {
+        if ($actor->isDeleted()) {
+            return ['ok' => true, 'queued' => 0, 'sent' => 0, 'failed' => 0, 'error' => null, 'already_deleted' => true];
+        }
+        $actor->set('deletedon', time());
+        if (!$actor->save()) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to mark actor ' . $actor->get('id') . ' as deleted.');
+            return ['ok' => false, 'queued' => 0, 'sent' => 0, 'failed' => 0, 'error' => 'save_failed'];
+        }
+        return $this->federateActorDeletion($actor);
+    }
+
+    /**
+     * The one Delete{Actor} document: actor and object are the owner URI, the
+     * followers collection is the audience and the Public URI is cc'd. The id
+     * is pinned to the owner so a retried or repeated send keeps the same id.
+     */
+    public function actorDeletionActivity(Actor $actor): array
+    {
+        $owner = $this->ownerUri($actor);
+        return [
+            '@context' => ActivityBuilder::CONTEXT,
+            'id' => $owner . '#deletes/actor/' . md5($owner),
+            'type' => 'Delete',
+            'actor' => $owner,
+            'object' => $owner,
+            'to' => [$owner . '/followers'],
+            'cc' => [ActivityBuilder::PUBLIC_AUDIENCE],
+        ];
+    }
+
+    /**
+     * Enqueue the Delete for every approved follower inbox and drain the
+     * fresh rows inside ACTOR_DELETE_BUDGET. The queue is the only outbound
+     * path; a pre-install site (or a queue write failure) falls back to the
+     * direct send so the deletion still reaches its followers.
+     *
+     * @return array{ok: bool, queued: int, sent: int, failed: int, error: string|null}
+     */
+    public function federateActorDeletion(Actor $actor): array
+    {
+        $summary = ['ok' => true, 'queued' => 0, 'sent' => 0, 'failed' => 0, 'error' => null];
+        $doc = $this->actorDeletionActivity($actor);
+        $targets = $this->followerInboxTargets($actor);
+        if ($targets === []) {
+            return $summary;
+        }
+
+        $queue = null;
+        try {
+            $queue = $this->getQueue();
+        } catch (Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the delivery queue is unavailable for the actor deletion: ' . $e->getMessage());
+        }
+        if ($queue !== null && $queue->isInstalled()) {
+            try {
+                $rows = $queue->enqueueWithIds((int)$actor->get('id'), $doc, $targets);
+            } catch (Throwable $e) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to enqueue the actor deletion: ' . $e->getMessage());
+                $rows = null;
+            }
+            if (is_array($rows)) {
+                $summary['queued'] = count($rows);
+                if ($rows === []) {
+                    return $summary;
+                }
+                $deadline = microtime(true) + self::ACTOR_DELETE_BUDGET;
+                $outcomes = $queue->drain(
+                    count($rows),
+                    $deadline,
+                    fn (array $row): array => $this->getDelivery()->sendQueuedRow($row, $deadline),
+                    array_keys($rows)
+                );
+                foreach ($outcomes as $outcome) {
+                    if (!empty($outcome['ok'])) {
+                        $summary['sent']++;
+                    } else {
+                        $summary['failed']++;
+                    }
+                }
+                $summary['ok'] = $summary['failed'] === 0;
+                $summary['error'] = $summary['ok'] ? null : 'delivery_failed';
+                return $summary;
+            }
+        }
+
+        // pre-install or a queue write failure: send directly
+        foreach ($targets as $inbox => $recipient) {
+            try {
+                $result = $this->getDelivery()->deliverToInboxFor($inbox, $recipient, $doc, $actor);
+            } catch (Throwable $e) {
+                $result = ['ok' => false, 'error' => $e->getMessage()];
+            }
+            if (!empty($result['ok'])) {
+                $summary['sent']++;
+            } else {
+                $summary['failed']++;
+            }
+        }
+        $summary['ok'] = $summary['failed'] === 0;
+        $summary['error'] = $summary['ok'] ? null : 'delivery_failed';
+        return $summary;
+    }
+
+    /**
+     * Purge the soft-deleted actors whose Delete has no open queue row left.
+     * A pending or sending row means the Delete may still go out, so the row
+     * and its key stay; sent and dead rows do not block (a dead row can never
+     * succeed and the Delete was attempted). Followers and outbox rows
+     * cascade, the same cleanup the old hard delete performed.
+     *
+     * @return int the number of purged actors
+     */
+    public function purgeDeletedActors(): int
+    {
+        if (!$this->actorSoftDeleteReady()) {
+            return 0;
+        }
+        $purged = 0;
+        try {
+            $c = $this->modx->newQuery(Actor::class);
+            $c->where(['deletedon:IS NOT' => null]);
+            $actors = $this->modx->getIterator(Actor::class, $c);
+        } catch (Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to read the soft-deleted actors for the purge: ' . $e->getMessage());
+            return 0;
+        }
+        foreach ($actors as $actor) {
+            if (!$actor instanceof Actor || !$actor->isDeleted()) {
+                continue;
+            }
+            $id = (int)$actor->get('id');
+            if ($this->hasOpenDeliveries($id)) {
+                continue;
+            }
+            if ($this->modx->removeCollection(Follower::class, ['actor' => $id]) === false) {
+                $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to remove the followers of actor {$id} for the purge.");
+            }
+            if ($this->modx->removeCollection(Activity::class, ['actor' => $id]) === false) {
+                $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to remove the outbox rows of actor {$id} for the purge.");
+            }
+            if (!$actor->remove()) {
+                $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to purge soft-deleted actor {$id}.");
+                continue;
+            }
+            $purged++;
+        }
+        if ($purged > 0) {
+            $this->modx->log(modX::LOG_LEVEL_INFO, "ActivityPub: purged {$purged} soft-deleted actor(s).");
+        }
+        return $purged;
+    }
+
+    /**
+     * Is an outbound delivery of the actor still open (pending or sending)?
+     * Dead and sent rows do not block the purge.
+     */
+    private function hasOpenDeliveries(int $actorId): bool
+    {
+        if (!$this->tableExists(DeliveryRow::class)) {
+            return false;
+        }
+        foreach (self::BLOCKING_DELIVERY_STATUSES as $status) {
+            if ($this->modx->getCount(DeliveryRow::class, ['actor' => $actorId, 'status' => $status]) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The inbox targets of the actor's approved followers: the shared inbox
+     * wins over the personal one, blocked hosts are skipped and a follower
+     * whose actor document cannot be fetched is skipped (the Delete is best
+     * effort; the queued rows are retried by the cron worker).
+     *
+     * @return array<string, string> inbox => follower URI
+     */
+    private function followerInboxTargets(Actor $actor): array
+    {
+        $targets = [];
+        $blocklist = new Blocklist($this->modx);
+        try {
+            $followers = $this->modx->getIterator(Follower::class, ['actor' => (int)$actor->get('id'), 'approved' => 1]);
+            foreach ($followers as $follower) {
+                $uri = (string)$follower->get('user');
+                if ($uri === '') {
+                    continue;
+                }
+                if ($blocklist->isBlocked($uri)) {
+                    $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub: skipping the Delete to blocked follower ' . $uri . '.');
+                    continue;
+                }
+                $remote = $this->getDelivery()->fetchActor($uri, $actor);
+                if ($remote === null) {
+                    $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: remote follower ' . $uri . ' could not be fetched, the Delete is not sent.');
+                    continue;
+                }
+                $inbox = $remote['endpoints']['sharedInbox'] ?? $remote['inbox'] ?? null;
+                if (!is_string($inbox) || $inbox === '') {
+                    $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: remote follower ' . $uri . ' exposes no inbox, the Delete is not sent.');
+                    continue;
+                }
+                if ($blocklist->isBlocked($inbox)) {
+                    $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub: skipping the Delete to blocked inbox ' . $inbox . '.');
+                    continue;
+                }
+                $targets[$inbox] ??= $uri;
+            }
+        } catch (Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to read the followers for the actor deletion: ' . $e->getMessage());
+        }
+        return $targets;
     }
 
     /**
@@ -627,7 +929,7 @@ class Service extends BaseService
                 if ($inbox === '') {
                     return ['ok' => false, 'status' => null, 'error' => 'remote_unreachable'];
                 }
-                $result = $this->getDelivery()->deliverToInbox($inbox, $doc, $actor);
+                $result = $this->getDelivery()->deliverToInboxFor($inbox, $remoteActorUri, $doc, $actor);
                 return ['ok' => (bool)$result['ok'], 'status' => $result['status'] ?? null, 'error' => $result['ok'] ? null : 'remote_unreachable'];
             }
             // the row is unsaved and only satisfies the deliver() signature
@@ -938,6 +1240,12 @@ class Service extends BaseService
      * actor of the resource creator, or that one with a fallback to the site
      * actor. The activitypub.attribution setting decides.
      *
+     * A soft-deleted actor resolves to null: the publish plugin then skips
+     * the resource instead of federating under a removed identity. The
+     * author_with_fallback mode does not fall back when the author HAS an
+     * actor that is soft-deleted — a deliberate removal must not be turned
+     * into publication under the site actor.
+     *
      * The shared resolution of the publish plugin and the backfill engine, so
      * a backfilled post is attributed exactly like a published one.
      *
@@ -946,19 +1254,42 @@ class Service extends BaseService
     public function resolveActor(int $createdBy): ?Actor
     {
         $attribution = $this->getAttribution();
-        $author = null;
-        if ($attribution !== self::ATTRIBUTION_SITE) {
-            // ownership follows the resource creator, not the last editor
-            $author = $this->modx->getObject(modUser::class, ['id' => $createdBy]);
+        if ($attribution === self::ATTRIBUTION_SITE) {
+            return $this->activeActor($this->ensureSiteActor());
         }
 
-        return match ($attribution) {
-            self::ATTRIBUTION_SITE => $this->ensureSiteActor(),
-            self::ATTRIBUTION_AUTHOR => $author ? $this->ensureUserActor($author) : null,
-            self::ATTRIBUTION_AUTHOR_WITH_FALLBACK
-                => ($author ? $this->ensureUserActor($author) : null) ?? $this->ensureSiteActor(),
-            default => null,
-        };
+        // ownership follows the resource creator, not the last editor
+        $author = $this->modx->getObject(modUser::class, ['id' => $createdBy]);
+        $authorActor = $author ? $this->activeActor($this->ensureUserActor($author)) : null;
+        if ($authorActor !== null) {
+            return $authorActor;
+        }
+        if ($attribution === self::ATTRIBUTION_AUTHOR_WITH_FALLBACK) {
+            // a soft-deleted author actor is not a missing one: no fallback
+            if ($author && $this->userHasDeletedActor($author)) {
+                return null;
+            }
+            return $this->activeActor($this->ensureSiteActor());
+        }
+        return null;
+    }
+
+    private function activeActor(?Actor $actor): ?Actor
+    {
+        return $actor instanceof Actor && !$actor->isDeleted() ? $actor : null;
+    }
+
+    /**
+     * Does the user own a soft-deleted actor? Distinguishes "the author has no
+     * actor yet" (fall back) from "the author's actor was removed" (skip).
+     */
+    private function userHasDeletedActor(modUser $user): bool
+    {
+        if (!$this->actorSoftDeleteReady()) {
+            return false;
+        }
+        $actor = $this->modx->getObject(Actor::class, ['user' => (int)$user->get('id')]);
+        return $actor instanceof Actor && $actor->isDeleted();
     }
 
     /**
@@ -1170,6 +1501,10 @@ class Service extends BaseService
 
         $actor = $this->modx->getObject(Actor::class, ['user' => $userId]);
         if ($actor) {
+            if ($actor->isDeleted()) {
+                $this->modx->log(modX::LOG_LEVEL_INFO, "ActivityPub: the actor of user {$userId} is soft-deleted, it is not resurrected.");
+                return null;
+            }
             return $actor;
         }
 

@@ -5,10 +5,12 @@ namespace MatDave\ActivityPub\Tests\Unit\Processors;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
+use MatDave\ActivityPub\Processors\Follower\GetList as FollowerGetList;
 use MatDave\ActivityPub\Processors\Follower\Remove;
 use MatDave\ActivityPub\Processors\Follower\RemoveMultiple;
 use MatDave\ActivityPub\Processors\Follower\UpdateFromGrid;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Tests\Support\ConditionModx;
 use MatDave\ActivityPub\Tests\Support\FakeModx;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Http;
@@ -36,6 +38,12 @@ use PHPUnit\Framework\TestCase;
  * Port of tests/ap_follower_lifecycle_test.php — one test method per old
  * check(), the old label named in a comment on the matching assertion.
  * Byte-exact JSON stays byte-exact: assertSame over the decoded body.
+ *
+ * The follower manager grid (tests/ap_phase5a_test.php §6) rides along: the
+ * real Follower\GetList over the evaluating query fake — the total, the
+ * default newest-first order, the actor filter, the approved/pending filter
+ * and its combinations, the LIKE search on the remote URI and the columns a
+ * row exposes.
  */
 final class FollowerLifecycleTest extends TestCase
 {
@@ -44,6 +52,7 @@ final class FollowerLifecycleTest extends TestCase
     private const BOB_INBOX = 'https://remote.example/bob/inbox';
     private const CAROL = 'https://remote.example/carol';
     private const CAROL_INBOX = 'https://remote.example/carol/inbox';
+    private const ERIN = 'https://remote.example/erin';
 
     private static function expectedReject(string $followerUri, string $owner): array
     {
@@ -689,5 +698,154 @@ final class FollowerLifecycleTest extends TestCase
         [$modx, $log] = self::env([Http::jsonResponse(self::bobDoc($keys)), new Response(403)], [self::bobRowApproved()]);
         self::runGrid($modx, ['id' => 5, 'approved' => false]);
         self::assertSame(1, count($log->posts()));
+    }
+
+    // --- 8. the follower grid (ap_phase5a §6) ------------------------------
+
+    /**
+     * The manager grid env of section 6: the evaluating modX, a login and
+     * bob (pending, actor 1), carol (approved, actor 1) and erin (approved,
+     * actor 2), oldest to newest.
+     */
+    private static function gridEnv(): ConditionModx
+    {
+        $modx = new ConditionModx();
+        $modx->user = Seeds::user(1, 'manager');
+        foreach ([
+            self::bobRow(),
+            ['id' => 6, 'actor' => 1, 'user' => self::CAROL, 'approved' => 1, 'createdon' => 200],
+            ['id' => 7, 'actor' => 2, 'user' => self::ERIN, 'approved' => 1, 'createdon' => 300],
+        ] as $row) {
+            $follower = new FakeFollower($row);
+            $follower->modx = $modx;
+            $modx->followers[] = $follower;
+        }
+        return $modx;
+    }
+
+    private static function runList(ConditionModx $modx, array $props = []): array
+    {
+        $modx->error->reset();
+        $response = FollowerGetList::getInstance($modx, FollowerGetList::class, $props)->run()->response;
+        if (is_string($response)) {
+            return json_decode($response, true) ?? [];
+        }
+        return is_array($response) ? $response : [];
+    }
+
+    /** 6a all followers */
+    public function test_follower_grid_total(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10]);
+        self::assertSame(3, $body['total']);
+    }
+
+    /** 6b newest first */
+    public function test_follower_grid_is_newest_first(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10]);
+        self::assertSame(self::ERIN, $body['results'][0]['user']);
+    }
+
+    /** 6c actor filter */
+    public function test_follower_grid_actor_filter(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'actor' => 1]);
+        self::assertSame(2, $body['total']);
+    }
+
+    /** 6d actor filter sorts by createdon desc */
+    public function test_follower_grid_actor_filter_is_newest_first(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'actor' => 1]);
+        self::assertSame([self::CAROL, self::BOB], array_map(fn ($r) => $r['user'], $body['results']));
+    }
+
+    /** 6e search on the remote uri */
+    public function test_follower_grid_search_on_the_remote_uri(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'query' => 'carol']);
+        self::assertSame([self::CAROL], array_map(fn ($r) => $r['user'], $body['results']));
+    }
+
+    /** 6f search is case insensitive */
+    public function test_follower_grid_search_is_case_insensitive(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'query' => 'REMOTE']);
+        self::assertSame(3, $body['total']);
+    }
+
+    /**
+     * 6g follower list carries no secrets — the old check could only ever
+     * pass (the Follower model has no secret column and the grid joins
+     * nothing), so the intent is pinned as the exact row shape instead.
+     */
+    public function test_follower_grid_rows_carry_only_the_grid_columns(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10]);
+        self::assertSame(['id', 'actor', 'user', 'approved', 'createdon'], array_keys($body['results'][0]));
+        self::assertSame(
+            ['id' => 5, 'actor' => 1, 'user' => self::BOB, 'approved' => 0, 'createdon' => 100],
+            $body['results'][2]
+        );
+        foreach ($body['results'] as $row) {
+            foreach (['privatekey', 'user_password', 'user_cachepwd', 'user_remote_key', 'user_remote_data'] as $sensitive) {
+                self::assertArrayNotHasKey($sensitive, $row);
+            }
+        }
+    }
+
+    /** 6h the anonymous grid is denied (added: §6 had no login-gate check) */
+    public function test_follower_grid_without_a_login_is_denied(): void
+    {
+        $modx = self::gridEnv();
+        $modx->user = null;
+        self::assertFalse(self::runList($modx, ['start' => 0, 'limit' => 10])['success']);
+    }
+
+    /** 6i approved filter keeps approved rows only */
+    public function test_follower_grid_approved_filter(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'approved' => '1']);
+        self::assertSame(2, $body['total']);
+        self::assertSame([self::ERIN, self::CAROL], array_map(fn ($r) => $r['user'], $body['results']));
+    }
+
+    /** 6j approved filter value 0 keeps pending rows only */
+    public function test_follower_grid_pending_filter(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'approved' => '0']);
+        self::assertSame(1, $body['total']);
+        self::assertSame([self::BOB], array_map(fn ($r) => $r['user'], $body['results']));
+    }
+
+    /** 6k approved filter combines with the actor filter */
+    public function test_follower_grid_approved_filter_combines_with_actor(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'approved' => '1', 'actor' => 1]);
+        self::assertSame(1, $body['total']);
+        self::assertSame([self::CAROL], array_map(fn ($r) => $r['user'], $body['results']));
+    }
+
+    /** 6l approved filter combines with the search */
+    public function test_follower_grid_approved_filter_combines_with_search(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'approved' => '1', 'query' => 'carol']);
+        self::assertSame([self::CAROL], array_map(fn ($r) => $r['user'], $body['results']));
+    }
+
+    /** 6m an unknown approved value filters nothing */
+    public function test_follower_grid_invalid_approved_filter_is_ignored(): void
+    {
+        $body = self::runList(self::gridEnv(), ['start' => 0, 'limit' => 10, 'approved' => 'pending']);
+        self::assertSame(3, $body['total']);
+    }
+
+    /** 6n the login gate still applies with an approved filter */
+    public function test_follower_grid_approved_filter_without_a_login_is_denied(): void
+    {
+        $modx = self::gridEnv();
+        $modx->user = null;
+        self::assertFalse(self::runList($modx, ['start' => 0, 'limit' => 10, 'approved' => '0'])['success']);
     }
 }

@@ -17,7 +17,7 @@ Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported yet.
 | Audience — per-post public/unlisted/followers, chosen on the ActivityPub tab | works |
 | Resource tab — audience, hashtags, the exclude checkbox and the live replies/likes/shares grid; per-resource state in the `ap_resource` table (no TVs) | works |
 | No-op Update suppression — a save that changes nothing federates nothing | works |
-| Delivery — signed POSTs to follower inboxes, shared inboxes collapsed, 5 s budget | works |
+| Delivery — signed POSTs to follower inboxes, shared inboxes collapsed, 5 s budget, durable retry queue | works |
 | Discovery — WebFinger, host-meta, NodeInfo without webserver rewrites | works |
 | Actors — site actor auto-created, per-user actors in the manager | works |
 | Follows — `Accept` (auto + manual approval), unfollow | works |
@@ -34,7 +34,7 @@ See [`docs/intro.md`](docs/intro.md) for the full table and [`docs/roadmap.md`](
 ## Quick start
 
 1. Install the transport package through Package Management. The site actor is created automatically on the first request — nothing else to bootstrap.
-2. Set `activitypub.attribution` (`site`, `author` or `author_with_fallback`) and `activitypub.site_user`. All seven settings are described in [`docs/configuration.md`](docs/configuration.md).
+2. Set `activitypub.attribution` (`site`, `author` or `author_with_fallback`) and `activitypub.site_user`. All settings are described in [`docs/configuration.md`](docs/configuration.md).
 3. Publish a resource — per-resource options (audience, hashtags, the opt-out) live on the **ActivityPub tab** of the resource form. **Every published page federates** unless it opts out — see [`docs/publishing.md`](docs/publishing.md).
 
 Verify on `example.com`:
@@ -69,8 +69,8 @@ Run the PHPUnit suite (no database, no MODX install, no network):
 
 ```sh
 cd core/components/activitypub
-vendor/bin/phpunit                      # Unit + Conformance suites
-vendor/bin/phpunit --testsuite Unit     # the Unit suite only
+vendor/bin/phpunit                      # every suite: Unit + Conformance
+vendor/bin/phpunit --testsuite Unit     # fast iteration: Unit only
 ```
 
 Backfill resources published before the extra was installed — the `activitypubBackfill` snippet (cron-friendly, dry run by default):
@@ -91,6 +91,20 @@ php core/components/activitypub/cli/backfill.php --site-url=https://example.com 
 ```
 
 Full flags, cursors and the `--repair-cc` pass: [`docs/backfill.md`](docs/backfill.md).
+
+Retry failed or budget-skipped deliveries with the queue worker (safe to run while a publish drains; the claim is atomic):
+
+```sh
+php core/components/activitypub/cli/deliver.php --limit=50
+```
+
+Run it every five minutes from cron:
+
+```cron
+*/5 * * * * php /path/to/site/core/components/activitypub/cli/deliver.php
+```
+
+Rows retry at roughly 1, 5, 15 and 60 minutes and go `dead` after five attempts. Without cron nothing is lost: rows stay pending and drain on the next publish or worker run. The same worker purges soft-deleted actors whose Delete has drained (`purged=N` in its summary); `--purge-only` skips sending. Details: [`docs/federation.md#delivery-queue-and-retries`](docs/federation.md#delivery-queue-and-retries).
 
 Element names are camelCase and **never** carry a colon (`activitypubBackfill`, not `activitypub:backfill`) — MODX truncates an element call at the first `:`, so a colon-named element is unreachable. The convention is enforced by the suite's `Conformance/GpmYamlElementsTest`. Details: [`docs/development.md#element-naming-convention`](docs/development.md#element-naming-convention).
 

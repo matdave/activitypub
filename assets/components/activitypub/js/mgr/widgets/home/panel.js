@@ -11,6 +11,9 @@ activitypub.panel.Home = function (config) {
                 cls: 'modx-page-header'
             },
             {
+                xtype: 'activitypub-queue-banner'
+            },
+            {
                 xtype: 'modx-tabs',
                 cls: 'activitypub-manager-tabs',
                 defaults: {

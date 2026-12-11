@@ -27,7 +27,7 @@ class RestfulException extends \Exception
      */
     private $headers;
 
-    public function __construct($statusCode, $title, $detail, array $body = [], array $headers = [], Throwable $previous = null)
+    public function __construct($statusCode, $title, $detail, array $body = [], array $headers = [], ?Throwable $previous = null)
     {
         $code = isset($body['code']) ? (int)$body['code'] : 0;
 
@@ -108,7 +108,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function badRequest(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function badRequest(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             400,
@@ -127,7 +127,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function unauthorized(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function unauthorized(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             401,
@@ -146,7 +146,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function notFound(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function notFound(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             404,
@@ -165,7 +165,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function methodNotAllowed(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function methodNotAllowed(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             405,
@@ -184,7 +184,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function conflict(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function conflict(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             409,
@@ -203,7 +203,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function internalServerError(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function internalServerError(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             500,
@@ -222,7 +222,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function forbidden(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function forbidden(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             403,
@@ -241,7 +241,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function notImplemented(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function notImplemented(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             501,
@@ -260,7 +260,7 @@ class RestfulException extends \Exception
      *
      * @return static
      */
-    public static function unprocessableEntity(array $body = [], array $headers = [], \Throwable $previous = null)
+    public static function unprocessableEntity(array $body = [], array $headers = [], ?\Throwable $previous = null)
     {
         return new static(
             422,

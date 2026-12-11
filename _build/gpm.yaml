@@ -1,5 +1,5 @@
 name: ActivityPub
-version: 0.7.2
+version: 0.8.1
 lowCaseName: activitypub
 namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'
@@ -81,30 +81,38 @@ snippets:
 systemSettings:
     - key: nodeName
       type: textfield
-      area: activitypub
+      area: server
     - key: nodeDescription
       type: textfield
-      area: activitypub
+      area: server
     - key: attribution
       value: 'site'
       type: textfield
-      area: activitypub
+      area: server
     - key: site_user
       value: '1'
       type: numberfield
-      area: activitypub
+      area: server
     - key: base_path
       value: '/activitypub'
       type: textfield
-      area: activitypub
+      area: server
     - key: blocklist
       value: ''
       type: textarea
-      area: activitypub
+      area: config
     - key: templates
       value: ''
       type: textfield
-      area: activitypub
+      area: config
+    - key: delivery_retention_days
+      value: '30'
+      type: numberfield
+      area: retention
+    - key: delivery_prune_batch
+      value: '500'
+      type: numberfield
+      area: retention
 
 database:
     tables:
@@ -114,6 +122,7 @@ database:
         - MatDave\ActivityPub\Model\Inbound
         - MatDave\ActivityPub\Model\Outbound
         - MatDave\ActivityPub\Model\ResourceData
+        - MatDave\ActivityPub\Model\Delivery
 build:
     scriptsAfter:
         - lit.gpm.php

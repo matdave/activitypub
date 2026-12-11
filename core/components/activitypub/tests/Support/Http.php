@@ -9,20 +9,25 @@ use GuzzleHttp\Psr7\Response;
 
 /**
  * The recorded HTTP client of the suite: a MockHandler queue wrapped in a
- * stack that records every request. A test queues the remote actor documents
- * a delivery or an inbox POST will fetch, then reads what went out from its
- * RequestLog.
+ * stack that records every request and its resolved options. A test queues
+ * the remote actor documents a delivery or an inbox POST will fetch, then
+ * reads what went out from its RequestLog.
+ *
+ * $withMiddleware turns on Guzzle's real handler middlewares (http_errors,
+ * redirects, ...), which the default bare stack omits; delivery tests use it
+ * to prove that options such as http_errors => false are honoured.
  */
 final class Http
 {
-    public static function client(array $responses, ?RequestLog $log = null): Client
+    public static function client(array $responses, ?RequestLog $log = null, bool $withMiddleware = false): Client
     {
         $handler = new MockHandler($responses);
-        $stack = new HandlerStack($handler);
+        $stack = $withMiddleware ? HandlerStack::create($handler) : new HandlerStack($handler);
         if ($log !== null) {
             $stack->push(function ($next) use ($log) {
                 return function ($request, $options) use ($next, $log) {
                     $log->requests[] = $request;
+                    $log->options[] = $options;
                     return $next($request, $options);
                 };
             });

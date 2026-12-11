@@ -17,6 +17,7 @@ $xpdo_meta_map = array (
             3 => 'MatDave\\ActivityPub\\Model\\Inbound',
             4 => 'MatDave\\ActivityPub\\Model\\Outbound',
             5 => 'MatDave\\ActivityPub\\Model\\ResourceData',
+            6 => 'MatDave\\ActivityPub\\Model\\Delivery',
         ),
     ),
 );

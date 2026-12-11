@@ -15,6 +15,7 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeUser;
+use MatDave\ActivityPub\Tests\Support\SeamDelivery;
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Inbound;
@@ -33,10 +34,10 @@ use PHPUnit\Framework\TestCase;
  *
  * Port of tests/ap_phase5a_test.php sections 1-5, 12-13 — one test method
  * per old check(), the old label named in a comment on the matching
- * assertion. Sections 6-8b (the follower list/approval/remove federation)
- * are pruned as sanctioned: subsumed by the FollowerLifecycleTest and
- * ManualApprovalTest ports (see the parity table for the per-check
- * rationale).
+ * assertion. Sections 7-8b (the follower approval/remove federation) are
+ * pruned as sanctioned: subsumed by the FollowerLifecycleTest and
+ * ManualApprovalTest ports. Section 6 (the follower grid) lives in
+ * FollowerLifecycleTest, which owns the follower processors.
  */
 final class ActorCrudTest extends TestCase
 {
@@ -47,6 +48,8 @@ final class ActorCrudTest extends TestCase
         $m = new ConditionModx();
         $svc = (new \ReflectionClass(Service::class))->newInstanceWithoutConstructor();
         $svc->modx = $m;
+        // no network: the remove tests must not fetch the seeded followers
+        $svc->setDelivery(new SeamDelivery($m));
         $m->services->items['activitypub'] = $svc;
 
         $byId = static function (array $rows) {
@@ -740,28 +743,29 @@ final class ActorCrudTest extends TestCase
         self::assertTrue(self::runP(ActorRemove::class, $m, ['id' => 2])['success']);
     }
 
-    /** 5b the actor is gone */
+    /** 5b the actor survives as a soft-deleted row */
     public function test_actor_remove_actor_is_gone(): void
     {
         $m = self::removeEnv();
         self::runP(ActorRemove::class, $m, ['id' => 2]);
-        self::assertSame(1, count($m->actors));
+        self::assertSame(2, count($m->actors));
+        self::assertGreaterThan(0, (int)$m->actors[1]->get('deletedon'));
     }
 
-    /** 5c its followers are cascaded */
+    /** 5c its followers are kept until the purge */
     public function test_actor_remove_followers_cascaded(): void
     {
         $m = self::removeEnv();
         self::runP(ActorRemove::class, $m, ['id' => 2]);
-        self::assertSame(1, count($m->followers));
+        self::assertSame(3, count($m->followers));
     }
 
-    /** 5d its activities are cascaded */
+    /** 5d its activities are kept until the purge */
     public function test_actor_remove_activities_cascaded(): void
     {
         $m = self::removeEnv();
         self::runP(ActorRemove::class, $m, ['id' => 2]);
-        self::assertSame(1, count($m->activities));
+        self::assertSame(3, count($m->activities));
     }
 
     /** 5e the other actor keeps its follower */
@@ -769,7 +773,8 @@ final class ActorCrudTest extends TestCase
     {
         $m = self::removeEnv();
         self::runP(ActorRemove::class, $m, ['id' => 2]);
-        self::assertSame('https://remote.example/erin', $m->followers[0]->get('user'));
+        $uris = array_map(static fn ($row): string => (string)$row->get('user'), $m->followers);
+        self::assertContains('https://remote.example/erin', $uris);
     }
 
     /** 5f the other actor keeps its activity */
@@ -777,7 +782,8 @@ final class ActorCrudTest extends TestCase
     {
         $m = self::removeEnv();
         self::runP(ActorRemove::class, $m, ['id' => 2]);
-        self::assertSame(1, $m->activities[0]->get('actor'));
+        $actors = array_map(static fn ($row): int => (int)$row->get('actor'), $m->activities);
+        self::assertSame([2, 2, 1], $actors);
     }
 
     /** 5g the removal is logged as a manager action */
@@ -815,22 +821,25 @@ final class ActorCrudTest extends TestCase
         self::assertSame('activitypub.actor_err_nfs', self::runP(ActorRemoveMultiple::class, $m, ['actors' => '1,99'])['message']);
     }
 
-    /** 5j the valid id before the missing one was removed */
+    /** 5j the valid id before the missing one was soft-deleted */
     public function test_actor_remove_multiple_removed_the_valid_id(): void
     {
         $m = self::removeEnv();
         self::runP(ActorRemove::class, $m, ['id' => 2]);
         self::runP(ActorRemoveMultiple::class, $m, ['actors' => '1,99']);
-        self::assertSame(0, count($m->actors));
+        self::assertSame(2, count($m->actors));
+        foreach ($m->actors as $actor) {
+            self::assertGreaterThan(0, (int)$actor->get('deletedon'));
+        }
     }
 
-    /** 5k remove multiple cascades the rest */
+    /** 5k remove multiple keeps the followers until the purge */
     public function test_actor_remove_multiple_cascades_the_rest(): void
     {
         $m = self::removeEnv();
         self::runP(ActorRemove::class, $m, ['id' => 2]);
         self::runP(ActorRemoveMultiple::class, $m, ['actors' => '1,99']);
-        self::assertSame(0, count($m->followers));
+        self::assertSame(3, count($m->followers));
     }
 
     /** 5l no ids fails */

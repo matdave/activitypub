@@ -4,6 +4,7 @@ namespace MatDave\ActivityPub\Tests\Support;
 
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Model\Delivery;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Inbound;
 use MatDave\ActivityPub\Model\Outbound;
@@ -11,6 +12,7 @@ use MatDave\ActivityPub\Model\ResourceData;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeCountQuery;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeDelivery;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeLexicon;
@@ -56,6 +58,7 @@ class FakeModx extends modX
     protected const STORES = [
         Actor::class => 'actors',
         Activity::class => 'activities',
+        Delivery::class => 'deliveries',
         Follower::class => 'followers',
         Inbound::class => 'inbounds',
         Outbound::class => 'outbounds',
@@ -67,6 +70,7 @@ class FakeModx extends modX
     protected const TABLES = [
         Actor::class => 'ap_actor',
         Activity::class => 'ap_activity',
+        Delivery::class => 'ap_delivery',
         Follower::class => 'ap_follower',
         Inbound::class => 'ap_inbound',
         Outbound::class => 'ap_outbound',
@@ -75,6 +79,7 @@ class FakeModx extends modX
 
     public array $actors = [];
     public array $activities = [];
+    public array $deliveries = [];
     public array $followers = [];
     public array $inbounds = [];
     public array $outbounds = [];
@@ -246,6 +251,7 @@ class FakeModx extends modX
         $row = match (true) {
             is_a($className, Actor::class, true) => new FakeActor($fields),
             is_a($className, Activity::class, true) => new FakeActivity($fields),
+            is_a($className, Delivery::class, true) => new FakeDelivery($fields),
             is_a($className, Follower::class, true) => new FakeFollower($fields),
             is_a($className, Inbound::class, true) => new FakeInbound($fields),
             is_a($className, Outbound::class, true) => new FakeOutbound($fields),

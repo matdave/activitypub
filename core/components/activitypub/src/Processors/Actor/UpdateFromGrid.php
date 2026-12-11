@@ -35,6 +35,9 @@ class UpdateFromGrid extends UpdateProcessor
         foreach (['privatekey', 'publickey', 'createdon', 'id'] as $field) {
             $this->unsetProperty($field);
         }
+        // the soft-delete state is owned by the delete action and the purge,
+        // a grid save must never silently restore or delete an actor
+        $this->unsetProperty('deletedon');
 
         $type = (string)$this->getProperty('type', '');
         if ($type !== '') {

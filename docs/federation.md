@@ -105,9 +105,71 @@ When an activity row is saved, delivery expands the activity's audience (`to` + 
 
 Constraints:
 
-- the whole batch runs under a **5-second time budget**; inboxes not reached before the budget are skipped and logged, there is **no retry** and no queue,
+- the whole publish batch runs under a **5-second time budget**; each POST is clamped to what is left of it,
 - every POST reports per inbox: `ok`, the HTTP status and the error string; failures are logged, they never break the document save,
 - a batch whose recipients are all blocked produces no delivery at all.
+
+### Delivery queue and retries
+
+Each resolved inbox also gets one `ap_delivery` row holding the JSON document frozen at publish time (the exact bytes that go on the wire). Documents larger than the 16,777,215-byte (mediumtext) limit are not queued: the publish falls back to a direct send and creates no row. The publish drains those rows inside the same 5-second budget; a row the budget does not reach, or a POST that fails, stays `pending` and is retried by a cron worker:
+
+```sh
+# every five minutes
+*/5 * * * * php /path/to/site/core/components/activitypub/cli/deliver.php
+```
+
+- retries back off **1, 5, 15 and 60 minutes**; the fifth failed attempt marks the row `dead` (about 81 minutes of waiting in total),
+- the worker claims rows with a guarded `UPDATE ... WHERE status = 'pending'`, so a publish drain and a cron run can overlap without sending a row twice; a crashed worker's `sending` rows are released after a fifteen-minute lease,
+- the private key is never stored in the queue: the actor row is read at send time. A row whose actor has been deleted is marked `dead` with the error `actor missing` instead of being retried forever,
+- single-inbox interactions (`Accept`/`Undo`/`Reject` for followers and the manager's `Like`/`Announce`) use the same queue, so they are retried too,
+- without cron nothing is lost: rows accumulate and drain on the next publish (which drains due backlog after its own rows) or the next worker run. Rows past five attempts are never sent again,
+- the payload is frozen: an edit published later is a new activity row and a new payload; the queue never re-renders an old document.
+
+The worker prints one summary line (`claimed`, `sent`, `failed`, `dead`, `skipped`, `released`, `purged`, `pruned`); a failed POST is recorded in the summary, never fatal. It exits non-zero only when MODX/the service cannot start or the worker itself errors. Run it with `--help` for the flags.
+
+### Retention
+
+Every normal worker run ends by pruning resolved queue rows, so `ap_delivery` does not grow forever (`--prune-only` does just that step; `--purge-only` skips it):
+
+- only `sent` and `dead` rows are pruned, and only once they are older than **`activitypub.delivery_retention_days`** (default **30** days; `0` keeps them forever),
+- `pending` and `sending` rows are never pruned — a stuck `sending` row is reclaimed by the stale-lease sweep, not deleted,
+- at most **`activitypub.delivery_prune_batch`** rows (default **500**) leave per run, so the first prune of a large backlog is a short `DELETE ... LIMIT` rather than one long table lock; the next run continues,
+- the summary line and log report the count as `pruned=N` (logged only when N is greater than zero).
+
+`dead` rows are kept until their window passes on purpose: they record why a delivery never succeeded and are what the queue-health banner and manual diagnosis read. To prune immediately once, run `php core/components/activitypub/cli/deliver.php --prune-only`; it skips the drain and the actor purge. It cannot be combined with `--purge-only`.
+
+
+### Deleting an actor (soft delete, then purge)
+
+Deleting an actor in the manager is a **soft delete**: the `ap_actor` row is stamped with `deletedon`, a signed `Delete{Actor}` goes out to the approved followers through the same queue, and the request returns. The row is deliberately kept:
+
+- its **private key** signs the queued Delete retries, and
+- remotes fetch the actor's **public key** to verify the Delete signature.
+
+While `deletedon` is set:
+
+- the actor publishes nothing (the publish plugin resolves no actor and skips the resource),
+- new `Follow` activities are ignored (no follower row, no Accept),
+- the actor is not auto-created or resolved by the site/author ensure paths,
+- the manager actor grid hides it by default (send `showdeleted=1` to the grid connector to list them),
+- the actor document endpoint keeps serving the Person document until the row is gone, at which point it returns 404.
+
+The cron worker purges a soft-deleted actor after its drain, when it has **no `pending` or `sending` `ap_delivery` row** left. Sent and dead rows do not block (a dead row can never succeed). The purge removes the actor, its followers and its outbox rows, in one line: `ActivityPub deliver: … purged=N`.
+
+```sh
+# only purge eligible actors, do not send anything
+php core/components/activitypub/cli/deliver.php --purge-only
+```
+
+Clearing `deletedon` (a manual DB update) before the purge restores the actor — the row was never removed. There is no manager action for that; the grid protects `deletedon` from saves. If cron never runs, a soft-deleted actor is never purged; it stays hidden but its row and key remain.
+
+Retention pruning never changes this: only `sent` and `dead` rows are deleted, and only after the retention window. An actor's Delete retries stay `pending`/`sending` and keep blocking the purge exactly as before.
+
+### Detecting a worker that is not running
+
+The manager page shows a standing **"Delivery queue is not draining"** banner when the queue is not draining: at least one `pending` or `sending` row is older than 90 minutes. Every retry is scheduled within that window — the fifth failed attempt turns a row `dead` after about 81 minutes of backoff — so a live row that old proves the worker never ran or cannot claim. A missing crontab entry and a worker that crashes before it can claim look the same here: both leave rows untouched. The banner shows the backlog size and the exact cron line to add, and it is checked once per manager page load (refresh to re-check).
+
+`dead` rows are the normal terminal outcome after five failed attempts and never raise the banner; `sent` rows are done. Before the `ap_delivery` table exists (an install that has not been upgraded) the probe reports the queue as unavailable and the banner stays hidden, so no install sees a false alarm.
 
 The same pipeline carries the manager's outbound interactions: a `Like` of a remote post is POSTed to the remote actor's personal inbox, an `Announce` (boost) additionally fans out to the actor's followers — see [Manager → Remote](./manager.md#remote).
 

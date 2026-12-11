@@ -16,7 +16,7 @@ MODX 2.x is not supported yet.
 ## Install the transport package
 
 1. Build or download the transport package (the GPM build packs `_build/`, `core/` and `assets/` — see [Development](./development.md)) and install it through **Package Management**.
-2. The install creates the plugin (with its document events), the system settings, the `ap_actor`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound` and `ap_resource` tables and the manager menu entry.
+2. The install creates the plugin (with its document events), the system settings, the `ap_actor`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound`, `ap_delivery` and `ap_resource` tables and the manager menu entry.
 
 ## First run
 
@@ -28,7 +28,7 @@ The onboarding is now just: **install → set `activitypub.attribution` (and `ac
 
 ## Review the settings
 
-Six settings live in the `activitypub` namespace. The two you normally touch first are `activitypub.attribution` (who owns a published resource's activity) and `activitypub.site_user` (who owns the site actor). Every setting, its default and the failure modes are listed on the [Configuration page](./configuration.md).
+The settings live in the `activitypub` namespace. The two you normally touch first are `activitypub.attribution` (who owns a published resource's activity) and `activitypub.site_user` (who owns the site actor). Every setting, its default and the failure modes are listed on the [Configuration page](./configuration.md).
 
 ## Verify the install
 
@@ -52,3 +52,12 @@ curl -s 'https://example.com/activitypub/users/admin/inbox'
   ```
 
   `--repair-cc` rewrites the `cc` of the existing rows to the followers collection of the effective base URL and touches nothing else. Details on the [Backfill page](./backfill.md#site_url-placeholder-rules-and---repair-cc).
+- **Upgrading to the delivery queue:** the version bump creates the `ap_delivery` table on install. Until then delivery stays on the synchronous path (nothing is dropped differently than before). After the upgrade, add the cron worker so retries run even when nobody publishes:
+
+  ```cron
+  */5 * * * * php /path/to/site/core/components/activitypub/cli/deliver.php
+  ```
+
+  Without cron nothing is lost: queued rows drain on the next publish or worker run. See [Federation → Delivery queue and retries](./federation.md#delivery-queue-and-retries).
+  The worker also prunes resolved (`sent`/`dead`) rows older than `activitypub.delivery_retention_days` (default `30`; `0` keeps them forever), at most `activitypub.delivery_prune_batch` rows (default `500`) per run. See [Retention](./federation.md#retention). To prune without draining or purging, run `php core/components/activitypub/cli/deliver.php --prune-only` (it cannot be combined with `--purge-only`).
+- **Upgrading to soft-deleted actors:** the version bump adds the nullable `ap_actor.deletedon` column on install. Until the upgrade runs, the code treats every actor as active and the manager delete keeps its old hard-delete behaviour, so nothing breaks in the window between deploying the files and running the package upgrade. After the upgrade, a manager delete is a soft delete; the cron worker purges the row once its Delete has drained. See [Federation → Deleting an actor](./federation.md#deleting-an-actor-soft-delete-then-purge).

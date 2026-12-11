@@ -30,6 +30,8 @@ class ConditionQuery extends xPDOQuery
     public int $offsetRows = 0;
     // the parent declares no type on $stmt, so this one cannot either
     public $stmt = null;
+    /** When true, prepare() returns the statement without exposing it as $stmt. */
+    public bool $prepareReturnsOnly = false;
 
     // the real constructor needs a configured xPDO (loadClass, table maps);
     // this double never touches SQL, so the parent is not called
@@ -194,6 +196,9 @@ class ConditionQuery extends xPDOQuery
         $actual = self::valueOf($row, $field, $joined);
         return match ($op) {
             'IN' => is_array($value) && in_array($actual, $value, true),
+            'NOT IN' => is_array($value) && !in_array($actual, $value, true),
+            'IS' => $value === null ? $actual === null : $actual === $value,
+            'IS NOT' => $value === null ? $actual !== null : $actual !== $value,
             '!=' => $actual != $value,
             'LIKE' => is_string($actual) && stripos($actual, trim((string)$value, '%')) !== false,
             '>' => $actual > $value,
@@ -226,7 +231,10 @@ class ConditionQuery extends xPDOQuery
             }
             $groups[$key]['total']++;
         }
-        $this->stmt = new ConditionStatement(array_values($groups));
-        return $this->stmt;
+        $stmt = new ConditionStatement(array_values($groups));
+        if ($this->prepareReturnsOnly) {
+            return $stmt;
+        }
+        return $this->stmt = $stmt;
     }
 }

@@ -1,7 +1,7 @@
 <?php
-// Throwaway script: regenerate MatDave\ActivityPub model maps with the repaired
-// in-repo vendor (xPDO) — bootstrapped from core/components/activitypub/vendor/autoload.php.
-// Usage: php ap-phase3-gen.php <outDir>
+// Regenerate MatDave\ActivityPub model maps with the in-repo vendor (xPDO),
+// bootstrapped from core/components/activitypub/vendor/autoload.php.
+// Usage: php tests/generate-schema.php <outDir>
 $repo = dirname(__DIR__, 4);
 require $repo . '/core/components/activitypub/vendor/autoload.php';
 

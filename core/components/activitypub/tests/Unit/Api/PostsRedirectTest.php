@@ -34,6 +34,8 @@ final class PostsRedirectTest extends TestCase
     private const POST_ID = '7';
     private const POST_URI = self::OWNER . '/posts/' . self::POST_ID;
     private const RESOURCE_ID = 42;
+    /** A non-default context, so a context mix-up cannot pass as 'web' */
+    private const CONTEXT = 'de';
     private const TARGET = self::SITE . '/r' . self::RESOURCE_ID;
 
     /**
@@ -47,6 +49,7 @@ final class PostsRedirectTest extends TestCase
         $modx->actors[] = $actor;
         $modx->resources[self::RESOURCE_ID] = new FakeResource([
             'id' => self::RESOURCE_ID, 'pagetitle' => 'Hello', 'description' => 'A hello',
+            'context_key' => self::CONTEXT,
             'publishedon' => 1700000000, 'editedon' => 1700000100, 'published' => 1, 'deleted' => 0,
         ]);
         return $modx;
@@ -116,9 +119,26 @@ final class PostsRedirectTest extends TestCase
     {
         [$modx, $response] = $this->redirectEnv();
         self::assertSame(
-            $modx->makeUrl(self::RESOURCE_ID, 'web', '', 'full'),
+            $modx->makeUrl(self::RESOURCE_ID, self::CONTEXT, '', 'full'),
             $response->getHeaderLine('Location'),
         );
+    }
+
+    /** 1 — makeUrl receives the resource's context_key, not the request context */
+    public function test_make_url_receives_the_resource_context_key(): void
+    {
+        [$modx] = $this->redirectEnv();
+        self::assertSame([[self::RESOURCE_ID, self::CONTEXT, '', 'full']], $modx->makeUrlCalls);
+    }
+
+    /** 1 — a resource in another context keeps its own context (multi-context permalink) */
+    public function test_make_url_follows_the_resource_context(): void
+    {
+        $modx = self::freshModx();
+        $modx->resources[self::RESOURCE_ID]->set('context_key', 'fr');
+        self::addActivity($modx);
+        self::controller($modx)->get(self::postsRequest('text/html'));
+        self::assertSame('fr', $modx->makeUrlCalls[0][1]);
     }
 
     /** 1 */
@@ -422,6 +442,9 @@ final class RedirectGuardModx extends QueryApplyingModx
     /** per-id makeUrl overrides, for a resource with no friendly URL */
     public array $urls = [];
 
+    /** every makeUrl call as [id, context, args, scheme] */
+    public array $makeUrlCalls = [];
+
     public function sendRedirect($url, $options = false, $type = '', $responseCode = '')
     {
         throw new \RuntimeException('sendRedirect is a no-op behind FederationResponse: the redirect must be the response itself');
@@ -430,6 +453,7 @@ final class RedirectGuardModx extends QueryApplyingModx
     public function makeUrl($id, $context = '', $args = '', $scheme = -1, array $options = [])
     {
         $id = (int)$id;
+        $this->makeUrlCalls[] = [$id, $context, $args, $scheme];
         if (array_key_exists($id, $this->urls)) {
             return $this->urls[$id];
         }

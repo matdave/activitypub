@@ -16,6 +16,7 @@ use xPDO\xPDO;
  * @property string $fullname
  * @property string $profile
  * @property string $icon
+ * @property integer|null $deletedon
  *
  * @property \Activity[] $Activities
  * @property \Follower[] $Followers
@@ -24,6 +25,16 @@ use xPDO\xPDO;
  */
 class Actor extends \xPDO\Om\xPDOSimpleObject
 {
+    /**
+     * A soft-deleted actor keeps its row (and key) until the delivery queue
+     * has drained and the purge removes it. A row read before the deletedon
+     * migration carries no value, which means "not deleted".
+     */
+    public function isDeleted(): bool
+    {
+        return (int)($this->get('deletedon') ?? 0) > 0;
+    }
+
     public function get($k, $format = null, $formatTemplate= null) {
         $get = parent::get($k,$format, $formatTemplate);
         if ($k === 'icon' && !empty($get)) {

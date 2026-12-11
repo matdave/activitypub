@@ -7,7 +7,7 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeResource;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeUser;
 use MatDave\ActivityPub\Tests\Support\Fakes\QueryApplyingModx;
-use MatDave\ActivityPub\Tests\Support\Fakes\RecordingDelivery;
+use MatDave\ActivityPub\Tests\Support\SeamDelivery;
 use MatDave\ActivityPub\Tests\Support\PluginEvent;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Backfill;
@@ -55,7 +55,7 @@ final class SiteUrlTest extends TestCase
         $modx->users = [new FakeUser(['id' => 1, 'username' => 'admin'])];
         $svc = (new \ReflectionClass(Service::class))->newInstanceWithoutConstructor();
         $svc->modx = $modx;
-        $svc->setDelivery(new RecordingDelivery($modx));
+        $svc->setDelivery(new SeamDelivery($modx));
         $modx->services->items['activitypub'] = $svc;
         return $modx;
     }
@@ -362,7 +362,7 @@ final class SiteUrlTest extends TestCase
 
     // --- 5. a placeholder base is never advertised ------------------------------------
 
-    /** @return array{0: QueryApplyingModx, 1: RecordingDelivery, 2: array} the placeholder run with allow_placeholder */
+    /** @return array{0: QueryApplyingModx, 1: SeamDelivery, 2: array} the placeholder run with allow_placeholder */
     private function placeholderAllowedEnv(array $options): array
     {
         $modx = self::makeEnv(self::PLACEHOLDER_SITE_URL);
@@ -374,7 +374,7 @@ final class SiteUrlTest extends TestCase
         return [$modx, $this->recorderOf($modx), $summary];
     }
 
-    private function recorderOf(QueryApplyingModx $modx): RecordingDelivery
+    private function recorderOf(QueryApplyingModx $modx): SeamDelivery
     {
         $svc = $modx->services->get('activitypub');
         $ref = new \ReflectionProperty(Service::class, 'delivery');

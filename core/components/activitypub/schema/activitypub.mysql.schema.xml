@@ -12,6 +12,7 @@
         <field key="profile" dbtype="varchar" precision="255" phptype="string" null="false" default="" />
         <field key="icon" dbtype="varchar" precision="255" phptype="string" null="false" default="" />
         <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+        <field key="deletedon" dbtype="int" precision="20" phptype="timestamp" null="true" />
         <field key="privatekey" dbtype="text" phptype="string" null="false" default="" />
         <field key="publickey" dbtype="text" phptype="string" null="false" default="" />
 
@@ -25,7 +26,7 @@
             <column key="username" length="" collation="A" null="false" />
         </index>
 
-        <aggregate alias="User" class="MatDave\ActivityPub\Model\Actor" local="user" foreign="id" cardinality="one" owner="foreign" />
+        <aggregate alias="User" class="MODX\Revolution\modUser" local="user" foreign="id" cardinality="one" owner="foreign" />
         <composite alias="Activities" class="MatDave\ActivityPub\Model\Activity" local="id" foreign="actor" cardinality="many" owner="local" />
         <composite alias="Followers" class="MatDave\ActivityPub\Model\Follower" local="id" foreign="actor" cardinality="many" owner="local" />
     </object>
@@ -138,5 +139,38 @@
         </index>
 
         <aggregate alias="Resource" class="MODX\Revolution\modResource" local="resource" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="Delivery" table="ap_delivery">
+        <field key="activity" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
+        <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="recipient" dbtype="varchar" precision="255" phptype="string" null="false" default="" />
+        <field key="inbox" dbtype="varchar" precision="255" phptype="string" null="false" default="" />
+        <field key="payload" dbtype="mediumtext" phptype="string" null="false" default="" />
+        <field key="status" dbtype="varchar" precision="16" phptype="string" null="false" default="pending" />
+        <field key="attempts" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="nextattempt" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+        <field key="lockeduntil" dbtype="int" precision="20" phptype="timestamp" null="true" />
+        <field key="laststatus" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
+        <field key="lasterror" dbtype="text" phptype="string" null="true" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="status_nextattempt" name="status_nextattempt" primary="false" unique="false" type="BTREE">
+            <column key="status" length="" collation="A" null="false" />
+            <column key="nextattempt" length="" collation="A" null="false" />
+        </index>
+        <index alias="activity" name="activity" primary="false" unique="false" type="BTREE">
+            <column key="activity" length="" collation="A" null="true" />
+        </index>
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+        </index>
+        <index alias="activity_inbox_recipient" name="activity_inbox_recipient" primary="false" unique="true" type="BTREE">
+            <column key="activity" length="" collation="A" null="true" />
+            <column key="inbox" length="191" collation="A" null="false" />
+            <column key="recipient" length="191" collation="A" null="false" />
+        </index>
+
+        <aggregate alias="Activity" class="MatDave\ActivityPub\Model\Activity" local="activity" foreign="id" cardinality="one" owner="foreign" />
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
     </object>
 </model>

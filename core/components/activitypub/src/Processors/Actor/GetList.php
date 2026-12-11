@@ -4,12 +4,16 @@ namespace MatDave\ActivityPub\Processors\Actor;
 
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\User;
+use MatDave\ActivityPub\Service;
 use MODX\Revolution\Processors\Model\GetListProcessor;
 use xPDO\Om\xPDOObject;
+use xPDO\Om\xPDOQuery;
 
 class GetList extends GetListProcessor
 {
-    use \MatDave\MODXPackage\Traits\Processors\GetList;
+    use \MatDave\MODXPackage\Traits\Processors\GetList {
+        prepareQueryBeforeCount as packagePrepareQueryBeforeCount;
+    }
 
     public $classKey = Actor::class;
     public string $alias = 'Actor';
@@ -24,6 +28,25 @@ class GetList extends GetListProcessor
     public function checkPermissions(): bool
     {
         return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+    }
+
+    /**
+     * The grid hides soft-deleted actors by default; the explicit
+     * `showdeleted=1` connector property lists them alongside the active
+     * ones. A pre-upgrade table has no deletedon column, so the filter is
+     * skipped and every actor stays visible.
+     */
+    public function prepareQueryBeforeCount(xPDOQuery $c)
+    {
+        $c = $this->packagePrepareQueryBeforeCount($c);
+
+        $service = $this->modx->services->has('activitypub')
+            ? $this->modx->services->get('activitypub')
+            : null;
+        if ($service instanceof Service && $service->actorSoftDeleteReady() && !$this->getProperty('showdeleted')) {
+            $c->where(['deletedon' => null]);
+        }
+        return $c;
     }
 
     public function prepareRow(xPDOObject $object)

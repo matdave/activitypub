@@ -1,3 +1,33 @@
+// Approved filter combo for the follower grid
+activitypub.combo.FollowerApproved = function (config) {
+    config = config || {};
+    Ext.applyIf(config, {
+        name: 'activitypub_approved_filter',
+        hiddenName: 'activitypub_approved_filter',
+        displayField: 'label',
+        valueField: 'value',
+        store: new Ext.data.SimpleStore({
+            fields: ['label', 'value'],
+            data: [
+                [_('activitypub.follower.filter_approved_all'), ''],
+                [_('activitypub.follower.filter_approved_yes'), '1'],
+                [_('activitypub.follower.filter_approved_no'), '0']
+            ]
+        }),
+        mode: 'local',
+        triggerAction: 'all',
+        editable: false,
+        selectOnFocus: false,
+        preventRender: true,
+        forceSelection: true,
+        emptyText: _('activitypub.follower.filter_approved'),
+        width: 120
+    });
+    activitypub.combo.FollowerApproved.superclass.constructor.call(this, config);
+};
+Ext.extend(activitypub.combo.FollowerApproved, MODx.combo.ComboBox);
+Ext.reg('activitypub-combo-follower-approved', activitypub.combo.FollowerApproved);
+
 activitypub.grid.Follower = function (config) {
     config = config || {};
     this.sm = new Ext.grid.CheckboxSelectionModel();
@@ -117,6 +147,15 @@ Ext.extend(activitypub.grid.Follower, MODx.grid.Grid, {
                 }
             },
             {
+                xtype: 'activitypub-combo-follower-approved',
+                itemId: 'activitypub-follower-approved-filter',
+                emptyText: _('activitypub.follower.filter_approved'),
+                listeners: {
+                    select: this.filterApproved,
+                    scope: this
+                }
+            },
+            {
                 xtype: 'textfield',
                 itemId: 'activitypub-follower-search',
                 emptyText: _('search'),
@@ -151,6 +190,11 @@ Ext.extend(activitypub.grid.Follower, MODx.grid.Grid, {
 
     filterActor: function (combo) {
         this.getStore().baseParams.actor = combo.getValue() || '';
+        this.getBottomToolbar().changePage(1);
+    },
+
+    filterApproved: function (combo) {
+        this.getStore().baseParams.approved = combo.getValue() || '';
         this.getBottomToolbar().changePage(1);
     },
 

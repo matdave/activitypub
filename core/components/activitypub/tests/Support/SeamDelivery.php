@@ -11,9 +11,9 @@ use MatDave\ActivityPub\Utils\Delivery;
  * and the inbox posts of a run without touching the network. Injected
  * through Service::setDelivery() / Delivery's client seam.
  *
- * Lifted from the RecordingDelivery copies of the publish-plugin and
- * backfill harnesses; $nextFetch / $nextInboxResult parameterize what the
- * remote answers.
+ * The one delivery double of the suite (the recording double of the
+ * publish-plugin and backfill harnesses merged with the parameterized seam);
+ * $nextFetch / $nextInboxResult parameterize what the remote answers.
  */
 class SeamDelivery extends Delivery
 {
@@ -51,5 +51,10 @@ class SeamDelivery extends Delivery
     {
         $this->inboxPosts[] = ['inbox' => $inbox, 'doc' => $doc, 'actor' => $actor->get('id')];
         return $this->nextInboxResult;
+    }
+
+    public function deliverToInboxFor(string $inbox, string $recipient, array $doc, Actor $actor): array
+    {
+        return $this->deliverToInbox($inbox, $doc, $actor);
     }
 }

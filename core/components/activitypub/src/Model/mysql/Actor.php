@@ -24,6 +24,7 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
             'profile' => '',
             'icon' => '',
             'createdon' => 0,
+            'deletedon' => NULL,
             'privatekey' => '',
             'publickey' => '',
         ),
@@ -94,6 +95,13 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
                 'phptype' => 'timestamp',
                 'null' => false,
                 'default' => 0,
+            ),
+            'deletedon' => 
+            array (
+                'dbtype' => 'int',
+                'precision' => '20',
+                'phptype' => 'timestamp',
+                'null' => true,
             ),
             'privatekey' => 
             array (
@@ -184,7 +192,7 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
         array (
             'User' => 
             array (
-                'class' => 'MatDave\\ActivityPub\\Model\\Actor',
+                'class' => 'MODX\\Revolution\\modUser',
                 'local' => 'user',
                 'foreign' => 'id',
                 'cardinality' => 'one',

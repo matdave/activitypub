@@ -17,6 +17,8 @@ All settings live in the `activitypub` namespace (System Settings → filter by 
 | `activitypub.base_path` | textfield | `/activitypub` | The URI path the API is served under. See [the base path](#activitypubbase_path). |
 | `activitypub.blocklist` | textarea | *(empty)* | Remote domains to block from federation. See [the blocklist](#activitypubblocklist). |
 | `activitypub.templates` | textfield | *(empty)* | Which resource templates publish. See [the template filter](#activitypubtemplates). |
+| `activitypub.delivery_retention_days` | number | `30` | Days to keep resolved (`sent`/`dead`) `ap_delivery` rows; `0` keeps them forever. See [queue retention](#delivery-queue-retention). |
+| `activitypub.delivery_prune_batch` | number | `500` | Maximum resolved rows the worker deletes per run. See [queue retention](#delivery-queue-retention). |
 
 ## `activitypub.attribution`
 
@@ -90,6 +92,19 @@ Rules:
 The same gate runs in the [publish plugin](./publishing.md#the-activitypubtemplates-filter) and in the [backfill](./backfill.md), so a backfilled post follows the filter exactly like a published one.
 
 **What breaks if it is wrong:** a template id that does not exist simply never matches (harmless); an allowlist that misses your post templates means those posts silently do not federate — check the resource's template in the manager when a post is missing from the outbox.
+
+## Delivery queue retention
+
+The cron worker prunes resolved delivery rows after it drains and purges. Two settings bound that:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `activitypub.delivery_retention_days` | `30` | Only `sent` and `dead` rows whose `createdon` is older than this many days are deleted. `0` (or a negative value) disables pruning; rows are kept forever. |
+| `activitypub.delivery_prune_batch` | `500` | The maximum rows deleted per worker run. The next run continues with the rest. A non-positive value falls back to `500`. |
+
+`pending` and `sending` rows are never pruned: they are live deliveries, and a stuck `sending` row is reclaimed by the fifteen-minute lease sweep. `dead` rows are retained for diagnosis until the window passes.
+
+**What breaks if it is wrong:** nothing federates differently — pruning is pure data hygiene. A retention of `0` means the table grows until rows are deleted by hand; a batch of `0` silently falls back to `500`, and a very large batch can make the first prune of a backlog a long `DELETE`.
 
 ## Per-resource state (since 0.6.0)
 

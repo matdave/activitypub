@@ -13,10 +13,19 @@ final class RequestLog
     /** @var RequestInterface[] */
     public array $requests = [];
 
+    /** @var array[] request options, index-aligned with $requests */
+    public array $options = [];
+
     /** @return RequestInterface[] */
     public function all(): array
     {
         return $this->requests;
+    }
+
+    /** The resolved Guzzle options of one recorded request (timeouts, redirects, ...). */
+    public function optionsAt(int $index): array
+    {
+        return $this->options[$index] ?? [];
     }
 
     /** @return RequestInterface[] the POSTs in order (the deliveries) */

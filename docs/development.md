@@ -20,7 +20,7 @@ sidebar_position: 9
     elements/plugins/ActivityPub.php   the plugin (discovery + publish events)
     elements/snippets/backfill.php     the activitypubBackfill snippet
     lexicon/en/                        strings + setting descriptions
-    schema/activitypub.mysql.schema.xml  ap_actor / ap_activity / ap_follower / ap_inbound / ap_outbound / ap_resource
+    schema/activitypub.mysql.schema.xml  ap_actor / ap_activity / ap_follower / ap_inbound / ap_outbound / ap_resource / ap_delivery
     src/Api/Controllers/               federation endpoints (ActivityStream, NodeInfo, WebFinger)
     src/Processors/                    manager CRUD processors
     src/Utils/                         ActivityBuilder, Delivery, Backfill, Mentions, Blocklist, signatures
@@ -41,19 +41,22 @@ Run it from the component directory:
 
 ```sh
 cd core/components/activitypub
-vendor/bin/phpunit                      # Unit + Conformance
-vendor/bin/phpunit --testsuite Unit     # the Unit suite
+vendor/bin/phpunit                      # every suite: Unit + Conformance
+vendor/bin/phpunit --testsuite Unit     # fast iteration: Unit only
 vendor/bin/phpunit --testsuite Conformance
 ```
+
+The bare command runs both suites; `--testsuite Unit` is the fast-iteration
+subset.
 
 | Suite / class | Covers |
 | --- | --- |
 | `Unit/Api/*` (`ProfileTest`, `SignatureUriTest`, `ParamsTest`, `InboxStorageTest`, `InboxFollowTest`, `CollectionsTest`, `CanonicalIdsTest`, `MentionsTest`, `BlocklistTest`) | The actor document and WebFinger JSON, the signed request target, the parameter resolution, the inbox storage matrix, the follow/Accept pipeline, the post collections and their per-page query budget, the stable canonical ids, mention/hashtag parsing and the blocklist. |
 | `Unit/Install/*` (`HotfixTest`, `ControllerResolutionTest`) | The `tableExists()` pre-install guard and the manager controller class-name resolution (the "No action specified!" fix). |
 | `Unit/Plugin/*` (`PublishPluginTest`, `SuppressionTest`, `ResourceTabTest`) | The `ActivityBuilder` equivalence and the publish plugin (Create/Update/Delete rows, attribution modes, tree events, the per-request dedupe composed with the no-op suppression, the ap_resource opt-out), the suppression itself, and the resource tab (prerender gating, tab persistence, the `audienceFor()`/`createActivityRow()` addressing matrix, the hashtag merge, the Outbox `public` filter). |
-| `Unit/Processors/*` (`ActorCrudTest`, `RemovalTest`, `ManualApprovalTest`, `FollowerLifecycleTest`, `PayloadReadersTest`) | The manager CRUD processors (actor create/update/remove with the cascade, the user combo, the inbound/activity grids and removals, the login gate, the lexicon strings), the manual-approval Accept and the follower lifecycle over the deployed signed delivery (Accept/Undo/Reject, failure tolerance), and the payload viewers. |
-| `Unit/Service/*` (`OwnerUriTest`, `TemplateAllowedTest`, `SendOutboundTest`, `NormalizeBasePathTest`) | The one owner-URI formula, the per-template publish filter, the outbound `Like`/`Announce`/`Undo` with their refusal matrix and `Utils/RemoteObject`, and the `activitypub.base_path` normalization. |
-| `Unit/Utils/*` (`ActivityBuilderTest`, `DeliveryTest`, `BackfillTest`) | The delivery pipeline, the backfill engine and the builder equivalence. |
+| `Unit/Processors/*` (`ActorCrudTest`, `RemovalTest`, `ManualApprovalTest`, `FollowerLifecycleTest`, `PayloadReadersTest`, `QueueStatusTest`) | The manager CRUD processors (actor create/update/remove with the cascade, the user combo, the inbound/activity grids and removals, the login gate, the lexicon strings), the manual-approval Accept and the follower lifecycle over the deployed signed delivery (Accept/Undo/Reject, failure tolerance), the payload viewers, and the delivery-queue health probe behind the manager banner. |
+| `Unit/Service/*` (`OwnerUriTest`, `TemplateAllowedTest`, `SendOutboundTest`, `NormalizeBasePathTest`, `QueuedServiceTest`, `ActorSoftDeleteTest`) | The one owner-URI formula, the per-template publish filter, the outbound `Like`/`Announce`/`Undo` with their refusal matrix and `Utils/RemoteObject`, the `activitypub.base_path` normalization, the service interactions that enqueue and retry through the queue, and the two-phase actor soft delete/purge. |
+| `Unit/Utils/*` (`ActivityBuilderTest`, `DeliveryTest`, `BackfillTest`, `DeliveryQueueTest`, `QueuedDeliveryTest`, `XpdoDeliveryQueueStoreTest`) | The delivery pipeline, the backfill engine, the builder equivalence, the queue policy over the in-memory store, the queued publish/worker path over the recorded HTTP client, and the xPDO store SQL shape. |
 | `Conformance/GpmYamlElementsTest` | The element-naming convention over `_build/gpm.yaml` (see [below](#element-naming-convention)), the no-TVs build and the snippet-name consistency. |
 | `Conformance/PackingTest` | The GPM script packing over `_build/scripts/*.gpm.php`, mirroring the patched pipeline of GPM PR #189 (`(*ANYCRLF)`), with the synthetic CRLF regression fixture. |
 | `Conformance/SchemaRelationsTest` | Every schema relation class must be an FQCN the autoloader can load (xPDO 3.1.5 silently nulls `getOne()` otherwise) and the generated `Model/mysql` maps must agree with the schema. |

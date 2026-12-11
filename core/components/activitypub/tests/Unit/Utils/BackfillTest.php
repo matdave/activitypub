@@ -9,7 +9,7 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeResource;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeResourceData;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeUser;
 use MatDave\ActivityPub\Tests\Support\Fakes\QueryApplyingModx;
-use MatDave\ActivityPub\Tests\Support\Fakes\RecordingDelivery;
+use MatDave\ActivityPub\Tests\Support\SeamDelivery;
 use MatDave\ActivityPub\Tests\Support\PluginEvent;
 use MatDave\ActivityPub\Tests\Support\Seeds;
 use MatDave\ActivityPub\Utils\Backfill;
@@ -40,7 +40,7 @@ final class BackfillTest extends TestCase
      * service with the recording delivery seam, and the save-failure hook
      * for the unsaveable resources.
      *
-     * @return array{0: QueryApplyingModx, 1: RecordingDelivery, 2: Service}
+     * @return array{0: QueryApplyingModx, 1: SeamDelivery, 2: Service}
      */
     private static function makeEnv(string $attribution = 'site'): array
     {
@@ -57,7 +57,7 @@ final class BackfillTest extends TestCase
         };
         $svc = (new \ReflectionClass(Service::class))->newInstanceWithoutConstructor();
         $svc->modx = $modx;
-        $recorder = new RecordingDelivery($modx);
+        $recorder = new SeamDelivery($modx);
         $svc->setDelivery($recorder);
         $modx->services->items['activitypub'] = $svc;
         return [$modx, $recorder, $svc];
@@ -542,7 +542,7 @@ final class BackfillTest extends TestCase
 
     // --- 6. the dry run ---------------------------------------------------------------------
 
-    /** @return array{0: QueryApplyingModx, 1: RecordingDelivery, 2: array} the two-resource dry run */
+    /** @return array{0: QueryApplyingModx, 1: SeamDelivery, 2: array} the two-resource dry run */
     private function dryRunEnv(): array
     {
         [$modx, $recorder] = self::makeEnv();
@@ -755,7 +755,7 @@ final class BackfillTest extends TestCase
 
     // --- 8. the delivery ---------------------------------------------------------------------------
 
-    /** @return array{0: QueryApplyingModx, 1: RecordingDelivery, 2: array} the two-resource env without the deliver option */
+    /** @return array{0: QueryApplyingModx, 1: SeamDelivery, 2: array} the two-resource env without the deliver option */
     private function deliveryEnv(array $options): array
     {
         [$modx, $recorder] = self::makeEnv();

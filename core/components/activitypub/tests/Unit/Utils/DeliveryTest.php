@@ -11,6 +11,7 @@ use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Tests\Support\FakeModx;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeCacheManager;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Http;
 use MatDave\ActivityPub\Tests\Support\Keys;
@@ -49,13 +50,13 @@ final class DeliveryTest extends TestCase
         return $svc;
     }
 
-    private static function deliveryEnv(array $responses, array $keys, array $config = []): array
+    private static function deliveryEnv(array $responses, array $keys, array $config = [], bool $withMiddleware = false): array
     {
         $log = new RequestLog();
         $modx = Seeds::modx();
         $actor = Seeds::actor($modx, $keys, 'alice', 1);
         $modx->actors[] = $actor;
-        $delivery = new Delivery($modx, Http::client($responses, $log), $config);
+        $delivery = new Delivery($modx, Http::client($responses, $log, $withMiddleware), $config);
         return [$modx, $actor, $delivery, $log];
     }
 
@@ -426,13 +427,13 @@ final class DeliveryTest extends TestCase
         return [$results, $modx, $log];
     }
 
-    /** 20 */
-    public function test_over_budget_skips_both_inboxes(): void
+    /** 20 — resolution is budgeted too, so only the recipient URIs are known */
+    public function test_over_budget_skips_both_recipients(): void
     {
         [$results] = $this->overBudgetDelivery();
         self::assertSame([
-            'https://a.test/u1/inbox' => ['ok' => false, 'status' => null, 'error' => 'delivery budget exceeded'],
-            'https://b.test/u2/inbox' => ['ok' => false, 'status' => null, 'error' => 'delivery budget exceeded'],
+            'https://a.test/u1' => ['ok' => false, 'status' => null, 'error' => 'delivery budget exceeded'],
+            'https://b.test/u2' => ['ok' => false, 'status' => null, 'error' => 'delivery budget exceeded'],
         ], $results);
     }
 
@@ -444,10 +445,178 @@ final class DeliveryTest extends TestCase
     }
 
     /** 20 */
+    public function test_over_budget_no_fetches(): void
+    {
+        [, , $log] = $this->overBudgetDelivery();
+        self::assertSame(0, count($log->gets()));
+    }
+
+    /** 20 */
     public function test_over_budget_warns_once(): void
     {
         [$results, $modx] = $this->overBudgetDelivery();
         self::assertSame(1, $modx->logCount(modX::LOG_LEVEL_WARN, 'delivery budget exceeded'));
+    }
+
+    /** 20 — a slow resolve phase must not start a fresh POST budget */
+    public function test_slow_resolution_does_not_reopen_the_post_budget(): void
+    {
+        $log = new RequestLog();
+        $modx = Seeds::modx();
+        $actor = Seeds::actor($modx, Keys::generate(), 'alice', 1);
+        $modx->actors[] = $actor;
+        $slowDoc = static function (): Response {
+            usleep(80000);
+            return Http::jsonResponse(Seeds::remoteActorDoc(
+                'https://a.test/u1',
+                'https://a.test/u1/inbox',
+                self::FAKE_PEM,
+            ));
+        };
+        $delivery = new Delivery($modx, Http::client([$slowDoc], $log), ['budget' => 0.05]);
+        self::addFollowerRow($modx, 1, 'https://a.test/u1');
+        self::addFollowerRow($modx, 1, 'https://b.test/u2');
+
+        $results = $delivery->deliver(self::activityRow($modx), $actor);
+
+        self::assertCount(1, $log->gets());
+        self::assertSame(0, count($log->posts()));
+        self::assertSame('delivery budget exceeded', $results['https://a.test/u1/inbox']['error']);
+        self::assertSame('delivery budget exceeded', $results['https://b.test/u2']['error']);
+        self::assertSame(1, $modx->logCount(modX::LOG_LEVEL_WARN, 'delivery budget exceeded'));
+    }
+
+    /** 20 — the resolved transport options, clamped to the two budget phases */
+    public function test_delivery_requests_clamp_timeouts_and_disable_redirects(): void
+    {
+        [, , , , $log] = $this->sharedInboxDelivery();
+        self::assertCount(5, $log->options);
+        foreach ($log->all() as $index => $request) {
+            $options = $log->optionsAt($index);
+            $ceiling = $request->getMethod() === 'GET' ? 3.0 : 5.0;
+            self::assertFalse($options['allow_redirects'], $request->getMethod() . ' redirects');
+            self::assertFalse($options['http_errors'], $request->getMethod() . ' http_errors');
+            self::assertGreaterThanOrEqual(0.1, $options['timeout']);
+            self::assertLessThanOrEqual($ceiling, $options['timeout']);
+            self::assertLessThanOrEqual(3.0, $options['connect_timeout']);
+        }
+    }
+
+    /** 20 — the single-inbox path has no deadline: the 10 s / 3 s ceilings apply */
+    public function test_deliver_to_inbox_transport_options(): void
+    {
+        $log = new RequestLog();
+        $modx = Seeds::modx();
+        $actor = Seeds::actor($modx, Keys::generate(), 'alice', 1);
+        $modx->actors[] = $actor;
+        $delivery = new Delivery($modx, Http::client([new Response(202)], $log));
+        $delivery->deliverToInbox('https://remote.example/inbox', [
+            '@context' => \MatDave\ActivityPub\Utils\ActivityBuilder::CONTEXT,
+            'type' => 'Create',
+        ], $actor);
+
+        $options = $log->optionsAt(0);
+        self::assertEquals(10.0, $options['timeout']);
+        self::assertEquals(3.0, $options['connect_timeout']);
+        self::assertFalse($options['allow_redirects']);
+        self::assertFalse($options['http_errors']);
+    }
+
+    /** 20 — http_errors off under Guzzle's real middleware: 500 is a status */
+    public function test_http_500_reported_under_real_middleware(): void
+    {
+        [$results] = $this->middlewareFailureDelivery(new Response(500));
+        self::assertSame(
+            ['ok' => false, 'status' => 500, 'error' => 'HTTP status 500'],
+            $results['https://a.test/u1/inbox'],
+        );
+    }
+
+    /** 20 */
+    public function test_http_404_reported_under_real_middleware(): void
+    {
+        [$results] = $this->middlewareFailureDelivery(new Response(404));
+        self::assertSame(
+            ['ok' => false, 'status' => 404, 'error' => 'HTTP status 404'],
+            $results['https://a.test/u1/inbox'],
+        );
+    }
+
+    /** @return array{0: array} one follower whose POST fails with $failure */
+    private function middlewareFailureDelivery(Response $failure): array
+    {
+        [$modx, $actor, $delivery] = $this->deliveryEnv([
+            Http::jsonResponse(Seeds::remoteActorDoc('https://a.test/u1', 'https://a.test/u1/inbox', self::FAKE_PEM)),
+            $failure,
+        ], Keys::generate(), [], true);
+        self::addFollowerRow($modx, 1, 'https://a.test/u1');
+        return [$delivery->deliver(self::activityRow($modx), $actor)];
+    }
+
+    /** 20 — result completeness: an unfetchable follower is visible */
+    public function test_unreachable_follower_is_reported(): void
+    {
+        $uri = 'https://dead.test/u1';
+        [$modx, $actor, $delivery, $log] = $this->deliveryEnv([
+            new ConnectException('cURL error 28: timed out', new Request('GET', $uri)),
+        ], Keys::generate());
+        self::addFollowerRow($modx, 1, $uri);
+
+        $results = $delivery->deliver(self::activityRow($modx), $actor);
+
+        self::assertSame(
+            [$uri => ['ok' => false, 'status' => null, 'error' => 'actor unreachable']],
+            $results,
+        );
+        self::assertSame(0, count($log->posts()));
+    }
+
+    /** 20 — a dead actor is remembered instead of re-fetched every publish */
+    public function test_failed_fetch_is_negative_cached(): void
+    {
+        $uri = 'https://dead.test/u1';
+        $modx = Seeds::modx();
+        $modx->cacheManager = new FakeCacheManager();
+        $actor = Seeds::actor($modx, Keys::generate(), 'alice', 1);
+        $modx->actors[] = $actor;
+        $log = new RequestLog();
+        $delivery = new Delivery($modx, Http::client([
+            new ConnectException('cURL error 28: timed out', new Request('GET', $uri)),
+        ], $log));
+        self::addFollowerRow($modx, 1, $uri);
+
+        $first = $delivery->deliver(self::activityRow($modx), $actor);
+        $second = $delivery->deliver(self::activityRow($modx), $actor);
+
+        self::assertCount(1, $log->gets());
+        self::assertSame('actor unreachable', $first[$uri]['error']);
+        self::assertSame('actor unreachable', $second[$uri]['error']);
+    }
+
+    /** 20 — once the tombstone expires, a success is cached and delivered */
+    public function test_success_after_negative_cache_expiry_delivers(): void
+    {
+        $uri = 'https://flaky.test/u1';
+        $inbox = $uri . '/inbox';
+        $modx = Seeds::modx();
+        $modx->cacheManager = new FakeCacheManager();
+        $actor = Seeds::actor($modx, Keys::generate(), 'alice', 1);
+        $modx->actors[] = $actor;
+        $log = new RequestLog();
+        $delivery = new Delivery($modx, Http::client([
+            new ConnectException('cURL error 28: timed out', new Request('GET', $uri)),
+            Http::jsonResponse(Seeds::remoteActorDoc($uri, $inbox, self::FAKE_PEM)),
+            new Response(202),
+        ], $log));
+        self::addFollowerRow($modx, 1, $uri);
+
+        $delivery->deliver(self::activityRow($modx), $actor);
+        unset($modx->cacheManager->store['actors/miss/' . md5($uri)]); // the TTL elapsed
+        $results = $delivery->deliver(self::activityRow($modx), $actor);
+
+        self::assertSame(['ok' => true, 'status' => 202, 'error' => null], $results[$inbox]);
+        self::assertArrayHasKey('actors/' . md5($uri), $modx->cacheManager->store);
+        self::assertCount(2, $log->gets());
     }
 
     // --- 21. delivery: key generation impossible --------------------------

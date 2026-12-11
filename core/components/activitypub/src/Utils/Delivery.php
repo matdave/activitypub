@@ -10,6 +10,8 @@ use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\Signatures\MessageSigner;
 use MODX\Revolution\modX;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
 use Throwable;
 use xPDO\xPDO;
 
@@ -19,23 +21,48 @@ use xPDO\xPDO;
  */
 class Delivery
 {
-    /** Whole-batch time budget in seconds before remaining inboxes are skipped */
+    /*
+     * Delivery timing, all code-level defaults for a later settings task.
+     *
+     * The whole publish runs against DEFAULT_BUDGET. Resolving recipients may
+     * consume at most RESOLUTION_SHARE of it, reserving the rest (2 s of the
+     * default 5 s) for the POSTs: a cold or dead follower list must not starve
+     * the inboxes that did resolve. Each request is clamped to the remaining
+     * budget, never above DEFAULT_TIMEOUT, with MIN_REQUEST_TIMEOUT as the
+     * smallest slice handed to the socket.
+     */
     private const DEFAULT_BUDGET = 5.0;
 
-    /** Per-request timeout in seconds for the lazily created Guzzle client */
-    private const DEFAULT_TIMEOUT = 10;
+    /** Actor fetches may use at most this share of the budget (60%) */
+    private const RESOLUTION_SHARE = 0.6;
+
+    /** Per-request timeout ceiling in seconds, also the config default */
+    private const DEFAULT_TIMEOUT = 10.0;
+
+    /** Per-request connect timeout ceiling in seconds */
+    private const CONNECT_TIMEOUT = 3.0;
+
+    /** Smallest timeout asked of the socket, bounding deadline overshoot */
+    private const MIN_REQUEST_TIMEOUT = 0.1;
 
     /** Seconds a fetched remote actor document stays in the MODX cache */
     private const ACTOR_CACHE_TTL = 300;
 
+    /** Seconds a failed remote actor fetch is remembered (negative cache) */
+    private const ACTOR_MISS_TTL = 300;
+
     /** MODX cache provider namespace shared with MessageVerifier */
     private const CACHE_PROVIDER = 'activitypub';
+
+    /** Rows one publish drain or worker batch may claim */
+    private const QUEUE_BATCH = 50;
 
     private modX $modx;
     private ?Client $client;
     private array $config;
     private ?ActivityBuilder $builder = null;
     private ?Blocklist $blocklist = null;
+    private ?DeliveryQueue $queue = null;
 
     /** signingCredentials() results, memoized per actor id (one request) */
     private array $credentials = [];
@@ -48,15 +75,41 @@ class Delivery
     }
 
     /**
+     * Test seam: inject the delivery queue (or null to fall back to the lazily
+     * created one). A queue whose store is not installed leaves delivery on
+     * the synchronous path, so a pre-install site keeps today's behaviour.
+     */
+    public function setQueue(?DeliveryQueue $queue): void
+    {
+        $this->queue = $queue;
+    }
+
+    /**
      * Deliver a saved activity to the inboxes of its audience.
      *
      * $activityDoc overrides the JSON-LD built from the row; $recipients
      * overrides the audience taken from the document's to/cc.
      *
-     * @return array [inboxUrl => ['ok' => bool, 'status' => int|null, 'error' => string|null]]
+     * The result map is keyed by inbox URL for attempted deliveries. A
+     * recipient no inbox could be resolved for (fetch failed, budget spent)
+     * appears under its actor URI instead, so skips stay visible without
+     * changing the value shape callers already read.
+     *
+     * When the delivery queue is installed the frozen document is enqueued
+     * for every resolved inbox and drained inside the same budget, so a
+     * failed or budget-skipped POST is retained for the cron worker. A
+     * pre-install site (or a queue failure at enqueue time) keeps the
+     * synchronous path.
+     *
+     * @return array [inbox or recipient uri => ['ok' => bool, 'status' => int|null, 'error' => string|null]]
      */
     public function deliver(Activity $activity, Actor $actor, ?array $activityDoc = null, ?array $recipients = null): array
     {
+        $budget = $this->budget();
+        $deadline = microtime(true) + $budget;
+        // resolution gets at most RESOLUTION_SHARE, never past the batch deadline
+        $resolutionDeadline = min($deadline, microtime(true) + $budget * self::RESOLUTION_SHARE);
+
         $owner = $this->ownerUri($actor);
         $doc = $activityDoc ?? $this->getBuilder()->buildActivity($activity, $owner);
 
@@ -70,37 +123,88 @@ class Delivery
             array_values((array)($doc['to'] ?? [])),
             array_values((array)($doc['cc'] ?? [])),
         );
-        $inboxes = $this->resolveInboxes($actor, $owner, $audiences);
-        if ($inboxes === []) {
+        $resolved = $this->resolveInboxes($actor, $owner, $audiences, $resolutionDeadline);
+        $inboxes = $resolved['inboxes'];
+        $results = $resolved['results'];
+        if ($inboxes === [] && $results === []) {
             return [];
         }
 
         $keyId = $owner . '#main-key';
-        $budget = microtime(true) + $this->budget();
-        $results = [];
-        $skipped = 0;
-        foreach ($inboxes as $inbox) {
-            if (microtime(true) > $budget) {
+        $skipped = $resolved['budgetSkipped'];
+        $activityId = (int)$activity->get('id') ?: null;
+
+        if ($this->queueEnabled()) {
+            try {
+                // recover rows a crashed publish left leased, so this drain sees them
+                $this->getQueue()->releaseStale(DeliveryQueue::LEASE_TIMEOUT);
+                $queued = $this->getQueue()->enqueueWithIds((int)$actor->get('id'), $doc, $inboxes, $activityId);
+            } catch (Throwable $e) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: unable to enqueue the activity for retry, falling back to a direct send: ' . $e->getMessage());
+                $queued = null;
+            }
+            if ($queued !== null) {
+                return $this->drainQueued($queued, $results, $skipped, $deadline);
+            }
+        }
+
+        foreach (array_keys($inboxes) as $inbox) {
+            if (microtime(true) >= $deadline) {
                 $skipped++;
-                $results[$inbox] = ['ok' => false, 'status' => null, 'error' => 'delivery budget exceeded'];
+                $results[$inbox] = $this->skipResult('delivery budget exceeded');
                 continue;
             }
-            $results[$inbox] = $this->postSigned($inbox, $doc, $keyId, $privateKey);
+            $results[$inbox] = $this->postSigned($inbox, $doc, $keyId, $privateKey, $deadline);
         }
         if ($skipped > 0) {
-            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: delivery budget exceeded, ' . $skipped . ' inbox(es) not attempted for activity ' . $activity->get('id') . '.');
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: delivery budget exceeded, ' . $skipped . ' recipient(s) not attempted for activity ' . $activity->get('id') . '.');
         }
         return $results;
     }
 
     /**
      * Sign and POST one document to one inbox; the shared signing path for
-     * batch delivery and replies such as Accept.
+     * replies such as Accept.
+     *
+     * With the queue installed the document is enqueued with a null activity
+     * id and drained immediately, so a failed interaction is retried by the
+     * worker while the caller still gets today's ['ok','status','error'].
      *
      * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null]
      */
     public function deliverToInbox(string $inbox, array $doc, Actor $actor): array
     {
+        return $this->deliverToInboxFor($inbox, $inbox, $doc, $actor);
+    }
+
+    /**
+     * deliverToInbox() with the remote actor URI the inbox belongs to. The
+     * queue row keeps it as the recipient; the POST still goes to $inbox.
+     *
+     * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null]
+     */
+    public function deliverToInboxFor(string $inbox, string $recipient, array $doc, Actor $actor): array
+    {
+        if ($this->queueEnabled()) {
+            try {
+                $queued = $this->getQueue()->enqueueWithIds((int)$actor->get('id'), $doc, [$inbox => $recipient]);
+            } catch (Throwable $e) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: unable to enqueue the inbox delivery, falling back to a direct send: ' . $e->getMessage());
+                $queued = null;
+            }
+            if (is_array($queued) && $queued !== []) {
+                $id = (int)array_key_first($queued);
+                $outcomes = $this->getQueue()->drain(1, null, fn(array $row): array => $this->sendQueuedRow($row), [$id]);
+                if (isset($outcomes[$id])) {
+                    return [
+                        'ok' => (bool)$outcomes[$id]['ok'],
+                        'status' => $outcomes[$id]['status'],
+                        'error' => $outcomes[$id]['ok'] ? null : $outcomes[$id]['error'],
+                    ];
+                }
+                return $this->skipResult('queued for retry');
+            }
+        }
         $privateKey = $this->resolvePrivateKey($actor);
         if ($privateKey === null) {
             return ['ok' => false, 'status' => null, 'error' => 'actor private key unavailable'];
@@ -109,17 +213,157 @@ class Delivery
     }
 
     /**
+     * The publish-side drain: send the freshly enqueued rows first, then any
+     * backlog that is already due, and map the outcomes back to today's
+     * result shape. Rows the budget could not reach stay pending and are
+     * reported as skipped; the cron worker retries them.
+     *
+     * @param array<int, array> $queued enqueueWithIds() rows
+     * @param array<string, array> $results resolution results to keep
+     * @return array<string, array>
+     */
+    private function drainQueued(array $queued, array $results, int $skipped, float $deadline): array
+    {
+        $ids = array_map('intval', array_keys($queued));
+        $outcomes = $this->getQueue()->drain(self::QUEUE_BATCH, $deadline, fn(array $row): array => $this->sendQueuedRow($row, $deadline), $ids);
+
+        foreach ($ids as $id) {
+            $inbox = (string)($queued[$id]['inbox'] ?? '');
+            if ($inbox === '') {
+                continue;
+            }
+            if (isset($outcomes[$id])) {
+                $results[$inbox] = [
+                    'ok' => (bool)$outcomes[$id]['ok'],
+                    'status' => $outcomes[$id]['status'],
+                    'error' => $outcomes[$id]['ok'] ? null : $outcomes[$id]['error'],
+                ];
+                continue;
+            }
+            $results[$inbox] = $this->skipResult('delivery budget exceeded');
+            $skipped++;
+        }
+        if ($skipped > 0) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: delivery budget exceeded, ' . $skipped . ' recipient(s) queued for retry.');
+        }
+        return $results;
+    }
+
+    /**
+     * Send one claimed queue row: the actor row is read at send time for the
+     * private key, so a deleted actor is a permanent failure, not a retry.
+     *
+     * @param array<string, mixed> $row
+     * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null, 'dead' => bool]
+     */
+    public function sendQueuedRow(array $row, ?float $deadline = null): array
+    {
+        $actorId = (int)($row['actor'] ?? 0);
+        $actor = $actorId > 0 ? $this->modx->getObject(Actor::class, $actorId) : null;
+        if (!$actor instanceof Actor) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: queued delivery ' . ($row['id'] ?? '?') . ' has no actor, marking it dead.');
+            return ['ok' => false, 'status' => null, 'error' => 'actor missing', 'dead' => true];
+        }
+        $payload = (string)($row['payload'] ?? '');
+        if ($payload === '') {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub Delivery: queued delivery ' . ($row['id'] ?? '?') . ' carries no payload, marking it dead.');
+            return ['ok' => false, 'status' => null, 'error' => 'empty payload', 'dead' => true];
+        }
+        $result = $this->sendFrozen((string)($row['inbox'] ?? ''), $payload, $actor, $deadline);
+        $result['dead'] = false;
+        return $result;
+    }
+
+    /**
+     * Sign and POST a frozen payload with an actor's current key. Shared by
+     * the publish drain and the cron worker through sendQueuedRow().
+     *
+     * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null]
+     */
+    public function sendFrozen(string $inbox, string $json, Actor $actor, ?float $deadline = null): array
+    {
+        $privateKey = $this->resolvePrivateKey($actor);
+        if ($privateKey === null) {
+            return ['ok' => false, 'status' => null, 'error' => 'actor private key unavailable'];
+        }
+        return $this->postSignedBody($inbox, $json, $this->ownerUri($actor) . '#main-key', $privateKey, $deadline);
+    }
+
+    /**
+     * Retry the queue: release expired worker leases, claim a batch and send
+     * it. The CLI worker and the in-process harness share this method.
+     *
+     * @return array{installed: bool, released: int, claimed: int, sent: int, failed: int, dead: int, skipped: int}
+     */
+    public function processQueue(int $limit = self::QUEUE_BATCH, ?float $budget = null): array
+    {
+        $summary = ['installed' => false, 'released' => 0, 'claimed' => 0, 'sent' => 0, 'failed' => 0, 'dead' => 0, 'skipped' => 0];
+        $queue = $this->getQueue();
+        if (!$queue->isInstalled()) {
+            return $summary;
+        }
+        $summary['installed'] = true;
+        $summary['released'] = $queue->releaseStale(DeliveryQueue::LEASE_TIMEOUT);
+        $deadline = $budget === null ? null : microtime(true) + $budget;
+        $outcomes = $queue->drain($limit, $deadline, fn(array $row): array => $this->sendQueuedRow($row));
+        $summary['claimed'] = count($outcomes);
+        foreach ($outcomes as $outcome) {
+            match ($outcome['state'] ?? '') {
+                'sent' => $summary['sent']++,
+                'dead' => $summary['dead']++,
+                'skipped' => $summary['skipped']++,
+                default => $summary['failed']++,
+            };
+        }
+        return $summary;
+    }
+
+    private function getQueue(): DeliveryQueue
+    {
+        return $this->queue ??= new DeliveryQueue($this->modx);
+    }
+
+    /**
+     * The queue is used only when its table exists (the install creates it);
+     * a pre-install site keeps the synchronous delivery. A broken probe never
+     * breaks publishing.
+     */
+    private function queueEnabled(): bool
+    {
+        try {
+            return $this->getQueue()->isInstalled();
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Signed GET of a remote actor document (secure-mode remotes refuse
      * unsigned fetches), served from the MODX cache (TTL 300s) once fetched.
      * $signer is the local actor the HTTP signature is made with; without
      * one (or without a usable key) the GET goes out unsigned, as before.
+     *
+     * A failed fetch is tombstoned for ACTOR_MISS_TTL so a dead follower does
+     * not cost a fresh timeout on every publish.
      */
     public function fetchActor(string $url, ?Actor $signer = null): ?array
+    {
+        return $this->fetchActorWithin($url, $signer, null);
+    }
+
+    /**
+     * fetchActor() with a deadline-aware per-request timeout. Kept private so
+     * the public two-argument seam subclasses override stays compatible.
+     */
+    private function fetchActorWithin(string $url, ?Actor $signer, ?float $deadline): ?array
     {
         $cacheKey = 'actors/' . md5($url);
         $cached = $this->cacheGet($cacheKey);
         if (is_array($cached)) {
             return $cached;
+        }
+        if ($this->cacheGet($this->missKey($url)) !== null) {
+            return null;
         }
         $request = new Request('GET', $url, [
             'Accept' => 'application/activity+json',
@@ -133,20 +377,24 @@ class Delivery
             }
         }
         try {
-            $response = $this->getClient()->send($request);
+            $response = $this->send($request, $deadline);
             if ($response->getStatusCode() !== 200) {
                 $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: fetch of remote actor ' . $url . ' returned status ' . $response->getStatusCode() . '.');
+                $this->rememberMiss($url);
                 return null;
             }
             $doc = json_decode((string)$response->getBody(), true);
         } catch (Throwable $e) {
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: unable to fetch remote actor ' . $url . ': ' . $e->getMessage());
+            $this->rememberMiss($url);
             return null;
         }
         if (!is_array($doc)) {
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: remote actor ' . $url . ' returned invalid JSON.');
+            $this->rememberMiss($url);
             return null;
         }
+        // the positive key wins on lookup, so a later success outlives the tombstone
         $this->cacheSet($cacheKey, $doc, self::ACTOR_CACHE_TTL);
         return $doc;
     }
@@ -208,14 +456,24 @@ class Delivery
     /**
      * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null]
      */
-    private function postSigned(string $inbox, array $doc, string $keyId, string $privateKey): array
+    private function postSigned(string $inbox, array $doc, string $keyId, string $privateKey, ?float $deadline = null): array
     {
         $json = json_encode($doc);
         if ($json === false) {
             $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub Delivery: could not encode the activity for ' . $inbox . ': ' . json_last_error_msg());
             return ['ok' => false, 'status' => null, 'error' => 'json encode failed: ' . json_last_error_msg()];
         }
+        return $this->postSignedBody($inbox, $json, $keyId, $privateKey, $deadline);
+    }
 
+    /**
+     * POST an already serialized document, so a queued retry sends the exact
+     * bytes frozen at enqueue time rather than a re-encoding.
+     *
+     * @return array ['ok' => bool, 'status' => int|null, 'error' => string|null]
+     */
+    private function postSignedBody(string $inbox, string $json, string $keyId, string $privateKey, ?float $deadline = null): array
+    {
         $request = new Request('POST', $inbox, [
             'Content-Type' => 'application/activity+json',
         ], $json);
@@ -227,7 +485,7 @@ class Delivery
         }
 
         try {
-            $response = $this->getClient()->send($request);
+            $response = $this->send($request, $deadline);
         } catch (Throwable $e) {
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub Delivery: unable to POST to ' . $inbox . ': ' . $e->getMessage());
             return ['ok' => false, 'status' => null, 'error' => $e->getMessage()];
@@ -247,12 +505,18 @@ class Delivery
      * on blocklisted hosts are skipped, and a batch that is blocked entirely
      * produces no inbox at all.
      *
+     * Actor fetches stop at $deadline; every recipient still unfetched is
+     * returned as a budget skip so the caller can report it. Fetch failures
+     * are returned under the recipient URI with 'actor unreachable'.
+     *
      * @param string[] $audiences
-     * @return string[]
+     * @return array{inboxes: array<string, string>, results: array<string, array>, budgetSkipped: int}
      */
-    private function resolveInboxes(Actor $actor, string $owner, array $audiences): array
+    private function resolveInboxes(Actor $actor, string $owner, array $audiences, float $deadline): array
     {
         $inboxes = [];
+        $results = [];
+        $budgetSkipped = 0;
         $blocked = 0;
         foreach ($audiences as $audience) {
             if (!is_string($audience) || !str_starts_with($audience, 'http')) {
@@ -271,16 +535,42 @@ class Delivery
                         $blocked += $this->skipBlocked($followerUri);
                         continue;
                     }
-                    $this->collectInbox($this->fetchActor($followerUri, $actor), $inboxes);
+                    if (microtime(true) >= $deadline) {
+                        $results[$followerUri] = $this->skipResult('delivery budget exceeded');
+                        $budgetSkipped++;
+                        continue;
+                    }
+                    $remote = $this->fetchActorWithin($followerUri, $actor, $deadline);
+                    if ($remote === null) {
+                        $results[$followerUri] = $this->skipResult('actor unreachable');
+                        continue;
+                    }
+                    $this->collectInbox($remote, $inboxes, $followerUri);
                 }
                 continue;
             }
-            $this->collectInbox($this->fetchActor($audience, $actor), $inboxes);
+            if (microtime(true) >= $deadline) {
+                $results[$audience] = $this->skipResult('delivery budget exceeded');
+                $budgetSkipped++;
+                continue;
+            }
+            $remote = $this->fetchActorWithin($audience, $actor, $deadline);
+            if ($remote === null) {
+                $results[$audience] = $this->skipResult('actor unreachable');
+                continue;
+            }
+            $this->collectInbox($remote, $inboxes, $audience);
         }
         if ($blocked > 0) {
             $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub Delivery: ' . $blocked . ' blocked recipient(s) skipped for actor ' . $actor->get('username') . '.');
         }
-        return array_keys($inboxes);
+        return ['inboxes' => $inboxes, 'results' => $results, 'budgetSkipped' => $budgetSkipped];
+    }
+
+    /** A result entry for a recipient no inbox could be resolved for. */
+    private function skipResult(string $error): array
+    {
+        return ['ok' => false, 'status' => null, 'error' => $error];
     }
 
     private function skipBlocked(string $uri): int
@@ -309,7 +599,7 @@ class Delivery
         return $uris;
     }
 
-    private function collectInbox(?array $remoteActor, array &$inboxes): void
+    private function collectInbox(?array $remoteActor, array &$inboxes, string $recipient): void
     {
         if ($remoteActor === null) {
             return;
@@ -327,7 +617,8 @@ class Delivery
                 $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub Delivery: skipping inbox ' . $inbox . ', its host is on the blocklist.');
                 continue;
             }
-            $inboxes[$inbox] = true;
+            // first recipient wins for a shared inbox; all get the same payload
+            $inboxes[$inbox] ??= $recipient;
             return;
         }
     }
@@ -339,7 +630,47 @@ class Delivery
 
     private function getClient(): Client
     {
-        return $this->client ??= new Client(['timeout' => $this->config['timeout'] ?? self::DEFAULT_TIMEOUT]);
+        // Fallback defaults only: send() applies the delivery options to every
+        // request, so an injected client (config/dependencies.php) and this
+        // lazily built one behave identically.
+        return $this->client ??= new Client(['timeout' => (float)($this->config['timeout'] ?? self::DEFAULT_TIMEOUT)]);
+    }
+
+    /**
+     * One place for the delivery transport policy: no redirects (an inbox must
+     * not move the POST elsewhere), non-2xx returned as responses, and both
+     * timeouts clamped to what is left of the budget.
+     *
+     * http_errors is read per request by Guzzle 7's http_errors middleware. The
+     * test handler stack omits that middleware, where the option is inert.
+     */
+    private function send(RequestInterface $request, ?float $deadline = null): ResponseInterface
+    {
+        return $this->getClient()->send($request, $this->requestOptions($deadline));
+    }
+
+    /** @return array{timeout: float, connect_timeout: float, allow_redirects: false, http_errors: false} */
+    private function requestOptions(?float $deadline): array
+    {
+        $ceiling = max(0.001, (float)($this->config['timeout'] ?? self::DEFAULT_TIMEOUT));
+        $remaining = $deadline === null ? $ceiling : $deadline - microtime(true);
+        $timeout = max(self::MIN_REQUEST_TIMEOUT, min($ceiling, $remaining));
+        return [
+            'timeout' => $timeout,
+            'connect_timeout' => max(self::MIN_REQUEST_TIMEOUT, min(self::CONNECT_TIMEOUT, $timeout)),
+            'allow_redirects' => false,
+            'http_errors' => false,
+        ];
+    }
+
+    private function missKey(string $url): string
+    {
+        return 'actors/miss/' . md5($url);
+    }
+
+    private function rememberMiss(string $url): void
+    {
+        $this->cacheSet($this->missKey($url), ['miss' => true], self::ACTOR_MISS_TTL);
     }
 
     private function cacheGet(string $cacheKey): mixed

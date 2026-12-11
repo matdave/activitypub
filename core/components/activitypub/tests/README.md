@@ -17,14 +17,15 @@ prunes](#the-sanctioned-prunes).
 From the component directory `core/components/activitypub/`:
 
 ```sh
-vendor/bin/phpunit                                # everything (Unit + Conformance)
-vendor/bin/phpunit --testsuite Unit               # the Unit suite
+vendor/bin/phpunit                                # every suite: Unit + Conformance
+vendor/bin/phpunit --testsuite Unit               # fast iteration: Unit only
 vendor/bin/phpunit --testsuite Conformance        # the artifact conformance suite
 vendor/bin/phpunit tests/Unit/Plugin/ResourceTabTest.php   # one class
 ```
 
-`phpunit.xml` (component root) defines both suites: `tests/Unit` (default)
-and `tests/Conformance`. The bootstrap is `tests/bootstrap.php` (autoloading
+`phpunit.xml` (component root) defines both suites: `tests/Unit` and
+`tests/Conformance`; the bare command runs both. `--testsuite Unit` is the
+fast-iteration subset. The bootstrap is `tests/bootstrap.php` (autoloading
 plus a UTC clock); `composer.json` maps `MatDave\ActivityPub\Tests\` onto
 `tests/`.
 
@@ -52,17 +53,18 @@ tests/
         RequestLog.php             the recorded requests + keyId reader
         Seeds.php                  the parameterized seeds of the suite
         Signature.php              signed request builders + verify round-trip
+        MemoryDeliveryQueueStore.php  the in-memory queue store
         Fakes/                     the row fakes (Actor, Activity, Follower,
-                                   Inbound, Outbound, ResourceData, ManagerLog,
-                                   Resource, User, Lexicon, Services, Pdo,
-                                   CountQuery, …)
+                                   Inbound, Outbound, Delivery, ResourceData,
+                                   ManagerLog, Resource, User, Lexicon, Services,
+                                   Pdo, CountQuery, …)
     Unit/
         Api/                       the federation endpoints
         Install/                   install-time behavior
         Plugin/                    the publish plugin and the resource tab
         Processors/                the manager CRUD processors
         Service/                   the Service helpers
-        Utils/                     ActivityBuilder, Delivery, Backfill
+        Utils/                     ActivityBuilder, Delivery, DeliveryQueue, Backfill
 ```
 
 ## The conversions
@@ -80,7 +82,7 @@ conversion (equal or higher: a few old checks were split).
 | `ap_phase3_test.php` | 80 | `Unit/Plugin/PublishPluginTest` (shared) | 116 (with 6a) |
 | `ap_phase6a_test.php` | 77 | `Unit/Service/NormalizeBasePathTest` (10) + `Unit/Plugin/PublishPluginTest` (36) | 31 pruned |
 | `ap_suppression_test.php` | 36 | `Unit/Plugin/SuppressionTest` | 36 |
-| `ap_phase5a_test.php` | 195 | `Unit/Processors/ActorCrudTest` (116) + `Unit/Processors/RemovalTest` (26) | 52 pruned |
+| `ap_phase5a_test.php` | 195 | `Unit/Processors/ActorCrudTest` (116) + `Unit/Processors/RemovalTest` (26) + `Unit/Processors/FollowerLifecycleTest` §8 (7) | 45 pruned |
 | `ap_hotfix_manager_test.php` | 11 | `Unit/Install/ControllerResolutionTest` | 11 |
 | `ap_element_naming_test.php` | 22 | `Conformance/GpmYamlElementsTest` | 23 |
 | `ap_template_filter_test.php` | 95 | `Unit/Service/TemplateAllowedTest` | 95 |
@@ -101,11 +103,40 @@ conversion (equal or higher: a few old checks were split).
 | `ap_phase65b_test.php` | 105 | `Unit/Utils/SiteUrlTest` | 105 |
 | `ap_posts_redirect_test.php` | 32 | `Unit/Api/PostsRedirectTest` | 31 |
 
-The version-literal check (`0.7.2` in `_build/gpm.yaml` matching
+The version-literal check (`0.8.1` in `_build/gpm.yaml` matching
 `Service::VERSION`) stays inline in `Unit/Plugin/ResourceTabTest` and is also
 covered by `Unit/Service/SendOutboundTest`; it is deliberately **not**
 duplicated in the Conformance suite. Lexicon assertions stayed inline where
 they lived (the manager-UI sections of the processors tests).
+
+## The 0.8.x additions
+
+These classes cover the durable delivery queue, the actor soft delete, the
+queue-health banner and (0.8.1) retention pruning. They are new behaviour, not
+conversions of an old harness; counts are from the final `vendor/bin/phpunit` run.
+
+The 0.8.1 retention work adds `DeliveryQueue::prune()`, the bounded
+`XpdoDeliveryQueueStore::prune()` delete, the `--prune-only` worker flag and the
+`activitypub.delivery_retention_days` / `activitypub.delivery_prune_batch`
+settings.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Utils/DeliveryQueueTest` | 32 | 104 |
+| `Unit/Utils/QueuedDeliveryTest` | 17 | 59 |
+| `Unit/Utils/XpdoDeliveryQueueStoreTest` | 11 | 21 |
+| `Unit/Service/QueuedServiceTest` | 5 | 23 |
+| `Unit/Processors/QueueStatusTest` | 22 | 50 |
+| `Unit/Service/ActorSoftDeleteTest` | 31 | 98 |
+
+`tests/Support/MemoryDeliveryQueueStore.php` is the in-memory
+`DeliveryQueueStore` double: it mirrors the unique activity/inbox/recipient
+key, the due scan order, the guarded claim, the lease release and the bounded
+resolved-row prune, so the queue policy is tested without SQL. `tests/Support/Fakes/FakeDelivery.php` is the
+`ap_delivery` row fake backed by the shared `ArrayRow` trait; `FakeModx` keeps
+those rows in `$deliveries`, which lets the status processor and the soft-delete
+tests read queue state directly. The xPDO store itself is covered separately
+by `XpdoDeliveryQueueStoreTest`, whose `exec()` double asserts the SQL shape.
 
 ## The sanctioned prunes
 
@@ -164,16 +195,22 @@ and `Unit/Processors/FollowerLifecycleTest`:
   throughout; *flagged*: the explicit null-reset behavior is not re-run
   literally.
 
-### `ap_phase5a_test.php` §6–8b (52 checks) — pruned
+### `ap_phase5a_test.php` §7–8b (45 checks) — pruned
 
-The follower list/approval/remove federation. Subsumed by
+The follower approval/remove federation. Subsumed by
 `Unit/Processors/FollowerLifecycleTest` (the lifecycle over the real signed
 delivery) and `Unit/Processors/ManualApprovalTest`:
 
-- **§6 "6a"–"6g" (the follower GetList grid)** — *flagged*: not actually
-  covered by the subsuming tests (they drive `UpdateFromGrid`/`Remove`
-  only); dropped with the block. The follower grid therefore has no direct
-  list coverage.
+Section 6 (the follower GetList grid) is not among them: it was restored in
+`FollowerLifecycleTest` §8 (`test_follower_grid_*`) — the total, the default
+newest-first order, the actor filter, the approved/pending filter (approved
+only, pending only, combined with the actor filter and with the search, and an
+unknown value ignored as no filter), the case-insensitive LIKE search on the
+remote URI, the exact row columns and the anonymous login gate (also with an
+approved filter set). The old "no secrets" check (6g) could only ever pass (the
+`Follower` model has no secret column and the grid joins nothing), so it is
+pinned as the exact row shape instead.
+
 - **§7 "7a"–"7p" (approve via the grid + the Accept federation)** →
   `FollowerLifecycleTest` §1 (approve 0→1: exactly one POST, inbox, byte-exact
   shape, verified signature, fetch+POST only) + `ManualApprovalTest` §5–6
@@ -261,7 +298,7 @@ is expected to be a constraint bump, not a rewrite.
 
 | Script | Purpose |
 | --- | --- |
-| `ap-phase3-gen.php` | Regenerates the model maps from `schema/activitypub.mysql.schema.xml` with the in-repo vendor xPDO. Usage: `php ap-phase3-gen.php <outDir>`. |
+| `generate-schema.php` | Regenerates the model maps from `schema/activitypub.mysql.schema.xml` with the in-repo vendor xPDO. Usage: `php tests/generate-schema.php <outDir>`. |
 
 The xPDO query experiments of the phase 4 wave
 (`ap-phase4-sqltest*.php`, `ap-phase4b-sqltest.php`) were removed in the

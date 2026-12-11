@@ -42,6 +42,14 @@ final class SchemaRelationsTest extends TestCase
         self::assertGreaterThan(0, count(self::relations()));
     }
 
+    /** the delivery payload column is mediumtext */
+    public function test_the_delivery_payload_column_is_mediumtext(): void
+    {
+        $fields = self::schema()->xpath('//object[@class="Delivery"]/field[@key="payload"]');
+        self::assertCount(1, $fields);
+        self::assertSame('mediumtext', (string)$fields[0]['dbtype']);
+    }
+
     /** 9 {label} resolves as an FQCN */
     #[\PHPUnit\Framework\Attributes\DataProvider('schemaRelationsProvider')]
     public function test_schema_relation_resolves_as_an_fqcn(string $label, string $class): void

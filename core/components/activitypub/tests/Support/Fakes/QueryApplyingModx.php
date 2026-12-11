@@ -19,10 +19,14 @@ class QueryApplyingModx extends FakeModx
     /** Every query the controllers ran, as [kind, ...]. */
     public array $queries = [];
 
+    /** Hand out queries whose prepare() only returns the statement. */
+    public bool $prepareReturnsOnly = false;
+
     public function newQuery($className, $criteria = null, $cacheFlag = true)
     {
         $query = new FakeRowsQuery();
         $query->modx = $this;
+        $query->prepareReturnsOnly = $this->prepareReturnsOnly;
         return $query;
     }
 

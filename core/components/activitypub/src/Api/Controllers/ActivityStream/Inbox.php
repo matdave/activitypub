@@ -390,6 +390,12 @@ class Inbox extends Restful
             $this->modx->log(modX::LOG_LEVEL_WARN, "Follow activity for unknown local actor: " . $username);
             return false;
         }
+        // a soft-deleted actor accepts no new follows (no row, no Accept);
+        // it keeps serving its Person document until the purge
+        if ($nodeActor->isDeleted()) {
+            $this->modx->log(modX::LOG_LEVEL_INFO, "Follow activity for the soft-deleted local actor {$username}, ignoring.");
+            return false;
+        }
 
         $remote = $this->getDelivery()->fetchActor($followerUri, $nodeActor);
         if ($remote === null) {

@@ -6,6 +6,7 @@ use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
 use MODX\Revolution\modResource;
+use MODX\Revolution\modX;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -72,16 +73,59 @@ class NodeInfo extends Restful
     private function countActiveActors(int $since): int
     {
         $c = $this->modx->newQuery(Activity::class);
-        $c->where(
-            [
-                'actor:>' => 0,
-                'createdon:>' => $since,
-            ]
-        );
+        $where = [
+            'actor:>' => 0,
+            'createdon:>' => $since,
+        ];
+        // a soft-deleted actor still has activity rows; it is not an active user
+        $deleted = $this->deletedActorIds();
+        if ($deleted !== []) {
+            $where['actor:NOT IN'] = $deleted;
+        }
+        $c->where($where);
         $c->select('COUNT(DISTINCT actor)');
-        $c->prepare();
-        $c->stmt->execute();
-        return (int) $c->stmt->fetchColumn();
+        // xPDOQuery::prepare() returns the prepared statement; the public
+        // $stmt property is not part of its contract.
+        $stmt = $c->prepare();
+        if (!is_object($stmt)) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to prepare the active actor count query.');
+            return 0;
+        }
+        if (!$stmt->execute()) {
+            $error = method_exists($stmt, 'errorInfo') ? $stmt->errorInfo() : null;
+            $this->modx->log(
+                modX::LOG_LEVEL_ERROR,
+                'ActivityPub: unable to execute the active actor count query.' . ($error ? ' ' . print_r($error, true) : '')
+            );
+            return 0;
+        }
+        return (int) $stmt->fetchColumn();
+    }
+
+    /** @var int[]|null the soft-deleted actor ids, read once per request */
+    private ?array $deletedActorIds = null;
+
+    /**
+     * The ids of the soft-deleted actors, so the active counts can exclude
+     * them. A pre-upgrade table has no deletedon column: the read fails
+     * silently and the counts keep their old meaning.
+     *
+     * @return int[]
+     */
+    private function deletedActorIds(): array
+    {
+        if ($this->deletedActorIds !== null) {
+            return $this->deletedActorIds;
+        }
+        $this->deletedActorIds = [];
+        $rows = $this->modx->getIterator(Actor::class, ['deletedon:IS NOT' => null]);
+        if (!is_iterable($rows)) {
+            return $this->deletedActorIds;
+        }
+        foreach ($rows as $actor) {
+            $this->deletedActorIds[] = (int) $actor->get('id');
+        }
+        return $this->deletedActorIds;
     }
 
 }

@@ -29,6 +29,8 @@ class FakeRowsQuery
     /** @var array the select map */
     public array $select = [];
     public ?FakeRowsStatement $stmt = null;
+    /** When true, prepare() returns the statement without exposing it as $stmt. */
+    public bool $prepareReturnsOnly = false;
     /** The owning modX, set by QueryApplyingModx::newQuery(); prepares read its inbound store. */
     public ?\MatDave\ActivityPub\Tests\Support\FakeModx $modx = null;
 
@@ -129,7 +131,11 @@ class FakeRowsQuery
             }
             $groups[$key]['total']++;
         }
-        return $this->stmt = new FakeRowsStatement(array_values($groups));
+        $stmt = new FakeRowsStatement(array_values($groups));
+        if ($this->prepareReturnsOnly) {
+            return $stmt;
+        }
+        return $this->stmt = $stmt;
     }
 
     /** The conditions of one group, joined the way xPDO joins them. */

@@ -71,6 +71,8 @@ class Create extends CreateProcessor
         // keys are generated on first federation use, never accepted from a request
         $this->unsetProperty('privatekey');
         $this->unsetProperty('publickey');
+        // the soft-delete state is owned by the delete action and the purge
+        $this->unsetProperty('deletedon');
         $this->setProperty('createdon', time());
 
         return !$this->hasErrors();

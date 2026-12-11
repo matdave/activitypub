@@ -35,6 +35,12 @@ $_lang['activitypub.manage.remote_desc'] = 'Like and boost (Announce) posts of t
 
 $_lang['activitypub.home.page_title'] = 'ActivityPub Dashboard';
 
+// the delivery queue banner: a standing configuration error, not dismissible
+$_lang['activitypub.queue.banner_title'] = 'Delivery queue is not draining';
+$_lang['activitypub.queue.banner_message'] = '[[+count]] deliveries are waiting in the queue and the oldest has been there for over 90 minutes. Add this cron job so retries run:';
+$_lang['activitypub.queue.banner_message_one'] = '1 delivery is waiting in the queue and has been there for over 90 minutes. Add this cron job so retries run:';
+$_lang['activitypub.queue.banner_cron'] = 'Cron job';
+
 $_lang['activitypub.actor.page_title'] = 'Actors';
 
 $_lang['activitypub.activity.page_title'] = 'Activity';
@@ -55,6 +61,10 @@ $_lang['activitypub.user_err_nf'] = 'The selected user does not exist.';
 // follower approval
 $_lang['activitypub.follower.approve'] = 'Approve';
 $_lang['activitypub.follower.unapprove'] = 'Unapprove';
+$_lang['activitypub.follower.filter_approved'] = 'Approved';
+$_lang['activitypub.follower.filter_approved_all'] = 'All';
+$_lang['activitypub.follower.filter_approved_yes'] = 'Yes';
+$_lang['activitypub.follower.filter_approved_no'] = 'No';
 $_lang['activitypub.follower_err_ns'] = 'No follower specified.';
 $_lang['activitypub.follower_err_nfs'] = 'The follower was not found.';
 $_lang['activitypub.follower_err_save'] = 'Unable to save the follower.';

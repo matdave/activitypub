@@ -15,7 +15,7 @@ class HttpExceptionRenderer extends AbstractErrorRenderer
      *
      * @return string
      */
-    public function __invoke(Throwable $exception, bool $displayErrorDetails, ErrorRendererInterface $fallBackRenderer = null): string
+    public function __invoke(Throwable $exception, bool $displayErrorDetails, ?ErrorRendererInterface $fallBackRenderer = null): string
     {
         if ($exception instanceof \MatDave\ActivityPub\Api\Exceptions\RestfulException) {
             $body = $exception->getBody();

@@ -52,7 +52,7 @@ class Post extends Restful
             // Browsers get the site's rendered page. modx->sendRedirect() is
             // a deliberate no-op behind FederationResponse, so the redirect
             // must be the response itself.
-            $location = $this->modx->makeUrl($resource->get('id'), $resource->get('context'), '', 'full');
+            $location = $this->modx->makeUrl($resource->get('id'), $resource->get('context_key'), '', 'full');
             if (empty($location)) {
                 // no permalink to hand the browser over to
                 throw RestfulException::notFound();

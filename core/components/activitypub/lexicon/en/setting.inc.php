@@ -1,7 +1,12 @@
 <?php
 
+$_lang['area_activitypub'] = 'ActivityPub';
+$_lang['area_config'] = 'Configuration';
+$_lang['area_retention'] = 'Delivery retention';
+$_lang['area_server'] = 'Server';
+
 $_lang['setting_activitypub.nodeName'] = 'Node name';
-$_lang['setting_activitypub.nodeName_desc'] = 'The name of your ActiviyPub node. Defaults to "site_name" if empty.';
+$_lang['setting_activitypub.nodeName_desc'] = 'The name of your ActivityPub node. Defaults to "site_name" if empty.';
 $_lang['setting_activitypub.nodeDescription'] = 'Node description';
 $_lang['setting_activitypub.nodeDescription_desc'] = 'A short description for your ActivityPub node. Defaults to the homepage description field if empty.';
 $_lang['setting_activitypub.attribution'] = 'Activity attribution';
@@ -14,3 +19,10 @@ $_lang['setting_activitypub.blocklist'] = 'Federation blocklist';
 $_lang['setting_activitypub.blocklist_desc'] = 'Remote domains to block from federation, one per line or comma separated (e.g. spam.example). Inbox posts from blocked domains are rejected and deliveries to them are skipped.';
 $_lang['setting_activitypub.templates'] = 'Publish template filter';
 $_lang['setting_activitypub.templates_desc'] = 'Which resource templates publish to ActivityPub, by template id, comma or space separated (e.g. "3, 7" or "-0, -2"). Empty publishes every template. A list of positive ids only publishes those templates. Any negative id turns the list into an exclusion: every template publishes except the negated ones — template 0 is a resource without a template. Positive ids mixed into an exclusion list are ignored with a warning, as are entries that are not template ids. Only publication is gated: retracting an already published post still federates its Delete.';
+$_lang['setting_activitypub.delivery_retention_days'] = 'Delivery retention (days)';
+$_lang['setting_activitypub.delivery_retention_days_desc'] = 'How many days resolved (sent or dead) ap_delivery rows are kept before the cron worker prunes them. Defaults to 30; 0 keeps them forever. Pending and sending rows are never pruned. Dead rows stay available for diagnosis until this window passes.';
+$_lang['setting_activitypub.delivery_prune_batch'] = 'Delivery prune batch size';
+$_lang['setting_activitypub.delivery_prune_batch_desc'] = 'The maximum number of resolved ap_delivery rows the cron worker deletes per run. Defaults to 500. A small bound keeps the first prune of a large backlog a short delete; the next run continues where this one stopped.';
+
+$_lang['setting_activitypub.lit'] = 'Asset cache marker';
+$_lang['setting_activitypub.lit_desc'] = 'A timestamp written automatically when the package is installed or upgraded. It busts the browser cache for the manager assets (the setting value is appended to their URLs), so it should not normally be edited.';
