@@ -30,6 +30,17 @@ final class Signature
         return (new MessageSigner())->sign($request, $keyId, $privatePem);
     }
 
+    /** A signed body-less GET as a remote server would fetch a protected document. */
+    public static function getRequest(
+        string $url,
+        string $keyId,
+        string $privatePem,
+        string $accept = 'application/activity+json',
+    ): ServerRequest {
+        $request = new ServerRequest('GET', $url, ['Accept' => $accept]);
+        return (new MessageSigner())->sign($request, $keyId, $privatePem);
+    }
+
     /** The verify round-trip: does the local key accept what was signed? */
     public static function verifies(RequestInterface $request, string $publicPem): bool
     {

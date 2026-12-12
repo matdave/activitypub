@@ -5,6 +5,9 @@ namespace MatDave\ActivityPub\Api\Controllers\NodeInfo;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\Audience;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
 use Psr\Http\Message\ResponseInterface;
@@ -34,10 +37,7 @@ class NodeInfo extends Restful
                 $nodeDescription = $homepage->get('description');
             }
         }
-        $localPosts = $this->modx->getCount(
-            Activity::class,
-            ['action:IN' => ['Create']]
-        );
+        $localPosts = $this->countLocalPosts();
         $activeMonth = $this->countActiveActors(strtotime('-1 month'));
         $activeHalfyear = $this->countActiveActors(strtotime('-6 month'));
         $nodeInfo = [
@@ -55,7 +55,7 @@ class NodeInfo extends Restful
             ],
             "usage" => [
                 "users" => [
-                    "total" => $this->modx->getCount(Actor::class),
+                    "total" => $this->countActors(),
                     "activeMonth" => $activeMonth,
                     "activeHalfyear" => $activeHalfyear
                 ],
@@ -68,6 +68,44 @@ class NodeInfo extends Restful
             ]
         ];
         return $this->respondWithItem($request, $nodeInfo);
+    }
+
+    /**
+     * The distinct local resources an anonymous fetcher can see: the same
+     * effective-audience rule as the outbox, not the raw Create row count.
+     * Several Update rows of a post count once; a followers-only or deleted
+     * post counts not at all.
+     */
+    private function countLocalPosts(): int
+    {
+        $rows = $this->modx->getIterator(Activity::class, [
+            'action:IN' => [
+                ActivityBuilder::ACTION_CREATE,
+                ActivityBuilder::ACTION_UPDATE,
+                ActivityBuilder::ACTION_DELETE,
+            ],
+        ]);
+        $resources = [];
+        foreach ((new Audience($this->modx))->visiblePosts($rows, Audience::VISIBLE) as $post) {
+            $resource = (int)$post['row']->get('resource');
+            if ($resource > 0) {
+                $resources[$resource] = true;
+            }
+        }
+        return count($resources);
+    }
+
+    /** The actor total, excluding soft-deleted actors once the column exists. */
+    private function countActors(): int
+    {
+        return $this->modx->getCount(Actor::class, $this->softDeleteReady() ? ['deletedon' => null] : []);
+    }
+
+    /** Is the deletedon column present? A pre-upgrade table keeps the old total. */
+    private function softDeleteReady(): bool
+    {
+        $service = $this->modx->services?->get('activitypub');
+        return $service instanceof Service && $service->actorSoftDeleteReady();
     }
 
     private function countActiveActors(int $since): int

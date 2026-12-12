@@ -80,6 +80,10 @@ Query parameters are additionally read back from the request URI, so proxied or 
 
 The `id` is the [canonical post URI](./publishing.md#the-canonical-post-id) — stable across edits, so `Update` and `Delete` activities keep pointing at the object remote servers already know. Deleted, unpublished or missing resources render as a minimal `Tombstone`. The `totalItems` counts come from one grouped query per page.
 
+### NodeInfo usage
+
+`/nodeinfo/2.0` counts what an anonymous fetcher can see. `localPosts` is the number of distinct local resources whose newest `Create`/`Update` row is public or unlisted — a post with several `Update` rows counts once, a followers-only or deleted post counts zero — not the raw `Create` row count. `users.total` excludes soft-deleted actors (`deletedon` set); on a pre-upgrade install without that column the total keeps its old meaning. The `activeMonth`/`activeHalfyear` windows always exclude soft-deleted actors.
+
 ## HTTP signatures
 
 Outgoing requests are signed, incoming requests must be.
@@ -93,6 +97,32 @@ Outgoing requests are signed, incoming requests must be.
 3. checks the `Date` header (requests older than 24 hours fail) and the `Digest` header against the body hash — mismatch → verification fails → `401`,
 4. verifies the signature over the listed headers — failed → `401`,
 5. checks that the key's `owner` matches the activity's actor — mismatch → `403` (spoof rejection).
+
+### Key-fetch policy
+
+A signature verification may fetch a remote key document, so both endpoints that verify signatures share one policy:
+
+- **Followers-only GETs are pre-screened.** Before any outbound request, the claimed actor (the `keyId` with its fragment stripped) must be the owning actor, an approved follower, or an actor in the rendered `to`/`cc` (mentions included). A claimant outside that set gets `404` immediately and no key is fetched. This only gates *whether the server spends work verifying*: if a spoofed request names an entitled URI, its signature still has to verify against the fetched key afterwards. The inbox POST path is deliberately **not** pre-screened — any remote actor may legitimately deliver a `Follow` or `Create`.
+- **Secure mode cannot pre-screen.** Its reason to require a signature is the setting, not a small audience, so every request that reaches it may fetch. Only the caps below bound that path.
+- **The fetch itself is bounded.** `timeout` and `connect_timeout` are 3 s, redirects are off, and a response body over **1 MB** is rejected with a WARN instead of being parsed.
+- **Fetches are rate capped.** At most **120** outbound key fetches per minute are allowed across both paths (`MessageVerifier::KEY_FETCH_LIMIT_PER_MINUTE`). When the cap is hit, the GET answers `401` with `Retry-After` (the POST fails verification as a `401` as usual) and no request goes out.
+- **Caches sit underneath.** A successful key document stays cached for 3600 s and a failed lookup is remembered for 300 s, so neither a popular key nor a dead one costs a request per delivery.
+
+The cap is global on purpose: junk keyIds can arrive on the inbox POST path just as easily as on a content GET. Its trade-off is that a spike of genuinely new keys within one minute can hit the ceiling; normal load is far below it because successful keys are cached for an hour. The limit is a constant, not a system setting — promoting it is a trivial follow-up if a deployment ever needs a different value. The cap is best effort (the cache increment is not atomic and a broken cache disables it), so it slows an amplifier rather than promising a hard quota.
+
+## Authorized fetch
+
+The content endpoints enforce the post's **effective audience** — the audience of the newest `Create`/`Update` row for that resource and actor. Every row id of a post uses the same gate, so an older public `Create` row cannot leak a post that later turned followers-only.
+
+| Situation | Response |
+| --- | --- |
+| Post is public or unlisted | `200`, public cache headers (spec §5.6: `#Public` stays anonymous) |
+| Post is followers-only, unsigned or unverifiable | `401` + `WWW-Authenticate: Signature realm="ActivityPub",headers="(request-target) host date",algorithm="rsa-sha256"` |
+| Post is followers-only, signed by a non-entitled actor | `404` (existence hidden) |
+| Post is followers-only, signed by the owner, an approved follower, a mentioned actor or a local manager | `200`, `Cache-Control: private, no-store, must-revalidate` |
+| `activitypub.require_signed_requests` is on | every content endpoint needs a valid signature; any verified actor is then entitled to public content |
+
+Exempt from secure mode: WebFinger, host-meta, NodeInfo and the actor document (remotes must fetch the public key unsigned). The `outbox` lists public and unlisted posts to anonymous fetchers; a signed requester in secure mode also sees followers-only posts. The MODX HTML permalink is **not** part of this gate — use resource access groups for the page itself.
 
 ## Delivery
 
@@ -191,11 +221,13 @@ The same pipeline carries the manager's outbound interactions: a `Like` of a rem
 | Unhandled activity type | `200` with the `success` flag |
 | Unknown local actor / unusable payload | `200` with `success: false`, logged |
 
-`GET` on an inbox returns a paged `OrderedCollection` of the stored activities (compact JSON — id, type, actor, object — not the raw payload).
+`GET` on an inbox returns a paged `OrderedCollection` of the stored activities (compact JSON — id, type, actor, object — not the raw payload). Only rows whose local target post is public or unlisted are listed — the `ap_inbound.resource` column resolved at ingest decides — so a `Like`/`Announce` on a followers-only post is not disclosed by either the personal or the shared inbox (ActivityPub §5.6). A row whose target cannot be resolved to a local post (an interaction with an external object, or an activity addressed at the actor itself) is omitted. In secure mode an anonymous fetch is `401`, a personal inbox is readable by its owner or a manager (`404` for any other verified actor), and the shared inbox by any verified actor.
 
 ## Caching
 
 Remote actor documents (TTL 300 s), remote public keys (TTL 3600 s) and WebFinger lookups of mention handles (TTL 3600 s, failures included) are cached in the `activitypub` MODX cache provider.
+
+Public and unlisted responses keep `Cache-Control: public, max-age=3600`. Restricted responses — allowed or denied — are `private, no-store, must-revalidate`, so a proxy never serves a followers-only post (or a denial) from a shared cache. The inbox listing is always `private, no-store, must-revalidate`: its content depends on the target audience and, in secure mode, on the requester identity.
 
 ## Hand tests
 

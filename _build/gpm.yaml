@@ -1,5 +1,5 @@
 name: ActivityPub
-version: 0.8.1
+version: 0.10.1
 lowCaseName: activitypub
 namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'
@@ -104,6 +104,10 @@ systemSettings:
     - key: templates
       value: ''
       type: textfield
+      area: config
+    - key: require_signed_requests
+      value: '0'
+      type: checkbox
       area: config
     - key: delivery_retention_days
       value: '30'

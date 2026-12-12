@@ -100,6 +100,23 @@ Manager processors are namespaced classes under `src/Processors/` — the MODX 3
 5. register the action in the grid JS under `assets/components/activitypub/js/mgr/widgets/` if it needs a UI,
 6. extend or add a test class — the processors are exercised with real base classes over the fakes in `tests/Support/`.
 
+The package `GetList` trait always ends `prepareQueryBeforeCount()` with `$c->where($where)`, even when `$where` is `[]`. That empty call is recorded as a parsed group, so a later `$c->where(...)` inherits its conjunction and compiles to `WHERE (  AND ... )` — the malformed shape fixed in 0.8.2:
+
+```php
+$c = $this->packagePrepareQueryBeforeCount($c);
+$c->where(['deletedon' => null]); // WHERE ( AND `deletedon` IS NULL )
+```
+
+Do not add your own condition straight after the trait. Either declare it through the trait's `staticFilter`/`dynamicFilter` (the trait builds the single `where` array), or drop the empty group before calling `where` yourself, as `Processors/Actor/GetList.php` does with `dropEmptyTraitCondition()`:
+
+```php
+$c = $this->packagePrepareQueryBeforeCount($c);
+$this->dropEmptyTraitCondition($c);
+$c->where(['deletedon' => null]); // WHERE `deletedon` IS NULL
+```
+
+`Unit/Processors/GetListSqlTest` compiles the real xPDO builder without a database and rejects an empty group or a leading conjunction, so the regression fails the suite.
+
 ## Contributing
 
 There is no `CONTRIBUTING.md` yet; the working loop is:

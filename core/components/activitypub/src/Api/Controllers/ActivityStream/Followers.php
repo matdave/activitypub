@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Api\Controllers\ActivityStream;
 
+use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Model\Follower;
@@ -27,6 +28,11 @@ class Followers extends Restful
         $actor = $this->modx->getObject(\MatDave\ActivityPub\Model\Actor::class, $condition);
         if (!$actor) {
             throw RestfulException::notFound();
+        }
+        $access = $this->access();
+        $decision = $access->authorize($request, null, $actor);
+        if ($decision !== AccessControl::ALLOW) {
+            throw $access->exception($decision);
         }
         $owner = $apiPath . '/users/' . $actor->get('username');
         $c = $this->modx->newQuery(Follower::class);
@@ -67,6 +73,7 @@ class Followers extends Restful
             ];
         }
 
-        return $this->respondWithItem($request, $response);
+        $built = $this->respondWithItem($request, $response);
+        return $access->requiresSignedRequests() ? $access->privateResponse($built) : $built;
     }
 }

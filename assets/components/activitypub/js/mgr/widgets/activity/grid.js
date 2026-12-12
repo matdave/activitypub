@@ -20,6 +20,7 @@ activitypub.grid.Activity = function (config) {
             'sensitive',
             'createdon',
             'actor_username',
+            'actor_deletedon',
             'resource_pagetitle'
         ],
         autoHeight: true,
@@ -56,7 +57,17 @@ activitypub.grid.Activity = function (config) {
                 header: _('activitypub.field.actor'),
                 dataIndex: 'actor_username',
                 width: 140,
-                sortable: true
+                sortable: true,
+                renderer: function (value, metaData, record) {
+                    if (!value) {
+                        return Ext.util.Format.htmlEncode(_('activitypub.actor_removed'));
+                    }
+                    var label = Ext.util.Format.htmlEncode(value);
+                    if (record.get('actor_deletedon')) {
+                        label += ' ' + Ext.util.Format.htmlEncode(_('activitypub.actor_pending_deletion'));
+                    }
+                    return label;
+                }
             },
             {
                 header: _('activitypub.field.pagetitle'),

@@ -55,7 +55,9 @@ Each actor exposes its likes as a real collection at `/users/{alias}/liked` (see
 
 ## Removing an actor
 
-Removing an actor **cascades**: its follower rows and its whole activity (outbox) history are deleted with it, so no rows are left pointing at a gone actor id. The outbox history is not preserved — plan a removal accordingly (e.g. keep the actor and let it sit unused instead).
+Removing an actor is **two-phase**. The actor is marked as deleted (`deletedon`) and every approved follower receives a signed `Delete` through the delivery queue. Its row, followers and activity history stay in place, and every public surface keeps answering until the purge: the actor document (with its public key), outbox, posts, collections and WebFinger all still serve, so a remote server can verify the `Delete` and no existing link breaks. Once no pending or sending delivery remains, the purge removes the actor and its follower/activity history.
+
+While an actor is pending deletion the manager marks it with a "(pending deletion)" suffix in the Actors and ActivityStream grids. Deleted actors are hidden from the Actors grid by default; the toolbar's **Show deleted** filter lists them alongside the active actors.
 
 ## The ActivityPub tab of the resource form
 

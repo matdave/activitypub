@@ -17,6 +17,7 @@ All settings live in the `activitypub` namespace (System Settings → filter by 
 | `activitypub.base_path` | textfield | `/activitypub` | The URI path the API is served under. See [the base path](#activitypubbase_path). |
 | `activitypub.blocklist` | textarea | *(empty)* | Remote domains to block from federation. See [the blocklist](#activitypubblocklist). |
 | `activitypub.templates` | textfield | *(empty)* | Which resource templates publish. See [the template filter](#activitypubtemplates). |
+| `activitypub.require_signed_requests` | checkbox | `0` | Require a valid HTTP signature on every content endpoint. See [signed requests](#activitypubrequire_signed_requests). |
 | `activitypub.delivery_retention_days` | number | `30` | Days to keep resolved (`sent`/`dead`) `ap_delivery` rows; `0` keeps them forever. See [queue retention](#delivery-queue-retention). |
 | `activitypub.delivery_prune_batch` | number | `500` | Maximum resolved rows the worker deletes per run. See [queue retention](#delivery-queue-retention). |
 
@@ -92,6 +93,19 @@ Rules:
 The same gate runs in the [publish plugin](./publishing.md#the-activitypubtemplates-filter) and in the [backfill](./backfill.md), so a backfilled post follows the filter exactly like a published one.
 
 **What breaks if it is wrong:** a template id that does not exist simply never matches (harmless); an allowlist that misses your post templates means those posts silently do not federate — check the resource's template in the manager when a post is missing from the outbox.
+
+## `activitypub.require_signed_requests`
+
+When enabled, every ActivityPub **content** endpoint requires a valid HTTP signature:
+
+- the post object, the post activity and the `replies`/`likes`/`shares` collections,
+- the `outbox`, `followers` and `liked` collections.
+
+Unsigned or unverifiable requests get `401` with a `WWW-Authenticate: Signature` challenge; signed requests get `200` with `Cache-Control: private, no-store`. **WebFinger, host-meta, NodeInfo and the actor document remain anonymous** — remote servers fetch the actor's public key without a signature, so gating the actor document would break every key fetch.
+
+The default is off. Followers-only posts are already protected without this setting; the setting additionally hides **all** public content from unsigned fetchers.
+
+**What breaks if it is enabled:** servers that do not sign `GET` requests can no longer fetch your posts, outboxes or collections. Enable it only when your peers are known to support authorized fetch. The 401 challenge cannot be answered by a browser, so browser requests for `/posts/{id}` keep redirecting to the unprotected HTML permalink.
 
 ## Delivery queue retention
 

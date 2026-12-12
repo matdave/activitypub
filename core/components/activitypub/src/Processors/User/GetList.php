@@ -34,6 +34,7 @@ class GetList extends GetListProcessor
     public function prepareQueryBeforeCount(xPDOQuery $c)
     {
         $c = $this->traitPrepareQueryBeforeCount($c);
+        $this->dropEmptyTraitCondition($c);
         // only users that do not have an actor yet are offerable
         $c->where(['Actor.id' => null]);
         $query = (string)$this->getProperty('query', '');
@@ -41,6 +42,22 @@ class GetList extends GetListProcessor
             $c->where(['username:LIKE' => "%{$query}%", 'OR:Profile.fullname:LIKE' => "%{$query}%"]);
         }
         return $c;
+    }
+
+    /**
+     * The package trait always calls where([]), which xPDO records as an
+     * empty parsed group; a following where() then compiles to "( AND ... )".
+     */
+    private function dropEmptyTraitCondition(xPDOQuery $c): void
+    {
+        foreach ($c->query['where'] as $group => $conditions) {
+            $conditions = array_values(array_filter($conditions));
+            if ($conditions === []) {
+                unset($c->query['where'][$group]);
+            } else {
+                $c->query['where'][$group] = $conditions;
+            }
+        }
     }
 
     public function prepareRow(xPDOObject $object)

@@ -1,3 +1,32 @@
+// Active/deleted filter combo for the actor grid
+activitypub.combo.ActorShowDeleted = function (config) {
+    config = config || {};
+    Ext.applyIf(config, {
+        name: 'activitypub_showdeleted_filter',
+        hiddenName: 'activitypub_showdeleted_filter',
+        displayField: 'label',
+        valueField: 'value',
+        store: new Ext.data.SimpleStore({
+            fields: ['label', 'value'],
+            data: [
+                [_('activitypub.actor.filter_showdeleted_active'), ''],
+                [_('activitypub.actor.filter_showdeleted_all'), '1']
+            ]
+        }),
+        mode: 'local',
+        triggerAction: 'all',
+        editable: false,
+        selectOnFocus: false,
+        preventRender: true,
+        forceSelection: true,
+        emptyText: _('activitypub.actor.filter_showdeleted'),
+        width: 150
+    });
+    activitypub.combo.ActorShowDeleted.superclass.constructor.call(this, config);
+};
+Ext.extend(activitypub.combo.ActorShowDeleted, MODx.combo.ComboBox);
+Ext.reg('activitypub-combo-actor-showdeleted', activitypub.combo.ActorShowDeleted);
+
 activitypub.grid.Actor = function (config) {
     config = config || {};
     this.sm = new Ext.grid.CheckboxSelectionModel();
@@ -17,7 +46,8 @@ activitypub.grid.Actor = function (config) {
             'fullname',
             'profile',
             'icon',
-            'manuallyApprovesFollowers'
+            'manuallyApprovesFollowers',
+            'deletedon'
         ],
         autosave: true,
         autosaveErrorMsg: _('activitypub.actor_err_save'),
@@ -48,7 +78,14 @@ activitypub.grid.Actor = function (config) {
                 header: _('username'),
                 dataIndex: 'username',
                 width: 140,
-                sortable: true
+                sortable: true,
+                renderer: function (value, metaData, record) {
+                    var label = Ext.util.Format.htmlEncode(value || '');
+                    if (record.get('deletedon')) {
+                        label += ' ' + Ext.util.Format.htmlEncode(_('activitypub.actor_pending_deletion'));
+                    }
+                    return label;
+                }
             },
             {
                 header: _('activitypub.field.fullname'),
@@ -114,6 +151,16 @@ Ext.extend(activitypub.grid.Actor, MODx.grid.Grid, {
                 itemId: 'activitypub-actor-remove-multiple',
                 handler: this.removeActors,
                 disabled: true
+            },
+            '->',
+            {
+                xtype: 'activitypub-combo-actor-showdeleted',
+                itemId: 'activitypub-actor-showdeleted-filter',
+                emptyText: _('activitypub.actor.filter_showdeleted'),
+                listeners: {
+                    select: this.filterShowDeleted,
+                    scope: this
+                }
             }
         ];
     },
@@ -123,6 +170,11 @@ Ext.extend(activitypub.grid.Actor, MODx.grid.Grid, {
         if (button) {
             button.setDisabled(this.getSelectionModel().getSelections().length === 0);
         }
+    },
+
+    filterShowDeleted: function (combo) {
+        this.getStore().baseParams.showdeleted = combo.getValue() || '';
+        this.getBottomToolbar().changePage(1);
     },
 
     getMenu: function () {

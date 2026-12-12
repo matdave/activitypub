@@ -54,6 +54,11 @@ tests/
         Seeds.php                  the parameterized seeds of the suite
         Signature.php              signed request builders + verify round-trip
         MemoryDeliveryQueueStore.php  the in-memory queue store
+        CompiledSql.php            compiles a real xPDO query with no database
+        SqlMetadata.php            the static table/column map it compiles against
+        CompiledQuery.php          the compiling xPDOQuery double (renders, returns no rows)
+        CompiledStatement.php      the zero-count statement it hands back
+        CompilingModx.php          the modX that records every compiled query
         Fakes/                     the row fakes (Actor, Activity, Follower,
                                    Inbound, Outbound, Delivery, ResourceData,
                                    ManagerLog, Resource, User, Lexicon, Services,
@@ -92,22 +97,51 @@ conversion (equal or higher: a few old checks were split).
 | `ap_packing_test.php` | 21 | `Conformance/PackingTest` | 25 |
 | `ap_phase3b_test.php` | 110 | `Unit/Utils/DeliveryTest` (51) + `Unit/Api/InboxFollowTest` (43) + `Unit/Utils/ActivityBuilderTest` (16) | 110 |
 | `ap_phase4a_test.php` | 133 | `Unit/Api/InboxStorageTest` | 133 |
-| `ap_phase4b_test.php` | 89 | `Unit/Api/CollectionsTest` (with outbox posts) | 121 |
+| `ap_phase4b_test.php` | 89 | `Unit/Api/CollectionsTest` (with outbox posts) | 122 |
 | `ap_phase4c_test.php` | 59 | `Unit/Api/CanonicalIdsTest` | 59 |
 | `ap_phase6b_test.php` | 126 | `Unit/Api/MentionsTest` (69) + `Unit/Api/BlocklistTest` (45) | 126 |
 | `ap_params_test.php` | 50 | `Unit/Api/ParamsTest` | 50 |
 | `ap_outbound_test.php` | 110 | `Unit/Service/SendOutboundTest` | 110 |
 | `ap_basesource_test.php` | 38 | `Unit/Service/OwnerUriTest` | 38 |
 | `ap_phase65_test.php` | 94 | `Unit/Utils/BackfillTest` | 94 |
-| `ap_outbox_posts_test.php` | 32 | `Unit/Api/CollectionsTest` (shared) | 121 |
+| `ap_outbox_posts_test.php` | 32 | `Unit/Api/CollectionsTest` (shared) | 122 |
 | `ap_phase65b_test.php` | 105 | `Unit/Utils/SiteUrlTest` | 105 |
 | `ap_posts_redirect_test.php` | 32 | `Unit/Api/PostsRedirectTest` | 31 |
 
-The version-literal check (`0.8.1` in `_build/gpm.yaml` matching
+The version-literal check (`0.10.1` in `_build/gpm.yaml` matching
 `Service::VERSION`) stays inline in `Unit/Plugin/ResourceTabTest` and is also
 covered by `Unit/Service/SendOutboundTest`; it is deliberately **not**
 duplicated in the Conformance suite. Lexicon assertions stayed inline where
 they lived (the manager-UI sections of the processors tests).
+
+## The 0.10.0 additions
+
+`Unit/Api/AccessControlTest` covers the permalink gate: the effective
+audience of the newest row, the 401/404 entitlement matrix, the rendered-cc
+mention entitlement, the no-store cache headers, secure mode and its
+WebFinger/actor-document exemptions, the key-document origin check, the
+browser branch, and the outbox downgrade/upgrade fix. `CollectionsTest` gained
+the corrected downgrade expectation and the outbox query tests no longer
+expect a `public` SQL filter.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Api/AccessControlTest` | 31 | 97 |
+
+## The 0.10.1 additions
+
+The key-fetch gap fix adds `Unit/Api/KeyFetchPolicyTest`: the followers-only
+pre-screen (a non-follower keyId is `404` with **zero** outbound requests), the
+approved-follower and mentioned-actor paths (one fetch, then the cache), the
+3 s/3 s fetch options, the 1 MB body cap, the shared per-minute cap with
+`Retry-After`, and the inbound POST path that is deliberately not pre-screened.
+The two classes from the audience/visibility work are listed here too.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Utils/AudienceTest` | 12 | 21 |
+| `Unit/Api/InboxVisibilityTest` | 10 | 26 |
+| `Unit/Api/KeyFetchPolicyTest` | 8 | 146 |
 
 ## The 0.8.x additions
 
@@ -127,7 +161,7 @@ settings.
 | `Unit/Utils/XpdoDeliveryQueueStoreTest` | 11 | 21 |
 | `Unit/Service/QueuedServiceTest` | 5 | 23 |
 | `Unit/Processors/QueueStatusTest` | 22 | 50 |
-| `Unit/Service/ActorSoftDeleteTest` | 31 | 98 |
+| `Unit/Service/ActorSoftDeleteTest` | 40 | 133 |
 
 `tests/Support/MemoryDeliveryQueueStore.php` is the in-memory
 `DeliveryQueueStore` double: it mirrors the unique activity/inbox/recipient
@@ -137,6 +171,15 @@ resolved-row prune, so the queue policy is tested without SQL. `tests/Support/Fa
 those rows in `$deliveries`, which lets the status processor and the soft-delete
 tests read queue state directly. The xPDO store itself is covered separately
 by `XpdoDeliveryQueueStoreTest`, whose `exec()` double asserts the SQL shape.
+
+## The 0.9.0 additions
+
+The actor soft-delete manager visibility: the ActivityStream grid marks a
+pending-deletion actor (and explains a post-purge orphan), the Actors grid
+exposes the **Show deleted** filter, and the Activity grid query keeps the
+joined `actor_deletedon` column. `Unit/Service/ActorSoftDeleteTest` also locks
+the public-surface decision: the actor document, outbox, posts, collections
+and WebFinger keep serving until the purge.
 
 ## The sanctioned prunes
 

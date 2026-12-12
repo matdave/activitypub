@@ -1530,26 +1530,29 @@ final class ResourceTabTest extends TestCase
         self::assertSame(1, $body['totalItems'] ?? null);
     }
 
-    /** 9 the outbox query filters public */
-    public function test_the_outbox_query_filters_public(): void
+    /** 9 the outbox query fetches every audience, then filters by the newest row */
+    public function test_the_outbox_query_does_not_filter_public(): void
     {
         $m = self::outboxEnv();
         $outbox = new Outbox($m, new \MatDave\ActivityPub\Tests\Support\Fakes\FakeFactory(), new Configuration(['base_path_manage' => '/activitypub']));
         $request = (new ServerRequest('GET', self::SITE . '/activitypub/users/site-admin/outbox'))
             ->withAttribute('alias', 'site-admin');
         $outbox->get($request);
-        self::assertTrue(in_array('public', array_keys($m->lastQuery->calls[0]['conds'] ?? []), true));
+        $conds = $m->lastQuery->calls[0]['conds'] ?? [];
+        self::assertFalse(array_key_exists('public', $conds));
     }
 
-    /** 9 the outbox query wants public true */
-    public function test_the_outbox_query_wants_public_true(): void
+    /** 9 the outbox query still wants the actor and every lifecycle action */
+    public function test_the_outbox_query_filters_actor_and_actions(): void
     {
         $m = self::outboxEnv();
         $outbox = new Outbox($m, new \MatDave\ActivityPub\Tests\Support\Fakes\FakeFactory(), new Configuration(['base_path_manage' => '/activitypub']));
         $request = (new ServerRequest('GET', self::SITE . '/activitypub/users/site-admin/outbox'))
             ->withAttribute('alias', 'site-admin');
         $outbox->get($request);
-        self::assertTrue($m->lastQuery->calls[0]['conds']['public'] ?? null);
+        $conds = $m->lastQuery->calls[0]['conds'] ?? [];
+        self::assertSame(1, $conds['actor'] ?? null);
+        self::assertSame(['Create', 'Update', 'Delete'], $conds['action:IN'] ?? null);
     }
 
     // =====================================================================
@@ -1588,10 +1591,10 @@ final class ResourceTabTest extends TestCase
         self::assertTrue(in_array('MatDave\\ActivityPub\\Model\\ResourceData', $tables, true));
     }
 
-    /** 10 the yaml version is 0.8.1 */
-    public function test_the_yaml_version_is_081(): void
+    /** 10 the yaml version is 0.10.1 */
+    public function test_the_yaml_version_is_0101(): void
     {
-        self::assertSame('0.8.1', self::gpmConfig()['version'] ?? null);
+        self::assertSame('0.10.1', self::gpmConfig()['version'] ?? null);
     }
 
     /** 10 the service version matches the yaml */

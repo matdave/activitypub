@@ -984,9 +984,10 @@ final class CollectionsTest extends TestCase
 
     // --- O1. the count is posts, not activity rows (ap_outbox_posts) ---------------
 
-    /** O1 — public rows: r42 Create + 2 Updates, r43 Create, r44 Create + Delete,
-        r45 Create + Delete + Create (republished). Plus two followers-only rows
-        the outbox never sees. */
+    /** O1 — public rows: r42 Create + 2 Updates, r43 Create downgraded to
+        followers by a newer Update, r44 Create + Delete, r45 Create + Delete +
+        Create (republished). The downgraded r43 and the followers-only r99 stay
+        out of the anonymous outbox. */
     public function test_posts_root_is_the_collection(): void
     {
         [$root] = $this->postsOutboxEnv();
@@ -997,7 +998,7 @@ final class CollectionsTest extends TestCase
     public function test_posts_root_counts_posts_not_rows(): void
     {
         [$root] = $this->postsOutboxEnv();
-        self::assertSame(3, $root['totalItems']);
+        self::assertSame(2, $root['totalItems']);
     }
 
     /** O1 */
@@ -1072,17 +1073,24 @@ final class CollectionsTest extends TestCase
     }
 
     /** O2 */
-    public function test_posts_page_items_are_three_creates_newest_first(): void
+    public function test_posts_page_items_are_two_creates_newest_first(): void
     {
         [, $page] = $this->postsOutboxEnv();
         self::assertSame(
             [
                 self::OWNER . '/posts/9/activity',
-                self::OWNER . '/posts/4/activity',
                 self::OWNER . '/posts/1/activity',
             ],
             array_column($page['orderedItems'], 'id'),
         );
+    }
+
+    /** O2 — the older public Create of a downgraded post must not leak it into the outbox */
+    public function test_posts_page_downgraded_post_not_listed(): void
+    {
+        [, $page] = $this->postsOutboxEnv();
+        $ids = array_column($page['orderedItems'], 'id');
+        self::assertFalse(in_array(self::OWNER . '/posts/4/activity', $ids));
     }
 
     /** O2 */
@@ -1103,7 +1111,7 @@ final class CollectionsTest extends TestCase
     public function test_posts_page_edited_post_is_its_create_activity(): void
     {
         [, $page] = $this->postsOutboxEnv();
-        $item42 = $page['orderedItems'][2];
+        $item42 = $page['orderedItems'][1];
         self::assertSame([self::POST1 . '/activity', 'ISO(500)'], [$item42['id'], $item42['published']]);
     }
 
@@ -1111,14 +1119,14 @@ final class CollectionsTest extends TestCase
     public function test_posts_page_edited_post_publication_object_id(): void
     {
         [, $page] = $this->postsOutboxEnv();
-        self::assertSame(self::POST1, $page['orderedItems'][2]['object']['id']);
+        self::assertSame(self::POST1, $page['orderedItems'][1]['object']['id']);
     }
 
     /** O2 */
     public function test_posts_page_edited_post_renders_live_content(): void
     {
         [, $page] = $this->postsOutboxEnv();
-        $item42 = $page['orderedItems'][2];
+        $item42 = $page['orderedItems'][1];
         self::assertSame(['P42', 'CONTENT-42'], [$item42['object']['name'], $item42['object']['content']]);
     }
 

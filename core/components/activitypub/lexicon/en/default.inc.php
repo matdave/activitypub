@@ -42,6 +42,11 @@ $_lang['activitypub.queue.banner_message_one'] = '1 delivery is waiting in the q
 $_lang['activitypub.queue.banner_cron'] = 'Cron job';
 
 $_lang['activitypub.actor.page_title'] = 'Actors';
+$_lang['activitypub.actor_pending_deletion'] = '(pending deletion)';
+$_lang['activitypub.actor_removed'] = '(actor removed)';
+$_lang['activitypub.actor.filter_showdeleted'] = 'Show deleted';
+$_lang['activitypub.actor.filter_showdeleted_active'] = 'Active';
+$_lang['activitypub.actor.filter_showdeleted_all'] = 'Include deleted';
 
 $_lang['activitypub.activity.page_title'] = 'Activity';
 
@@ -126,9 +131,9 @@ $_lang['activitypub.remote.payload_title'] = 'Outbound payload - as delivered';
 $_lang['activitypub.remote.payload_note'] = 'The exact delivery that was sent to the remote server.';
 $_lang['activitypub.remote_err_payload_missing'] = 'The stored payload of this outbound record is empty; nothing to show.';
 
-// remove confirmations, [[+name]] is the removed row's label
-$_lang['activitypub.actor_remove_confirm'] = 'Remove the actor [[+name]] and all of its followers and activities?';
-$_lang['activitypub.actor_remove_multiple_confirm'] = 'Remove the selected actors and all of their followers and activities?';
+// remove confirmations; single-row keys take [[+name]] from the clicked record, bulk keys get no placeholders
+$_lang['activitypub.actor_remove_confirm'] = 'Remove the actor [[+name]]? It is marked as deleted now and a signed Delete is sent to its followers; the actor is permanently removed once its queued deliveries finish.';
+$_lang['activitypub.actor_remove_multiple_confirm'] = 'Remove the selected actors? They are marked as deleted now and a signed Delete is sent to their followers; each actor is permanently removed once its queued deliveries finish.';
 $_lang['activitypub.follower_remove_confirm'] = 'Remove the follower [[+name]]?';
 $_lang['activitypub.follower_remove_multiple_confirm'] = 'Remove the selected followers?';
 $_lang['activitypub.activity_remove_confirm'] = 'Remove the activity [[+name]] from the outbox history?';

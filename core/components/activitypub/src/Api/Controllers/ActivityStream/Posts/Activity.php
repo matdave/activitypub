@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts;
 
+use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
@@ -33,6 +34,12 @@ class Activity extends Restful
             throw RestfulException::notFound();
         }
 
+        $access = $this->access();
+        $decision = $access->authorize($request, $activity, $actor);
+        if ($decision !== AccessControl::ALLOW) {
+            throw $access->exception($decision);
+        }
+
         // one query for the row that published this post, one for its
         // ap_resource hashtags
         $activityBuilder = new ActivityBuilder($this->modx);
@@ -40,6 +47,7 @@ class Activity extends Restful
         $activityBuilder->primeResourceTags([$activity]);
         $response = $activityBuilder->buildActivity($activity, $owner);
 
-        return $this->respondWithItem($request, $response);
+        $built = $this->respondWithItem($request, $response);
+        return $access->isRestricted($activity) ? $access->privateResponse($built) : $built;
     }
 }

@@ -7,6 +7,8 @@ use MODX\Revolution\modX;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\StreamInterface;
 use xPDO\xPDO;
 
 /**
@@ -28,7 +30,28 @@ class MessageVerifier
     /** Seconds a fetched public key document stays in the MODX cache */
     public const KEY_CACHE_TTL = 3600;
 
+    /** Seconds a failed key fetch is remembered (negative cache) */
+    public const KEY_MISS_TTL = 300;
+
+    /** A key document larger than this is rejected without parsing (1 MB) */
+    public const KEY_DOCUMENT_MAX_BYTES = 1048576;
+
+    /** Global cap of outbound key fetches per minute, shared by both paths */
+    public const KEY_FETCH_LIMIT_PER_MINUTE = 120;
+
+    /** Per-request key fetch timeout in seconds */
+    private const FETCH_TIMEOUT = 3.0;
+
+    /** Per-request key fetch connect timeout in seconds */
+    private const FETCH_CONNECT_TIMEOUT = 3.0;
+
+    /** Lifetime of one minute's fetch counter, seconds */
+    private const FETCH_WINDOW_TTL = 90;
+
     private ?modX $modx;
+
+    /** Did the last fetchKey() call stop at the global rate cap? */
+    private bool $rateLimited = false;
 
     public function __construct(?modX $modx = null)
     {
@@ -102,6 +125,18 @@ class MessageVerifier
     }
 
     /**
+     * The header names the Signature header claims to cover, lowercased.
+     *
+     * @param RequestInterface $request Signed request.
+     * @return string[]
+     */
+    public function signedHeaders(RequestInterface $request): array {
+        $parts = $this->getSignatureHeaderParts($request->getHeaderLine('signature'));
+        $headers = (string)($parts['headers'] ?? '');
+        return array_values(array_filter(array_map('strtolower', explode(' ', $headers))));
+    }
+
+    /**
      * Verify that the Digest header matches the hash of the request body.
      *
      * - Lack of both a digest and body will return TRUE.
@@ -157,6 +192,12 @@ class MessageVerifier
 
 
 
+    /** Did the last fetchKey() call stop at the global rate cap? */
+    public function rateLimited(): bool
+    {
+        return $this->rateLimited;
+    }
+
     /**
      * Fetch the document that publishes $keyId once and return the public key
      * PEM together with the actor that owns the key, so callers can check
@@ -166,11 +207,17 @@ class MessageVerifier
      * refuse unsigned fetches; without usable credentials it goes out
      * unsigned, as before.
      *
+     * The fetch itself is bounded: 3 s timeout/connect timeout, no redirects,
+     * and a 1 MB body cap checked before parsing. A failure is negative-cached
+     * for KEY_MISS_TTL, and a global per-minute cap stops a junk-keyId flood
+     * from turning this into an outbound request amplifier.
+     *
      * @param array{keyId: string, privateKey: string}|null $signer
      * @return array{pem: string, owner: ?string}|null
      */
     public function fetchKey(RequestFactoryInterface $requestFactory, ClientInterface $client, string $keyId, ?array $signer = null): ?array
     {
+        $this->rateLimited = false;
         $url = explode("#", $keyId)[0] ?? null;
         if (empty($url) || empty($keyId)) {
             $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to fetch remote public key for a malformed keyId: ' . $keyId . '.');
@@ -181,23 +228,38 @@ class MessageVerifier
         if (is_array($cached) && is_string($cached['pem'] ?? null)) {
             return $cached;
         }
+        if ($this->cacheGet($this->missKey($keyId)) !== null) {
+            return null;
+        }
+        if (!$this->takeFetchSlot()) {
+            $this->rateLimited = true;
+            $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub: key fetch rate cap of ' . self::KEY_FETCH_LIMIT_PER_MINUTE . ' per minute reached, not fetching ' . $url . '.');
+            return null;
+        }
         $request = $requestFactory->createRequest('GET', $url)
             ->withHeader('Accept', 'application/activity+json');
         $request = $this->signRequest($request, $signer);
         try {
-            $response = $client->sendRequest($request);
+            $response = $this->sendFetch($client, $request);
             if ($response->getStatusCode() !== 200) {
                 $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to fetch remote public key from ' . $url . ': HTTP status ' . $response->getStatusCode() . '.');
+                $this->rememberMiss($keyId);
                 return null;
             }
-            $actor = $response->getBody()->getContents();
+            $actor = $this->readDocument($response->getBody(), $url);
+            if ($actor === null) {
+                $this->rememberMiss($keyId);
+                return null;
+            }
             $actor = json_decode($actor, true);
         } catch (\Throwable $e) {
             $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to fetch remote public key from ' . $url . ': ' . $e->getMessage());
+            $this->rememberMiss($keyId);
             return null;
         }
         if (!is_array($actor) || !isset($actor['publicKey'])) {
             $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to fetch remote public key from ' . $url . ': the response is not a usable actor document with a publicKey.');
+            $this->rememberMiss($keyId);
             return null;
         }
         $keys = [];
@@ -216,6 +278,7 @@ class MessageVerifier
         }
         if (!is_string($pem) || $pem === '') {
             $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to fetch remote public key from ' . $url . ': the document lists no key with id ' . $keyId . '.');
+            $this->rememberMiss($keyId);
             return null;
         }
         if (!is_string($owner) || $owner === '') {
@@ -262,6 +325,79 @@ class MessageVerifier
         }
     }
 
+    /** One bounded GET with the fixed fetch policy; options need the Guzzle send(). */
+    private function sendFetch(ClientInterface $client, RequestInterface $request): ResponseInterface
+    {
+        $options = [
+            'timeout' => self::FETCH_TIMEOUT,
+            'connect_timeout' => min(self::FETCH_CONNECT_TIMEOUT, self::FETCH_TIMEOUT),
+            'allow_redirects' => false,
+            'http_errors' => false,
+        ];
+        if ($client instanceof \GuzzleHttp\ClientInterface) {
+            return $client->send($request, $options);
+        }
+        // a bare PSR-18 client has no per-request options
+        return $client->sendRequest($request);
+    }
+
+    /**
+     * The response body up to the cap, or null when it is larger. Reading one
+     * byte past the cap is enough to reject it without parsing the rest.
+     */
+    private function readDocument(StreamInterface $body, string $url): ?string
+    {
+        $size = $body->getSize();
+        if ($size !== null && $size > self::KEY_DOCUMENT_MAX_BYTES) {
+            $this->logOversized($url, $size);
+            return null;
+        }
+        $document = '';
+        while (!$body->eof() && strlen($document) <= self::KEY_DOCUMENT_MAX_BYTES) {
+            $chunk = $body->read(self::KEY_DOCUMENT_MAX_BYTES + 1 - strlen($document));
+            if ($chunk === '') {
+                break;
+            }
+            $document .= $chunk;
+        }
+        if (strlen($document) > self::KEY_DOCUMENT_MAX_BYTES) {
+            $this->logOversized($url, strlen($document));
+            return null;
+        }
+        return $document;
+    }
+
+    private function logOversized(string $url, ?int $size): void
+    {
+        $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub: key document at ' . $url . ' is larger than ' . self::KEY_DOCUMENT_MAX_BYTES . ' bytes (' . ($size ?? 'unknown') . '), rejecting it unparsed.');
+    }
+
+    /**
+     * The global fetch cap: a fixed one-minute bucket in the MODX cache. The
+     * get/set increment is best effort (a race can undercount by one), and a
+     * broken cache disables the cap rather than breaking verification.
+     */
+    private function takeFetchSlot(): bool
+    {
+        $key = 'keyfetch/' . (int)floor(time() / 60);
+        $count = (int)$this->cacheGet($key);
+        if ($count >= self::KEY_FETCH_LIMIT_PER_MINUTE) {
+            return false;
+        }
+        $this->cacheSet($key, $count + 1, self::FETCH_WINDOW_TTL);
+        return true;
+    }
+
+    private function missKey(string $keyId): string
+    {
+        return 'keys/miss/' . md5($keyId);
+    }
+
+    private function rememberMiss(string $keyId): void
+    {
+        $this->cacheSet($this->missKey($keyId), ['miss' => true], self::KEY_MISS_TTL);
+    }
+
     private function cacheGet(string $cacheKey): mixed
     {
         if ($this->modx?->cacheManager === null) {
@@ -275,10 +411,10 @@ class MessageVerifier
         }
     }
 
-    private function cacheSet(string $cacheKey, array $value): void
+    private function cacheSet(string $cacheKey, mixed $value, int $ttl = self::KEY_CACHE_TTL): void
     {
         try {
-            $this->modx?->cacheManager?->set($cacheKey, $value, self::KEY_CACHE_TTL, [xPDO::OPT_CACHE_KEY => 'activitypub']);
+            $this->modx?->cacheManager?->set($cacheKey, $value, $ttl, [xPDO::OPT_CACHE_KEY => 'activitypub']);
         } catch (\Throwable) {
             // a broken cache must never break verification
         }

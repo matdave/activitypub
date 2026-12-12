@@ -102,7 +102,7 @@ Every post carries an **audience level** — the audience stored on the resource
 Rules:
 
 - **`public` is byte-compatible with the pre-0.4.0 addressing** — every post written before the tab existed is a `public` post.
-- **A `followers` post never appears in the public outbox** (it filters `public=1`) but is still delivered to the inboxes of the actor's approved followers — the followers collection in `to` expands at delivery time (see [Federation → Delivery](./federation.md#delivery)). Unlisted is the Mastodon shape: readable by everyone who has the URI, pushed only to the followers.
+- **A `followers` post never appears in the anonymous outbox** but is still delivered to the inboxes of the actor's approved followers — the followers collection in `to` expands at delivery time (see [Federation → Delivery](./federation.md#delivery)). The outbox picks the newest `Create`/`Update` row of each post first and then filters on that row's effective audience, so a public post downgraded to followers disappears and a followers post upgraded to public reappears. Unlisted is the Mastodon shape: readable by everyone who has the URI, pushed only to the followers.
 - **An invalid or missing value falls back to `public`** — the tab POST wins over the stored value, the stored value wins over `public`.
 - **A retraction (the `Delete`/`Tombstone` row) keeps the minimal public form** — an unpublish must be publicly visible, whatever audience the post had.
 - **The backfill always writes `public`** — backfilled posts are public by definition; the tab is where the audience is set going forward.
@@ -116,9 +116,31 @@ The hashtags stored on the resource's `ap_resource` row (comma-separated, set th
 
 Once a resource is published and begins federating, inbound activities from across the fediverse (replies, likes, and announces/shares) targeting the post or its canonical URI are recorded in `ap_inbound`. Editors can review these directly inside the resource edit form on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form), complete with interaction counts, type filtering, actor search, and links to remote actors.
 
-## The permalink caveat of followers-only posts
+## Access control of followers-only posts
 
-The public outbox and the post collections respect the `public` flag, but **the post permalink (`Posts/Post.php`) does not**: anyone with the post URI and the right `Accept` header can read a `followers`-only post's content. Hiding the post from the outbox limits discovery, not access — real access control for permalinks is a deliberate future step (see [the roadmap](./roadmap.md#not-yet-implemented)). Treat the audience level as a distribution control, not an access control.
+The ActivityPub content endpoints enforce the **effective audience** of a post: the audience of the newest `Create`/`Update` row of that resource and actor. Every row id of the post is gated the same way, so fetching an older, once-public `Create` row cannot bypass a later followers-only `Update`. A followers-only row is recognised by its `public = 0` flag, not by a `/followers` string in `to`: on a placeholder-base install its `to` is empty.
+
+| Endpoint | Anonymous | Signed, not entitled | Entitled |
+| --- | --- | --- | --- |
+| `/users/{actor}/posts/{id}` (object) | `401` + `WWW-Authenticate: Signature` | `404` | `200`, `private, no-store` |
+| `/users/{actor}/posts/{id}/activity` | `401` + challenge | `404` | `200`, `private, no-store` |
+| `/users/{actor}/posts/{id}/replies`, `/likes`, `/shares` | `401` + challenge | `404` | `200`, `private, no-store` |
+| `/users/{actor}/outbox` | lists public and unlisted only | n/a | — |
+| `/users/{actor}/followers`, `/liked` | anonymous unless [signed requests are required](#signed-requests) | — | — |
+
+Entitled requesters are: the owning actor, an approved follower of that actor, a locally logged-in manager, or an actor named in the **rendered** `to`/`cc` (mentions are merged into `cc` at render time). A signed request must carry a `Date` header within the verifier tolerance and a signature over `(request-target)` and `date`. The `401` challenge is `Signature realm="ActivityPub",headers="(request-target) host date",algorithm="rsa-sha256"`; browsers ignore the unknown scheme, but ActivityPub clients use it.
+
+Public and unlisted posts stay anonymously readable — anything addressed `#Public` must remain public (ActivityPub §5.6) — and keep the public cache headers. Only restricted responses are `private, no-store`.
+
+### Signed requests
+
+The `activitypub.require_signed_requests` setting (default off) gates **every** content endpoint, including public posts and the `followers`/`liked` collections. Unsigned or unverifiable requests get `401`; a valid signature from any actor is enough. WebFinger, host-meta, NodeInfo and the actor document stay anonymous, because remote servers fetch the actor's public key without a signature.
+
+The 401 challenge cannot be answered by an ordinary browser. A browser request (HTML `Accept`) for a **followers-only** post therefore gets the `404` of an unauthorized fetcher — never the 302 that would advertise the page — unless the browser carries an entitled signature or the visitor is a logged-in manager. A browser request for a **public** post still redirects to the HTML permalink, even in secure mode: the HTML page is not protected.
+
+### The HTML permalink is not protected
+
+**This access control covers ActivityPub only.** The MODX page itself — the resource rendered on the front end, including the permalink a browser is redirected to — is **not** protected by the audience. A visitor with the page URL can still read the content. Protect the HTML page with MODX resource access groups if it must be private; the audience is an ActivityPub distribution and fetch control, not a web-page ACL. Treat it as such when publishing sensitive material.
 
 ## The every-page-federates caveat
 

@@ -1292,10 +1292,10 @@ final class SendOutboundTest extends TestCase
     // --- 19. gpm.yaml conformance: table registered, version bumped ----------------------------------------------
 
     /** 19 */
-    public function test_version_0_8_1_in_gpm_yaml(): void
+    public function test_version_0_10_1_in_gpm_yaml(): void
     {
         $yaml = file_get_contents(dirname(__DIR__, 6) . '/_build/gpm.yaml');
-        self::assertTrue(str_contains($yaml, 'version: 0.8.1'));
+        self::assertTrue(str_contains($yaml, 'version: 0.10.1'));
     }
 
     /** 19 */
@@ -1308,7 +1308,7 @@ final class SendOutboundTest extends TestCase
     /** 19 */
     public function test_service_version_matches(): void
     {
-        self::assertSame('0.8.1', Service::VERSION);
+        self::assertSame('0.10.1', Service::VERSION);
     }
 
     /** 19 */

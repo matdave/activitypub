@@ -6,7 +6,12 @@ use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\ServerRequest;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Actor as ActorController;
+use MatDave\ActivityPub\Api\Controllers\ActivityStream\Followers;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Inbox;
+use MatDave\ActivityPub\Api\Controllers\ActivityStream\Liked;
+use MatDave\ActivityPub\Api\Controllers\ActivityStream\Outbox;
+use MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts\Post;
+use MatDave\ActivityPub\Api\Controllers\WebFinger\Resource as WebFingerResource;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Processors\Actor\GetList as ActorGetList;
 use MatDave\ActivityPub\Processors\Actor\Remove as ActorRemove;
@@ -15,10 +20,13 @@ use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Tests\Support\ConditionModx;
 use MatDave\ActivityPub\Tests\Support\FakeModx;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeCacheManager;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeDelivery;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFactory;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeResource;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeUser;
+use MatDave\ActivityPub\Tests\Support\Fakes\QueryApplyingModx;
 use MatDave\ActivityPub\Tests\Support\Http;
 use MatDave\ActivityPub\Tests\Support\Keys;
 use MatDave\ActivityPub\Tests\Support\MemoryDeliveryQueueStore;
@@ -391,6 +399,80 @@ final class ActorSoftDeleteTest extends TestCase
         self::assertSame(123, (int)$actor->get('deletedon'));
     }
 
+    // --- manager wiring ---------------------------------------------------
+
+    private static function repoRoot(): string
+    {
+        return dirname(__DIR__, 6);
+    }
+
+    /** @return array<string, string> the shipped English lexicon */
+    private static function lexicon(): array
+    {
+        $lexiconFile = self::repoRoot() . '/core/components/activitypub/lexicon/en/default.inc.php';
+        return (static function () use ($lexiconFile): array {
+            require $lexiconFile;
+            return $_lang;
+        })();
+    }
+
+    public function test_the_activity_grid_marks_pending_deletion(): void
+    {
+        $js = file_get_contents(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/activity/grid.js');
+
+        self::assertStringContainsString("'actor_deletedon'", $js);
+        self::assertMatchesRegularExpression("~dataIndex: 'actor_username'.*?renderer: function~s", $js);
+        self::assertMatchesRegularExpression("~renderer: function.*?record.get\\('actor_deletedon'\\)~s", $js);
+        self::assertStringContainsString('activitypub.actor_pending_deletion', $js);
+        self::assertStringContainsString('activitypub.actor_removed', $js);
+    }
+
+    public function test_the_actor_grid_wires_the_show_deleted_filter(): void
+    {
+        $js = file_get_contents(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/actor/grid.js');
+
+        self::assertStringContainsString("'deletedon'", $js);
+        self::assertStringContainsString('baseParams.showdeleted', $js);
+        self::assertStringContainsString('changePage(1)', $js);
+        self::assertStringContainsString('activitypub-combo-actor-showdeleted', $js);
+        self::assertMatchesRegularExpression("~dataIndex: 'username'.*?record.get\\('deletedon'\\)~s", $js);
+    }
+
+    /** @return array<int, array{0: string}> */
+    public static function managerSoftDeleteLexiconProvider(): array
+    {
+        return array_map(fn (string $key) => [$key], [
+            'activitypub.actor_pending_deletion',
+            'activitypub.actor_removed',
+            'activitypub.actor.filter_showdeleted',
+            'activitypub.actor.filter_showdeleted_active',
+            'activitypub.actor.filter_showdeleted_all',
+        ]);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('managerSoftDeleteLexiconProvider')]
+    public function test_the_new_lexicon_key_exists_exactly_once(string $key): void
+    {
+        $contents = file_get_contents(self::repoRoot() . '/core/components/activitypub/lexicon/en/default.inc.php');
+
+        self::assertSame(1, substr_count($contents, "\$_lang['{$key}']"), $key);
+        self::assertArrayHasKey($key, self::lexicon());
+    }
+
+    public function test_the_remove_confirmations_describe_the_soft_delete(): void
+    {
+        $lexicon = self::lexicon();
+
+        foreach (['activitypub.actor_remove_confirm', 'activitypub.actor_remove_multiple_confirm'] as $key) {
+            $confirm = $lexicon[$key] ?? '';
+
+            self::assertStringContainsString('marked as deleted', $confirm, $key);
+            self::assertStringContainsString('Delete', $confirm, $key);
+            self::assertStringContainsString('deliveries', $confirm, $key);
+            self::assertStringNotContainsString('followers and activities', $confirm, $key);
+        }
+    }
+
     // --- actor document while soft-deleted --------------------------------
 
     public function test_the_actor_document_is_still_served_while_soft_deleted(): void
@@ -408,6 +490,70 @@ final class ActorSoftDeleteTest extends TestCase
         self::assertSame('Person', $body['type']);
         self::assertSame(self::OWNER . '#main-key', $body['publicKey']['id']);
         self::assertSame($actor->get('publickey'), $body['publicKey']['publicKeyPem']);
+    }
+
+    public function test_the_public_surfaces_are_unchanged_while_soft_deleted(): void
+    {
+        $modx = new QueryApplyingModx(['site_url' => Seeds::SITE_URL]);
+        $modx->cacheManager = new FakeCacheManager();
+        self::actor($modx, ['deletedon' => 123]);
+        $activity = new \MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity([
+            'id' => 7,
+            'action' => 'Create',
+            'type' => 'Note',
+            'resource' => 42,
+            'actor' => 1,
+            'public' => 1,
+            'createdon' => 500,
+        ]);
+        $activity->modx = $modx;
+        $modx->activities[] = $activity;
+        $resource = new FakeResource([
+            'id' => 42,
+            'pagetitle' => 'Home',
+            'published' => 1,
+            'deleted' => 0,
+        ]);
+        $modx->resources[42] = $resource;
+        $config = new Configuration(['base_path_manage' => '/activitypub']);
+
+        $outbox = (new Outbox($modx, new FakeFactory(), $config))->get(
+            (new ServerRequest('GET', self::OWNER . '/outbox?page=1'))
+                ->withAttribute('alias', 'alice')
+                ->withQueryParams(['page' => 1])
+        );
+        $outboxBody = json_decode((string)$outbox->getBody(), true);
+        self::assertSame(200, $outbox->getStatusCode());
+        self::assertSame(1, $outboxBody['totalItems']);
+        self::assertSame(self::OWNER . '/posts/7/activity', $outboxBody['orderedItems'][0]['id']);
+
+        $post = (new Post($modx, new FakeFactory(), $config))->get(
+            (new ServerRequest('GET', self::OWNER . '/posts/7'))
+                ->withAttribute('alias', 'alice')
+                ->withAttribute('id', '7')
+                ->withHeader('Accept', 'application/activity+json')
+        );
+        self::assertSame(200, $post->getStatusCode());
+        self::assertSame(self::OWNER . '/posts/7', json_decode((string)$post->getBody(), true)['id']);
+
+        $followers = (new Followers($modx, new FakeFactory(), $config))->get(
+            (new ServerRequest('GET', self::OWNER . '/followers'))->withAttribute('alias', 'alice')
+        );
+        self::assertSame(200, $followers->getStatusCode());
+        self::assertSame('OrderedCollection', json_decode((string)$followers->getBody(), true)['type']);
+
+        $liked = (new Liked($modx, new FakeFactory(), $config))->get(
+            (new ServerRequest('GET', self::OWNER . '/liked'))->withAttribute('alias', 'alice')
+        );
+        self::assertSame(200, $liked->getStatusCode());
+        self::assertSame('OrderedCollection', json_decode((string)$liked->getBody(), true)['type']);
+
+        $webfinger = (new WebFingerResource($modx, new FakeFactory(), $config))->get(
+            (new ServerRequest('GET', Seeds::SITE_URL . 'activitypub/webfinger'))
+                ->withQueryParams(['resource' => 'acct:alice@social.mysite.tld'])
+        );
+        self::assertSame(200, $webfinger->getStatusCode());
+        self::assertSame('acct:alice@social.mysite.tld', json_decode((string)$webfinger->getBody(), true)['subject']);
     }
 
     // --- inbound follow ---------------------------------------------------

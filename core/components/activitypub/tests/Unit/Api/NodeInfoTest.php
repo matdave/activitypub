@@ -5,7 +5,11 @@ namespace MatDave\ActivityPub\Tests\Unit\Api;
 use GuzzleHttp\Psr7\ServerRequest;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Controllers\NodeInfo\NodeInfo;
+use MatDave\ActivityPub\Model\Activity;
+use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Tests\Support\FakeModx;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFactory;
 use MODX\Revolution\modX;
 use PHPUnit\Framework\TestCase;
@@ -93,6 +97,84 @@ final class NodeInfoTest extends TestCase
         self::assertCount(2, $errors);
         self::assertStringContainsString('unable to prepare the active actor count query', $errors[0][1]);
     }
+
+    // --- usage counts -----------------------------------------------------
+
+    private static function addActivity(NodeInfoModx $modx, array $data): FakeActivity
+    {
+        $row = new FakeActivity($data + ['public' => 1, 'action' => 'Create']);
+        $row->modx = $modx;
+        $modx->activities[] = $row;
+        return $row;
+    }
+
+    private static function addActor(NodeInfoModx $modx, array $data): FakeActor
+    {
+        $row = new FakeActor($data);
+        $row->modx = $modx;
+        $modx->actors[] = $row;
+        return $row;
+    }
+
+    /** A service instance without its constructor's MODX constant dependencies. */
+    private static function service(NodeInfoModx $modx): void
+    {
+        $service = (new \ReflectionClass(Service::class))->newInstanceWithoutConstructor();
+        $service->modx = $modx;
+        $modx->services->items['activitypub'] = $service;
+    }
+
+    public function test_local_posts_counts_public_resources_once(): void
+    {
+        $modx = self::modx();
+        self::addActivity($modx, ['id' => 1, 'resource' => 42, 'actor' => 1]);
+        self::addActivity($modx, ['id' => 2, 'resource' => 42, 'actor' => 1, 'action' => 'Update']);
+        self::addActivity($modx, ['id' => 3, 'resource' => 43, 'actor' => 1, 'public' => 0]);
+        self::addActivity($modx, ['id' => 4, 'resource' => 44, 'actor' => 1]);
+        self::addActivity($modx, ['id' => 5, 'resource' => 44, 'actor' => 1, 'action' => 'Delete']);
+
+        $body = self::body($modx);
+
+        self::assertSame(1, $body['usage']['localPosts']);
+    }
+
+    public function test_local_posts_counts_an_unlisted_post(): void
+    {
+        $modx = self::modx();
+        self::addActivity($modx, [
+            'id' => 1, 'resource' => 42, 'actor' => 1,
+            'to' => json_encode(['https://social.mysite.tld/activitypub/users/alice/followers']),
+            'cc' => json_encode(['https://www.w3.org/ns/activitystreams#Public']),
+        ]);
+
+        self::assertSame(1, self::body($modx)['usage']['localPosts']);
+    }
+
+    public function test_users_total_excludes_soft_deleted_actors(): void
+    {
+        $modx = self::modx();
+        self::service($modx);
+        self::addActor($modx, ['id' => 1, 'username' => 'alice', 'deletedon' => null]);
+        self::addActor($modx, ['id' => 2, 'username' => 'old', 'deletedon' => 123]);
+
+        $body = self::body($modx);
+
+        self::assertSame(1, $body['usage']['users']['total']);
+        self::assertSame(7, $body['usage']['users']['activeMonth']);
+        self::assertSame(4, $body['usage']['users']['activeHalfyear']);
+    }
+
+    public function test_users_total_keeps_deleted_actors_before_the_column_exists(): void
+    {
+        $modx = self::modx();
+        self::service($modx);
+        self::addActor($modx, ['id' => 1, 'username' => 'alice']);
+        self::addActor($modx, ['id' => 2, 'username' => 'old', 'deletedon' => 123]);
+        $modx->connect();
+        $modx->pdo->existingColumns = ['id', 'user', 'username', 'createdon'];
+
+        self::assertSame(2, self::body($modx)['usage']['users']['total']);
+    }
 }
 
 /**
@@ -120,6 +202,18 @@ final class NodeInfoModx extends FakeModx
         $query = new NodeInfoCountQuery($this);
         $this->queries[] = $query;
         return $query;
+    }
+
+    public function getIterator($className, $criteria = null, $cacheFlag = true)
+    {
+        if (is_a((string)$className, Activity::class, true) && is_array($criteria) && isset($criteria['action:IN'])) {
+            $actions = (array)$criteria['action:IN'];
+            return new \ArrayIterator(array_values(array_filter(
+                $this->activities,
+                fn($row) => in_array($row->get('action'), $actions, true),
+            )));
+        }
+        return parent::getIterator($className, $criteria, $cacheFlag);
     }
 
     public function nextCount(): int

@@ -6,9 +6,13 @@ sidebar_position: 10
 
 # Roadmap
 
+## Completed
+
+- **Permalink access control for followers-only posts** (0.10.0). The ActivityPub object, activity, collection and outbox endpoints now enforce the effective audience: anonymous fetches get `401`, signed non-entitled fetches `404`, and followers, the owning actor, managers and mentioned actors get the content. The optional `activitypub.require_signed_requests` mode extends the gate to public content. The MODX HTML page remains unprotected by design — use resource access groups (see [Access control](./publishing.md#access-control-of-followers-only-posts)).
+- **Inbox and NodeInfo audience accuracy** (0.10.0). The inbox `GET` listings disclose only rows whose target post is public or unlisted (personal and shared alike), and are gated by owner/manager or any verified actor in secure mode. NodeInfo `localPosts` counts visible posts rather than raw `Create` rows, and `users.total` excludes soft-deleted actors.
+
 ## Not yet implemented
 
-- **Permalink access control for followers-only posts.** The [audience level](./publishing.md#audience) controls distribution: a `followers` post is absent from the public outbox, but the post permalink (`Posts/Post.php`) still serves its content to anyone with the URI and an ActivityPub `Accept` header — it does not check the `public` flag. Real access control on the permalink is the follow-up that would make the audience a true access control (see [the permalink caveat](./publishing.md#the-permalink-caveat-of-followers-only-posts)).
 - **Moderation beyond the blocklist.** No approval queues, no per-actor mutes, no report handling, no content filtering — see [Consuming → The moderation stance](./consuming.md#the-moderation-stance).
 - **Tag landing pages.** Hashtags link to a plain `?tag=` query on the site root; a tag archive page is a deliberate future nicety.
 - **Outbound follows and a remote feed.** A manager can follow a remote actor (`@user@domain` or an actor URL) from the manager's remote-interactions tab — the same surface as the outbound `Like`/`Announce` feature. The `Follow` is delivered signed, an inbound `Accept`/`Reject` resolves the pending state, `Undo/Follow` unfollows, and the `following` collection stops reporting a hardcoded `totalItems: 0`. Posts that followed actors deliver to the inbox (today they are dropped — only activities targeting a local post are stored) are kept in a new remote-post table, and a cached, chunk-based `activitypubFeed` snippet (`&limit`/`&actor`/`&tpl`) renders the latest posts anywhere on the site — so a site can surface, say, its own Mastodon account's timeline. Push-only: the timeline draws from inbox deliveries, not from polling public outboxes.

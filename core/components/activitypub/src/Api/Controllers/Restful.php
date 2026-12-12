@@ -5,6 +5,7 @@ namespace MatDave\ActivityPub\Api\Controllers;
 use MODX\Revolution\modX;
 use Psr\Http\Server\RequestHandlerInterface;
 use Slim\Psr7\Response;
+use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use Psr\Http\Message\ServerRequestInterface;
@@ -34,11 +35,25 @@ abstract class Restful implements RequestHandlerInterface
     /** @var string */
     protected $contentType = 'application/activity+json';
 
+    protected ?AccessControl $accessControl = null;
+
     public function __construct(modX $modx, \DI\FactoryInterface $factoryInterface, Configuration $config)
     {
         $this->factoryInterface = $factoryInterface;
         $this->modx = $modx;
         $this->config = $config;
+    }
+
+    /** The access policy of the content endpoints, one instance per request. */
+    protected function access(): AccessControl
+    {
+        return $this->accessControl ??= new AccessControl($this->modx);
+    }
+
+    /** Test seam: inject the access policy with a recorded HTTP client. */
+    public function setAccessControl(?AccessControl $accessControl): void
+    {
+        $this->accessControl = $accessControl;
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface

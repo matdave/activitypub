@@ -630,6 +630,17 @@ final class PayloadReadersTest extends TestCase
         self::assertSame([false], array_map(fn ($r) => isset($r['actor_privatekey']), $body['results']));
     }
 
+    /** 7b2 the activity grid keeps the soft-delete marker */
+    public function test_the_activity_grid_keeps_the_soft_delete_marker(): void
+    {
+        $m = self::redactionEnv();
+        $m->actors[0]->set('deletedon', 123);
+        $body = self::runList(ActivityGetList::class, $m, ['start' => 0, 'limit' => 10]);
+
+        self::assertSame([false], array_map(fn ($r) => isset($r['actor_privatekey']), $body['results']));
+        self::assertSame([123], array_map(fn ($r) => $r['actor_deletedon'] ?? null, $body['results']));
+    }
+
     /** 7c the remote grid drops the payload */
     public function test_the_remote_grid_drops_the_payload(): void
     {

@@ -28,6 +28,16 @@ A verified `Create`, `Like` or `Announce` is stored as a row in `ap_inbound`:
 
 Redeliveries are skipped: a stored copy matched by `remoteid`, else by actor + type + target, makes the activity a no-op (answered `202`).
 
+## The inbox collections
+
+`GET /users/{alias}/inbox` and `GET /inbox` return a paged `OrderedCollection` of the stored activities as compact JSON (`id`, `type`, `actor`, `object` — not the raw payload), newest first.
+
+The listing discloses only rows whose local target post is **public or unlisted**. The `resource` column — the local resource id resolved at ingest — is the mapping used: it is unambiguous, while `target` may name a local post, an actor or an external object alike. A `Like` or `Announce` whose object is a followers-only post is therefore not listed by either the personal or the shared inbox, so the listing cannot confirm that a restricted post exists (ActivityPub §5.6: a shared inbox must not present objects not addressed to Public). A row whose target cannot be resolved to a local post — an interaction with an external object, or an activity addressed at the actor itself — is **excluded** rather than shown, because its visibility cannot be established.
+
+`totalItems` is the visible count; the collection still leaks no per-post counts, only the aggregate of what is already anonymously visible.
+
+In `activitypub.require_signed_requests` mode the listing is gated: an unsigned or unverifiable fetch gets `401` with the Signature challenge, a personal inbox is readable by its owner or a local manager (any other verified actor gets `404`), and the shared inbox by any verified actor. Every inbox listing — allowed or denied — is `private, no-store, must-revalidate`, because its content depends on the target audience and the requester.
+
 ## Replies, likes and shares
 
 Each published post exposes three collections and their counts:

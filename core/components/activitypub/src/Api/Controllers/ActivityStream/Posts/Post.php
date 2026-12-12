@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts;
 
+use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
@@ -48,6 +49,24 @@ class Post extends Restful
         if (empty($resource)) {
             throw RestfulException::notFound();
         }
+
+        $access = $this->access();
+        $decision = $access->authorize($request, $activity, $actor);
+        if ($decision !== AccessControl::ALLOW) {
+            if (!$this->wantsActivityJson($request)) {
+                // Browsers cannot sign. A followers-only post answers the same
+                // 404 as an unauthorized fetcher instead of redirecting to a
+                // page that advertises it. A public post in secure mode keeps
+                // the redirect: the HTML page is not protected.
+                $decision = $access->isAudienceRestricted($activity)
+                    ? AccessControl::DENY_NOT_FOUND
+                    : AccessControl::ALLOW;
+            }
+            if ($decision !== AccessControl::ALLOW) {
+                throw $access->exception($decision);
+            }
+        }
+
         if (!$this->wantsActivityJson($request)) {
             // Browsers get the site's rendered page. modx->sendRedirect() is
             // a deliberate no-op behind FederationResponse, so the redirect
@@ -58,10 +77,11 @@ class Post extends Restful
                 throw RestfulException::notFound();
             }
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: redirecting a browser from ' . $owner . '/posts/' . $id . ' to ' . $location);
-            return (new Response(302))
+            $redirect = (new Response(302))
                 ->withHeader('Location', $location)
                 ->withHeader('Cache-Control', 'no-cache, no-store, must-revalidate')
                 ->withHeader('Vary', 'Accept');
+            return $access->isRestricted($activity) ? $access->privateResponse($redirect) : $redirect;
         }
 
         // one query for the row that published this post, one for its
@@ -77,7 +97,8 @@ class Post extends Restful
             ],
             $activityBuilder->buildObject($activity, $owner)
         );
-        return $this->respondWithItem($request, $response)->withHeader('Vary', 'Accept');
+        $built = $this->respondWithItem($request, $response)->withHeader('Vary', 'Accept');
+        return $access->isRestricted($activity) ? $access->privateResponse($built) : $built;
     }
 
     /**

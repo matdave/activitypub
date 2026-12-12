@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts;
 
+use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Model\Actor;
@@ -65,6 +66,12 @@ abstract class PostCollection extends Restful
             throw RestfulException::notFound();
         }
 
+        $access = $this->access();
+        $decision = $access->authorize($request, $activity, $actor);
+        if ($decision !== AccessControl::ALLOW) {
+            throw $access->exception($decision);
+        }
+
         $postUri = $resolved['uri'];
         $collectionUri = $postUri . '/' . static::COLLECTION;
 
@@ -102,7 +109,8 @@ abstract class PostCollection extends Restful
             ];
         }
 
-        return $this->respondWithItem($request, $response);
+        $built = $this->respondWithItem($request, $response);
+        return $access->isRestricted($activity) ? $access->privateResponse($built) : $built;
     }
 
     /**

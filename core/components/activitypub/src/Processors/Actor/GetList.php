@@ -39,6 +39,7 @@ class GetList extends GetListProcessor
     public function prepareQueryBeforeCount(xPDOQuery $c)
     {
         $c = $this->packagePrepareQueryBeforeCount($c);
+        $this->dropEmptyTraitCondition($c);
 
         $service = $this->modx->services->has('activitypub')
             ? $this->modx->services->get('activitypub')
@@ -47,6 +48,22 @@ class GetList extends GetListProcessor
             $c->where(['deletedon' => null]);
         }
         return $c;
+    }
+
+    /**
+     * The package trait always calls where([]), which xPDO records as an
+     * empty parsed group; a following where() then compiles to "( AND ... )".
+     */
+    private function dropEmptyTraitCondition(xPDOQuery $c): void
+    {
+        foreach ($c->query['where'] as $group => $conditions) {
+            $conditions = array_values(array_filter($conditions));
+            if ($conditions === []) {
+                unset($c->query['where'][$group]);
+            } else {
+                $c->query['where'][$group] = $conditions;
+            }
+        }
     }
 
     public function prepareRow(xPDOObject $object)

@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Api\Controllers\ActivityStream;
 
+use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
@@ -11,6 +12,7 @@ use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Inbound;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\Audience;
 use MatDave\ActivityPub\Utils\Blocklist;
 use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\Signatures\MessageVerifier;
@@ -137,6 +139,12 @@ class Inbox extends Restful
      * The stored inbound activities: an actor's inbox lists the activities
      * that landed on the actor's own posts plus those addressed to the actor
      * itself, the shared inbox lists everything. Newest first.
+     *
+     * Only rows whose target resolves to a local post an anonymous fetcher
+     * may see are listed (ActivityPub §5.6: a shared inbox must not present
+     * objects not addressed to Public). The resource column is the target
+     * mapping: it holds the local resource id resolved at ingest, while
+     * target can name a local post, an actor or an external object alike.
      */
     public function get(ServerRequestInterface $request): ResponseInterface
     {
@@ -159,6 +167,13 @@ class Inbox extends Restful
             }
             $owner = $apiPath . '/users/' . $actor->get('username');
         }
+
+        $access = $this->access();
+        $decision = $access->authorizeInbox($request, $actor);
+        if ($decision !== AccessControl::ALLOW) {
+            throw $access->exception($decision);
+        }
+
         $c = $this->modx->newQuery(Inbound::class);
         if ($actor) {
             $resourceIds = $this->ownedResourceIds($actor);
@@ -169,7 +184,21 @@ class Inbox extends Restful
                 $c->orCondition(['target' => $owner]);
             }
         }
-        $total = $this->modx->getCount(Inbound::class, $c);
+
+        // the audience of a target is per resource history, so the SQL count
+        // cannot express it: fetch the candidate rows and filter in PHP
+        $audience = new Audience($this->modx);
+        $rows = [];
+        foreach ($this->modx->getIterator(Inbound::class, $c) as $inbound) {
+            if ($audience->isPublicResource((int)$inbound->get('resource'))) {
+                $rows[] = $inbound;
+            }
+        }
+        usort($rows, fn(Inbound $a, Inbound $b) =>
+            ((int)$b->get('createdon') <=> (int)$a->get('createdon'))
+            ?: ((int)$b->get('id') <=> (int)$a->get('id')));
+        $total = count($rows);
+
         if ($params['page'] > 0) {
             $limit = 10;
             $response = [
@@ -186,10 +215,7 @@ class Inbox extends Restful
                 $response['prev'] = $owner . "/inbox?page=" . ($params['page'] - 1);
             }
             $response['orderedItems'] = [];
-            $c->sortby('createdon', 'DESC');
-            $c->limit($limit, $limit * ($params['page'] - 1));
-            $collection = $this->modx->getIterator(Inbound::class, $c);
-            foreach ($collection as $inbound) {
+            foreach (array_slice($rows, $limit * ($params['page'] - 1), $limit) as $inbound) {
                 $response['orderedItems'][] = $this->inboundItem($inbound);
             }
         } else {
@@ -201,7 +227,9 @@ class Inbox extends Restful
                 "first" => $owner . "/inbox?page=1"
             ];
         }
-        return $this->respondWithItem($request, $response);
+        // the listing depends on the target audience and, in secure mode,
+        // on the requester: never let a shared cache store it
+        return $access->privateResponse($this->respondWithItem($request, $response));
     }
 
     /**

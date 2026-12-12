@@ -85,8 +85,8 @@ final class InboxStorageTest extends TestCase
         $modx->cacheManager = $cache;
         $modx->actors[] = Seeds::actor($modx, Keys::generate(), 'alice', 1);
         $modx->actors[] = Seeds::actor($modx, Keys::generate(), 'dave', 2);
-        self::addActivityRow($modx, ['id' => 7, 'action' => 'Create', 'type' => 'Note', 'resource' => 42, 'actor' => 1]);
-        self::addActivityRow($modx, ['id' => 8, 'action' => 'Create', 'type' => 'Note', 'resource' => 43, 'actor' => 2]);
+        self::addActivityRow($modx, ['id' => 7, 'action' => 'Create', 'type' => 'Note', 'resource' => 42, 'actor' => 1, 'public' => 1]);
+        self::addActivityRow($modx, ['id' => 8, 'action' => 'Create', 'type' => 'Note', 'resource' => 43, 'actor' => 2, 'public' => 1]);
         self::addResourceRow($modx, 42);
         self::addResourceRow($modx, 43);
         $inbox = new Inbox(
@@ -1086,7 +1086,7 @@ final class InboxStorageTest extends TestCase
     public function test_personal_head_total(): void
     {
         [, $inbox] = $this->collectionsEnv();
-        self::assertSame(3, self::bodyOf($inbox->get(self::getInboxRequest(self::INBOX_URL)))['totalItems']);
+        self::assertSame(2, self::bodyOf($inbox->get(self::getInboxRequest(self::INBOX_URL)))['totalItems']);
     }
 
     /** 7.1 */
@@ -1137,7 +1137,7 @@ final class InboxStorageTest extends TestCase
         [, $inbox] = $this->collectionsEnv();
         $page = self::bodyOf($inbox->get(self::getInboxRequest(self::INBOX_URL, 'alice', 1)));
         self::assertSame(
-            [self::ERIN . '#likes/1', self::CAROL . '/statuses/202/activity', self::BOB . '#likes/1'],
+            [self::CAROL . '/statuses/202/activity', self::BOB . '#likes/1'],
             array_column($page['orderedItems'], 'id'),
         );
     }
@@ -1149,7 +1149,7 @@ final class InboxStorageTest extends TestCase
         $page = self::bodyOf($inbox->get(self::getInboxRequest(self::INBOX_URL, 'alice', 1)));
         self::assertSame(
             ['id' => self::BOB . '#likes/1', 'type' => 'Like', 'actor' => self::BOB, 'object' => self::POST7],
-            $page['orderedItems'][2],
+            $page['orderedItems'][1],
         );
     }
 
@@ -1168,12 +1168,12 @@ final class InboxStorageTest extends TestCase
         self::assertSame(1, self::bodyOf($resp)['totalItems']);
     }
 
-    /** 7.4 — shared inbox shows everything */
+    /** 7.4 — shared inbox shows every visible target */
     public function test_shared_inbox_total(): void
     {
         [, $inbox] = $this->collectionsEnv();
         $resp = $inbox->get(self::getInboxRequest('https://social.mysite.tld/activitypub/inbox', null));
-        self::assertSame(4, self::bodyOf($resp)['totalItems']);
+        self::assertSame(3, self::bodyOf($resp)['totalItems']);
     }
 
     /** 7.4 */
@@ -1190,7 +1190,7 @@ final class InboxStorageTest extends TestCase
         [, $inbox] = $this->collectionsEnv();
         $resp = $inbox->get(self::getInboxRequest('https://social.mysite.tld/activitypub/inbox', null, 1));
         self::assertSame(
-            [self::BOB . '#likes/9', self::ERIN . '#likes/1', self::CAROL . '/statuses/202/activity', self::BOB . '#likes/1'],
+            [self::BOB . '#likes/9', self::CAROL . '/statuses/202/activity', self::BOB . '#likes/1'],
             array_column(self::bodyOf($resp)['orderedItems'], 'id'),
         );
     }
@@ -1334,7 +1334,9 @@ final class InboxStorageTest extends TestCase
     public function test_key_cache_written_once(): void
     {
         [$modx, , , $cache] = $this->keyCacheEnv();
-        self::assertSame(1, $cache->sets);
+        // the rate counter also writes; only the key document itself counts here
+        $keyWrites = array_filter(array_keys($cache->store), fn($key) => str_starts_with($key, 'keys/'));
+        self::assertCount(1, $keyWrites);
     }
 
     /** @return array{0: QueryApplyingModx, 1: Inbox, 2: RequestLog, 3: FakeCacheManager, 4: Response, 5: Response} the second like posted over the cached key */
