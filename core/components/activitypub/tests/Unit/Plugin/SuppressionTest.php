@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Tests\Unit\Plugin;
 
+use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Tests\Support\ConditionModx;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
@@ -288,6 +289,68 @@ final class SuppressionTest extends TestCase
             'activitypub_exclude' => '0',
         ]);
         self::assertSame(0, $m->activities[1]->get('public'));
+    }
+
+    /** 2 an audience change re-addresses every served row of the post */
+    public function test_the_audience_change_re_addresses_the_served_documents(): void
+    {
+        $m = self::env();
+        self::service()->ensureSiteActor();
+        $resource = self::resource();
+        $m->resources[42] = $resource;
+        self::publish($m, $resource);
+        $create = $m->activities[0];
+
+        self::runEvent($m, 'OnDocFormSave', ['mode' => 'upd', 'id' => 42, 'resource' => $resource], [
+            'activitypub_audience' => 'followers',
+            'activitypub_hashtags' => '',
+            'activitypub_exclude' => '0',
+        ]);
+
+        self::assertCount(2, $m->activities);
+        self::assertCount(2, self::$delivery->deliveries);
+        $builder = new ActivityBuilder($m);
+        foreach ($m->activities as $row) {
+            $document = $builder->buildActivity($row, $m->services->get('activitypub')->ownerUri($row->getOne('Actor')));
+            self::assertSame([self::resourceOwner() . '/followers'], $document['to']);
+            self::assertSame([], $document['cc']);
+            self::assertNotContains(ActivityBuilder::PUBLIC_AUDIENCE, $document['to']);
+            self::assertNotContains(ActivityBuilder::PUBLIC_AUDIENCE, $document['cc']);
+            self::assertSame([self::resourceOwner() . '/followers'], $document['object']['to']);
+        }
+        self::assertTrue((new AccessControl($m))->isAudienceRestricted($create));
+    }
+
+    /** 2 a resource tombstone after an audience change keeps the public form */
+    public function test_a_tombstone_after_an_audience_change_uses_the_public_form(): void
+    {
+        $m = self::env();
+        self::service()->ensureSiteActor();
+        $resource = self::resource();
+        $m->resources[42] = $resource;
+        self::runEvent($m, 'OnDocFormSave', ['mode' => 'upd', 'id' => 42, 'resource' => $resource], [
+            'activitypub_audience' => 'followers',
+            'activitypub_hashtags' => '',
+            'activitypub_exclude' => '0',
+        ]);
+        $resource->set('deleted', 1);
+        self::runEvent($m, 'OnDocFormDelete', ['id' => 42, 'resource' => $resource]);
+
+        $delete = $m->activities[1];
+        self::assertSame('Delete', (string)$delete->get('action'));
+        self::assertSame(1, (int)$delete->get('public'));
+        $document = (new ActivityBuilder($m))->buildActivity(
+            $delete,
+            $m->services->get('activitypub')->ownerUri($delete->getOne('Actor')),
+        );
+        self::assertSame([ActivityBuilder::PUBLIC_AUDIENCE], $document['to']);
+        self::assertSame([self::resourceOwner() . '/followers'], $document['cc']);
+    }
+
+    /** The site actor owner URI of this harness. */
+    private static function resourceOwner(): string
+    {
+        return self::SITE . '/activitypub/users/site-admin';
     }
 
     /** 2 the hashtags change federates */

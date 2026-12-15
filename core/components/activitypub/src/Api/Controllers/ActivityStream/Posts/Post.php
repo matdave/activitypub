@@ -39,14 +39,26 @@ class Post extends Restful
             ['id' => $id, 'actor' => $actor->id]
         );
 
-        if (empty($activity) || empty($activity->get('resource'))) {
+        if (empty($activity) || (!$activity->get('resource') && !$activity->get('status'))) {
             throw RestfulException::notFound();
         }
-        $resource = $this->modx->getObject(
-            \MODX\Revolution\modResource::class,
-            ['id' => $activity->get('resource'), 'published' => true, 'deleted'=> false]
-        );
-        if (empty($resource)) {
+        $status = null;
+        if ($activity->get('status')) {
+            $status = $this->modx->getObject(
+                \MatDave\ActivityPub\Model\Status::class,
+                ['id' => $activity->get('status')]
+            );
+            if (empty($status)) {
+                throw RestfulException::notFound();
+            }
+        }
+        $resource = $activity->get('resource')
+            ? $this->modx->getObject(
+                \MODX\Revolution\modResource::class,
+                ['id' => $activity->get('resource'), 'published' => true, 'deleted'=> false]
+            )
+            : null;
+        if ($activity->get('resource') && empty($resource)) {
             throw RestfulException::notFound();
         }
 
@@ -67,8 +79,10 @@ class Post extends Restful
             }
         }
 
-        if (!$this->wantsActivityJson($request)) {
-            // Browsers get the site's rendered page. modx->sendRedirect() is
+        if (!$this->wantsActivityJson($request) && $resource) {
+            // Browsers get the site's rendered page. A status has no HTML
+            // page (no url), so it falls through to the JSON document.
+            // modx->sendRedirect() is
             // a deliberate no-op behind FederationResponse, so the redirect
             // must be the response itself.
             $location = $this->modx->makeUrl($resource->get('id'), $resource->get('context_key'), '', 'full');

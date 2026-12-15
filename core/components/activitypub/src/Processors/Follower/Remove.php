@@ -5,6 +5,7 @@ namespace MatDave\ActivityPub\Processors\Follower;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\Processors\Model\RemoveProcessor;
 use MODX\Revolution\modX;
 
@@ -15,9 +16,33 @@ class Remove extends RemoveProcessor
     public $languageTopics = ['activitypub'];
     public $objectType = 'activitypub.follower';
 
+    /**
+     * An account-only caller may only remove a follower of their own actor.
+     * The check runs before the remote notification and the delete, so a
+     * foreign row is never mutated.
+     */
+    public function initialize()
+    {
+        $initialized = parent::initialize();
+        if ($initialized !== true) {
+            return $initialized;
+        }
+
+        $scope = Permissions::accountScope($this->modx, Permissions::REMOVE_FOLLOWERS);
+        if ($scope !== null && ($scope <= 0 || (int)$this->object->get('actor') !== $scope)) {
+            $this->object = null;
+            return Permissions::denied($this->modx);
+        }
+
+        return true;
+    }
+
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && (Permissions::has($this->modx, Permissions::REMOVE_FOLLOWERS)
+                || Permissions::has($this->modx, Permissions::ACCOUNT));
     }
 
     public function beforeRemove(): bool

@@ -91,7 +91,7 @@ The `Note` object carries the rendered resource:
 
 ## Audience
 
-Every post carries an **audience level** — the audience stored on the resource's `ap_resource` row, chosen through [the ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form). The addressing of the row is built in one place (`Service::audienceFor()`), so no writer can disagree:
+Every post carries an **audience level**. A resource post stores it on the resource's `ap_resource` row, chosen through [the ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form); a standalone [status](#ad-hoc-statuses) stores it on its `ap_status` row. The addressing of a row is built in one place (`Service::audienceFor()` writes it, `Audience::addressingFor()` renders it through the same mapping), so no writer and no served document can disagree:
 
 | Level | `to` | `cc` | `public` flag | In the public outbox | Delivered to |
 | --- | --- | --- | --- | --- | --- |
@@ -116,9 +116,35 @@ The hashtags stored on the resource's `ap_resource` row (comma-separated, set th
 
 Once a resource is published and begins federating, inbound activities from across the fediverse (replies, likes, and announces/shares) targeting the post or its canonical URI are recorded in `ap_inbound`. Editors can review these directly inside the resource edit form on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form), complete with interaction counts, type filtering, actor search, and links to remote actors.
 
+## Ad-hoc statuses
+
+A **status** is a standalone post that is not backed by a MODX resource: raw plain text composed for the actor, stored in the `ap_status` table (actor, content, audience, `createdon`, `editedon`). It federates as an ordinary `Note` — the same `ap_activity` rows, outbox, collections, delivery queue and access control as a resource post.
+
+The lifecycle lives in `Service::createStatus()`, `updateStatus()` and `deleteStatus()`:
+
+| Action | `ap_status` row | `ap_activity` row | Delivery |
+| --- | --- | --- | --- |
+| Create | new row | one `Create` / `Note` | enqueued |
+| Update, identical content and audience | `editedon` updated | **none** — content+audience hash dedupe | **none** |
+| Update, audience-only change | audience/`editedon` updated | one `Update` / `Note` with the new addressing | enqueued |
+| Update, changed content | content/audience/`editedon` updated | one `Update` / `Note` | enqueued |
+| Delete | row kept (the canonical id still resolves) | one `Delete` / `Tombstone` in the public form | enqueued |
+| Delete again | untouched | **none** — the newest row is already the `Delete` | **none** |
+
+Rules:
+
+- **Exactly one target per activity row.** `ap_activity.resource` stays the non-null resource id (0 for a status); `ap_activity.status` carries the status id. `Service::singleTarget()` defines the invariant (*exactly one of resource > 0 or status > 0*) and `Service::createActivityRow()` refuses a row with both or neither. `ap_inbound.status` mirrors it for received interactions.
+- **The content hash is `md5(raw text|audience)`.** The raw plain text exactly as stored and the audience level are hashed (the same 32-character md5 format as the resource `contenthash`), so a re-save with identical bytes and the same audience writes no `Update` row and delivers nothing, while an audience-only edit writes one `Update` row and delivers it. The live `ap_status` row stays authoritative for the effective audience, so every served row of the status — including an older `Create` — renders the current `to`/`cc`; an audience-only change therefore cannot leave a `#Public` address on a post that is now followers-only.
+- **Plain text only.** The stored content is never parsed as HTML. Rendering escapes every HTML character first (`htmlspecialchars`), turns blank-line separated blocks into `<p>` paragraphs and single line breaks into `<br>`, and only then runs the shared [Mentions and hashtags](./consuming.md#mentions-and-hashtags) pass. `#hashtags` and resolved `@mentions` become links/tags/`cc` entries; an unresolved handle stays plain text. `StatusContent::MAX_LENGTH` is 5000 characters and `StatusContent::validate()` refuses empty or oversized content.
+- **No HTML page.** A status has no MODX resource and no `url` in its Note; a browser request for `/posts/{id}` therefore receives the JSON document instead of the resource redirect (a resource post still redirects).
+- **Delete keeps the row.** The status row survives (unlike a resource, which MODX deletes); the newest activity row is the `Delete`, so the canonical `Create` URI renders a tombstone and the post leaves the outbox.
+- **Canonical object id.** The object keeps the id of the `Create` row of the status and actor, exactly like a resource post, so remote likes and replies stay attached across edits.
+
+The composer UI ships in the self-service **My ActivityPub** page: **My Posts** creates, edits and deletes the caller's own statuses as plain text. See [Manager → The Posts section](./manager.md#the-posts-section).
+
 ## Access control of followers-only posts
 
-The ActivityPub content endpoints enforce the **effective audience** of a post: the audience of the newest `Create`/`Update` row of that resource and actor. Every row id of the post is gated the same way, so fetching an older, once-public `Create` row cannot bypass a later followers-only `Update`. A followers-only row is recognised by its `public = 0` flag, not by a `/followers` string in `to`: on a placeholder-base install its `to` is empty.
+The ActivityPub content endpoints enforce the **effective audience** of a post. For a resource post it is the audience of the newest `Create`/`Update` row of that resource and actor — every row id of the post is gated the same way, so fetching an older, once-public `Create` row cannot bypass a later followers-only `Update`. For a standalone status it is `ap_status.audience` (the live status row is authoritative, whether or not the audience-only edit also wrote an `Update` row). The served documents render that same live audience: `to`/`cc` come from the effective level, never from the historical columns of the row being fetched. A `Delete` is never restricted: a tombstone carries no content. A followers-only row is recognised by its `public = 0` flag, not by a `/followers` string in `to`: on a placeholder-base install its `to` is empty.
 
 | Endpoint | Anonymous | Signed, not entitled | Entitled |
 | --- | --- | --- | --- |
@@ -136,7 +162,7 @@ Public and unlisted posts stay anonymously readable — anything addressed `#Pub
 
 The `activitypub.require_signed_requests` setting (default off) gates **every** content endpoint, including public posts and the `followers`/`liked` collections. Unsigned or unverifiable requests get `401`; a valid signature from any actor is enough. WebFinger, host-meta, NodeInfo and the actor document stay anonymous, because remote servers fetch the actor's public key without a signature.
 
-The 401 challenge cannot be answered by an ordinary browser. A browser request (HTML `Accept`) for a **followers-only** post therefore gets the `404` of an unauthorized fetcher — never the 302 that would advertise the page — unless the browser carries an entitled signature or the visitor is a logged-in manager. A browser request for a **public** post still redirects to the HTML permalink, even in secure mode: the HTML page is not protected.
+The 401 challenge cannot be answered by an ordinary browser. A browser request (HTML `Accept`) for a **followers-only** post therefore gets the `404` of an unauthorized fetcher — never the 302 that would advertise the page — unless the browser carries an entitled signature or the visitor is a logged-in manager. A browser request for a **public** resource post still redirects to the HTML permalink, even in secure mode: the HTML page is not protected. A standalone status has no HTML page: its browser request receives the JSON document (or the same `404` when restricted) instead of a redirect.
 
 ### The HTML permalink is not protected
 

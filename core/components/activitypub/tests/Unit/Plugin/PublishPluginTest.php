@@ -166,6 +166,9 @@ final class PublishPluginTest extends TestCase
                     'content' => $activity->parseContent(),
                     'published' => $activity->formatTime($noteDate),
                     'sensitive' => $activity->get('sensitive'),
+                    // 0.12.1: the object carries the live audience
+                    'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+                    'cc' => [$owner . '/followers'],
                 ];
                 if ($lang) {
                     $object['contentMap'] = [
@@ -217,6 +220,9 @@ final class PublishPluginTest extends TestCase
     #[\PHPUnit\Framework\Attributes\DataProvider('builderScenarios')]
     public function test_builder_matches_the_pre_refactor_build(string $label, array $rowData, ?FakeResource $resource, array $config, bool $published): void
     {
+        // the live addressing omits the followers collection on a placeholder
+        // base, so pin a real site URL for the equivalence scenarios
+        $config += ['site_url' => self::SITE];
         $m = new ConditionModx($config);
         $m->config = $config;
         $m->users = [Seeds::user(1, 'admin'), Seeds::user(2, 'jane')];
@@ -272,7 +278,7 @@ final class PublishPluginTest extends TestCase
     /** 2 default to */
     public function test_builder_default_to(): void
     {
-        self::$modx = new ConditionModx([]);
+        self::$modx = new ConditionModx(['site_url' => self::SITE]);
         $out = (new ActivityBuilder(self::$modx))->buildActivity(self::activityRow(), self::OWNER);
         self::assertSame(['https://www.w3.org/ns/activitystreams#Public'], $out['to']);
     }
@@ -280,27 +286,27 @@ final class PublishPluginTest extends TestCase
     /** 2 default cc */
     public function test_builder_default_cc(): void
     {
-        self::$modx = new ConditionModx([]);
+        self::$modx = new ConditionModx(['site_url' => self::SITE]);
         $out = (new ActivityBuilder(self::$modx))->buildActivity(self::activityRow(), self::OWNER);
         self::assertSame([self::OWNER . '/followers'], $out['cc']);
     }
 
-    /** 2 stored to decoded */
-    public function test_stored_to_decoded(): void
+    /** 2 the live audience wins over the stored to */
+    public function test_stored_to_is_not_served(): void
     {
-        self::$modx = new ConditionModx([]);
+        self::$modx = new ConditionModx(['site_url' => self::SITE]);
         $row = self::activityRow(['to' => json_encode(['https://remote.example/bob']), 'cc' => json_encode(['https://remote.example/bob/followers', 'https://www.w3.org/ns/activitystreams#Public'])]);
         $out = (new ActivityBuilder(self::$modx))->buildActivity($row, self::OWNER);
-        self::assertSame(['https://remote.example/bob'], $out['to']);
+        self::assertSame(['https://www.w3.org/ns/activitystreams#Public'], $out['to']);
     }
 
-    /** 2 stored cc decoded */
-    public function test_stored_cc_decoded(): void
+    /** 2 the live audience wins over the stored cc */
+    public function test_stored_cc_is_not_served(): void
     {
-        self::$modx = new ConditionModx([]);
+        self::$modx = new ConditionModx(['site_url' => self::SITE]);
         $row = self::activityRow(['to' => json_encode(['https://remote.example/bob']), 'cc' => json_encode(['https://remote.example/bob/followers', 'https://www.w3.org/ns/activitystreams#Public'])]);
         $out = (new ActivityBuilder(self::$modx))->buildActivity($row, self::OWNER);
-        self::assertSame(['https://remote.example/bob/followers', 'https://www.w3.org/ns/activitystreams#Public'], $out['cc']);
+        self::assertSame([self::OWNER . '/followers'], $out['cc']);
     }
 
     /** 2 bogus json falls back to default to */

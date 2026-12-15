@@ -220,10 +220,15 @@ class ConditionQuery extends xPDOQuery
         $groups = [];
         foreach ($this->apply($this->modx?->inbounds ?? []) as $row) {
             $resource = $row->get('resource');
-            $key = ($resource === null ? 'null' : (int)$resource) . '|' . $row->get('type') . '|' . $row->get('target');
+            $status = $row->get('status');
+            $key = ($resource === null ? 'null' : (int)$resource)
+                . '|' . ($status === null ? 'null' : (int)$status)
+                . '|' . $row->get('type')
+                . '|' . $row->get('target');
             if (!isset($groups[$key])) {
                 $groups[$key] = [
                     'resource' => $resource,
+                    'status' => $status,
                     'type' => $row->get('type'),
                     'target' => $row->get('target'),
                     'total' => 0,

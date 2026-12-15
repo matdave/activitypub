@@ -310,22 +310,15 @@ final class DeliveryTest extends TestCase
 
     // --- 16. delivery: directly addressed audience -----------------------
 
-    /** 16 */
-    public function test_directly_addressed_audience_result(): void
+    /** 16 — stored addressing is historical; the live audience decides */
+    public function test_a_historical_direct_target_is_not_replayed(): void
     {
-        [$modx, $actor, $delivery] = $this->deliveryEnv([
-            Http::jsonResponse(Seeds::remoteActorDoc('https://direct.example/carol', 'https://direct.example/carol/inbox', self::FAKE_PEM)),
-            new Response(200),
-        ], Keys::generate());
+        [$modx, $actor, $delivery] = $this->deliveryEnv([], Keys::generate());
         $activity = self::activityRow($modx, [
             'actor' => 1,
             'to' => json_encode([self::PUBLIC_AUDIENCE, 'https://direct.example/carol']),
         ]);
-        $results = $delivery->deliver($activity, $actor);
-        self::assertSame(
-            ['https://direct.example/carol/inbox' => ['ok' => true, 'status' => 200, 'error' => null]],
-            $results,
-        );
+        self::assertSame([], $delivery->deliver($activity, $actor));
     }
 
     // --- 17. delivery: recipients override -------------------------------

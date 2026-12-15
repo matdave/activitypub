@@ -437,6 +437,9 @@ final class MentionsTest extends TestCase
                     'content' => $content,
                     'published' => $activity->formatTime($noteDate),
                     'sensitive' => $activity->get('sensitive'),
+                    // 0.12.1: the object carries the live audience
+                    'to' => ['https://www.w3.org/ns/activitystreams#Public'],
+                    'cc' => [$owner . '/followers'],
                 ];
                 if ($lang) {
                     $object['contentMap'] = [$lang => $content];
@@ -530,19 +533,19 @@ final class MentionsTest extends TestCase
         self::assertSame(self::referenceBuild($row, self::OWNER, $modx), $newNoCtx);
     }
 
-    /** 7 — stored addressing still decodes the same way */
-    public function test_stored_to_kept(): void
+    /** 7 — the live audience replaces the stored to */
+    public function test_stored_to_is_not_served(): void
     {
         [$modx, $row] = $this->addressedRowEnv();
-        self::assertSame(['https://remote.example/bob'], (new ActivityBuilder($modx))->buildActivity($row, self::OWNER)['to']);
+        self::assertSame([self::OWNER . '/followers'], (new ActivityBuilder($modx))->buildActivity($row, self::OWNER)['to']);
     }
 
-    /** 7 */
-    public function test_stored_cc_kept(): void
+    /** 7 — the live audience replaces the stored cc */
+    public function test_stored_cc_is_not_served(): void
     {
         [$modx, $row] = $this->addressedRowEnv();
         self::assertSame(
-            ['https://remote.example/bob/followers', 'https://www.w3.org/ns/activitystreams#Public'],
+            ['https://www.w3.org/ns/activitystreams#Public'],
             (new ActivityBuilder($modx))->buildActivity($row, self::OWNER)['cc'],
         );
     }
@@ -649,18 +652,18 @@ final class MentionsTest extends TestCase
 
     // --- 9. builder: cc merge with stored values ----------------------------------------
 
-    /** 9.1 */
-    public function test_an_already_stored_target_is_not_duplicated(): void
+    /** 9.1 the mention joins the live cc without duplication */
+    public function test_a_mention_target_is_not_duplicated(): void
     {
         [$doc] = $this->ccMergeEnv([self::BOB_URI]);
-        self::assertSame([self::BOB_URI], $doc['cc']);
+        self::assertSame([self::OWNER . '/followers', self::BOB_URI], $doc['cc']);
     }
 
-    /** 9.2 */
-    public function test_the_mention_is_appended_after_the_stored_values(): void
+    /** 9.2 the mention is appended after the live audience cc */
+    public function test_the_mention_is_appended_after_the_live_cc(): void
     {
         [$doc] = $this->ccMergeEnv(['https://direct.example/carol', self::OWNER . '/followers']);
-        self::assertSame(['https://direct.example/carol', self::OWNER . '/followers', self::BOB_URI], $doc['cc']);
+        self::assertSame([self::OWNER . '/followers', self::BOB_URI], $doc['cc']);
     }
 
     /** @return array{0: array} the built activity with the stored cc and a mention row */

@@ -6,6 +6,7 @@ use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\modX;
 use MODX\Revolution\Processors\Model\RemoveProcessor;
 
@@ -34,7 +35,9 @@ class Remove extends RemoveProcessor
 
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && Permissions::has($this->modx, Permissions::ACTOR_DELETE);
     }
 
     public function initialize()

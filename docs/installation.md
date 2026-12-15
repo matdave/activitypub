@@ -16,7 +16,7 @@ MODX 2.x is not supported yet.
 ## Install the transport package
 
 1. Build or download the transport package (the GPM build packs `_build/`, `core/` and `assets/` — see [Development](./development.md)) and install it through **Package Management**.
-2. The install creates the plugin (with its document events), the system settings, the `ap_actor`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound`, `ap_delivery` and `ap_resource` tables and the manager menu entry.
+2. The install creates the plugin (with its document events), the system settings, the `ap_actor`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound`, `ap_delivery`, `ap_resource` and `ap_status` tables and the manager menu entry.
 
 ## First run
 
@@ -43,6 +43,9 @@ curl -s 'https://example.com/activitypub/users/admin/inbox'
 
 ## Upgrading
 
+- **Upgrading to 0.13.0:** a feature release with no schema change — run the normal package upgrade. The self-service **My ActivityPub** page gains a **My Posts** section: a plain-text composer and the owner's own statuses with edit and delete. Nothing changes for the resource posts, the admin tabs or the existing account sections. `Home::loadCustomCssJs()` is untouched; the new `widgets/account/posts.js` is loaded by `Controllers\Account` between `grids.js` and `panel.js`. Clear the manager cache (or the package upgrade's `activitypub.lit` bump does it) so the new JS is fetched.
+- **Upgrading to 0.12.1:** a fix release with no schema change — run the normal package upgrade. Audience-only status edits now federate an `Update` and served documents render the live audience; stored `to`/`cc`/`public` columns remain the historical record and the input to delivery at write time. The next save of a status compares the live content and audience, so an unchanged save still writes nothing and an audience-only edit writes exactly one `Update`.
+- **Upgrading to 0.12.0:** the package upgrade applies the new `ap_status` table and the nullable, indexed `ap_activity.status` and `ap_inbound.status` columns through the normal table resolver — run the upgrade, no manual SQL. Before the upgrade runs, the status writers no-op quietly (the `ap_status` pre-flight) and every existing resource post keeps working unchanged.
 - **Upgrading from an install that used the template variables (pre-0.6.0):** installs upgrading to 0.6.2 are **no longer auto-migrated** — the migration machinery is removed. The per-resource state lives in the `ap_resource` table and on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) since 0.6.0, and TV values are ignored: a resource without an `ap_resource` row reads as the defaults (not excluded, audience `public`, no hashtags). Set the tab by hand on resources that carried non-default TV values.
 - **Upgrading from an install that predates the element-naming fix:** older transports registered the backfill snippet as `activitypub:backfill` — a name MODX can never call (a colon splits an element call, see [Development → Element naming convention](./development.md#element-naming-convention)). After the upgrade, delete that stale snippet element from the Elements tree if it is still there; the current transport registers the snippet as `activitypubBackfill`.
 - **If you backfilled before the `site_url` fix:** the CLI used to derive the site base URL from the request, which a command-line run does not have (it falls back to `http://localhost`). Rows written by such a run carry a bogus followers `cc`. Repair them without a second pass over the resources:

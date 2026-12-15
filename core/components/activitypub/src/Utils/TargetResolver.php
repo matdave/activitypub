@@ -4,6 +4,7 @@ namespace MatDave\ActivityPub\Utils;
 
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Model\Status;
 use MatDave\ActivityPub\Service;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
@@ -11,8 +12,8 @@ use MODX\Revolution\modX;
 /**
  * The one place that maps local post/activity URIs back to their stored rows:
  * {owner}/posts/{id} and the URIs derived from it resolve to the ap_activity
- * row and its modResource, anything else (including remote URIs) resolves to
- * null.
+ * row and its target (a MODX resource or an ap_status), anything else
+ * (including remote URIs) resolves to null.
  */
 class TargetResolver
 {
@@ -67,9 +68,9 @@ class TargetResolver
     }
 
     /**
-     * Resolve a URI to the local activity it points at, with its resource.
+     * Resolve a URI to the local activity it points at, with its target.
      *
-     * @return array{activity: Activity, resource: ?modResource, owner: string, uri: string}|null
+     * @return array{activity: Activity, resource: ?modResource, status: ?Status, owner: string, uri: string}|null
      */
     public function resolve(string $uri): ?array
     {
@@ -77,10 +78,11 @@ class TargetResolver
         if ($resolved === null) {
             return null;
         }
-        [$activity, $resource, $actor] = $resolved;
+        [$activity, $resource, $status, $actor] = $resolved;
         return [
             'activity' => $activity,
             'resource' => $resource,
+            'status' => $status,
             'owner' => $this->ownerUri($actor),
             'uri' => $this->postUri($activity, $actor),
         ];
@@ -89,7 +91,7 @@ class TargetResolver
     /**
      * The row a local post URI points at.
      *
-     * @return array{0: Activity, 1: ?modResource, 2: Actor}|null
+     * @return array{0: Activity, 1: ?modResource, 2: ?Status, 3: Actor}|null
      */
     private function resolvePostUri(string $uri): ?array
     {
@@ -109,14 +111,15 @@ class TargetResolver
         if (!$activity) {
             return null;
         }
-        return [$activity, $this->resourceOf($activity), $actor];
+        return [$activity, $this->resourceOf($activity), $this->statusOf($activity), $actor];
     }
 
     /**
      * The row a MODX permalink points at: a remote may have interacted with
-     * the url of an object instead of its id.
+     * the url of an object instead of its id. Only resource posts carry a
+     * permalink, so a status never resolves this way.
      *
-     * @return array{0: Activity, 1: ?modResource, 2: Actor}|null
+     * @return array{0: Activity, 1: ?modResource, 2: ?Status, 3: Actor}|null
      */
     private function resolvePermalink(string $uri): ?array
     {
@@ -135,7 +138,7 @@ class TargetResolver
         if (!$actor) {
             return null;
         }
-        return [$activity, $resource, $actor];
+        return [$activity, $resource, null, $actor];
     }
 
     /**
@@ -209,6 +212,18 @@ class TargetResolver
             return null;
         }
         return $this->modx->getObject(modResource::class, ['id' => (int)$activity->get('resource')]);
+    }
+
+    /**
+     * The status of an activity row, if it has one.
+     */
+    private function statusOf(Activity $activity): ?Status
+    {
+        if ((int)$activity->get('status') <= 0) {
+            return null;
+        }
+        $status = $this->modx->getObject(Status::class, ['id' => (int)$activity->get('status')]);
+        return $status instanceof Status ? $status : null;
     }
 
     /**

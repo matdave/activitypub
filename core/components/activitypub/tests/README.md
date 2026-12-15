@@ -38,6 +38,7 @@ tests/
         GpmYamlElementsTest.php    element naming over _build/gpm.yaml
         PackingTest.php            the GPM script packing (GPM PR #189)
         SchemaRelationsTest.php    schema relation classes vs the generated maps
+        StatusSchemaTest.php       the ap_status surface, columns and the target invariant
     Support/
         FakeModx.php               the shared modX double
         ConditionModx.php          + the query-evaluating modX (grid/list tests)
@@ -108,11 +109,88 @@ conversion (equal or higher: a few old checks were split).
 | `ap_phase65b_test.php` | 105 | `Unit/Utils/SiteUrlTest` | 105 |
 | `ap_posts_redirect_test.php` | 32 | `Unit/Api/PostsRedirectTest` | 31 |
 
-The version-literal check (`0.10.1` in `_build/gpm.yaml` matching
+The version-literal check (`0.13.0` in `_build/gpm.yaml` matching
 `Service::VERSION`) stays inline in `Unit/Plugin/ResourceTabTest` and is also
 covered by `Unit/Service/SendOutboundTest`; it is deliberately **not**
 duplicated in the Conformance suite. Lexicon assertions stayed inline where
 they lived (the manager-UI sections of the processors tests).
+
+## The 0.12.0 additions
+
+Ad-hoc statuses (part one: model + federation, no composer yet) add
+`Unit/Utils/StatusContentTest` (escaping, paragraphs, hashtag/mention
+linkification, the content hash and the length validation),
+`Unit/Service/StatusLifecycleTest` (Create / no-op Update / changed Update /
+Delete / repeated Delete, the addressing matrix, the content-hash dedupe and
+the resource-XOR-status invariant), `Unit/Api/StatusPostsTest` (the outbox,
+the object/activity/collection endpoints, tombstones and the followers-only
+gate), `Unit/Api/InboundStatusScopeTest` (inbound status attribution and the
+account summary counts) and `Conformance/StatusSchemaTest` (schema, maps and
+the invariant). The grouped-count and canonical-id tests now assert the
+`status` dimension they gained.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Utils/StatusContentTest` | 10 | 29 |
+| `Unit/Service/StatusLifecycleTest` | 27 | 162 |
+| `Unit/Api/StatusPostsTest` | 18 | 51 |
+| `Unit/Api/InboundStatusScopeTest` | 6 | 18 |
+| `Conformance/StatusSchemaTest` | 10 | 35 |
+| `Unit/Processors/ActorMembershipTest` | 14 | 51 |
+
+`Unit/Processors/ActorMembershipTest` covers the actor lifecycle membership
+sync over the shared ACL fakes: create, idempotent create, owner reassignment,
+soft-delete retention, purge removal, the `user = 0` skip and the missing-group
+failure tolerance, with mutation checks for the duplicate guard, the reassign
+cleanup and the purge removal.
+
+## The 0.13.0 additions
+
+Ad-hoc statuses part two adds the self-service composer and the status
+processors: `Unit/Processors/StatusProcessorsTest` (create as the own actor,
+forged actor ignored, no-actor refusal, audience/content errors, the update
+and delete ownership denials, the no-change path, the repeat delete, the
+scoped/excerpted/paged list, the detail read, the status excerpt of the
+activity grid, and an in-process create → update → delete run) and
+`Unit/Install/StatusPageTest` (the Posts tab, the plain `Ext.form.TextArea`,
+the audience select, the config-driven counter, the processor FQCNs, the
+edit/delete handlers and the controller blob). `Unit/Processors/GetListSqlTest`
+now compiles the `Status` join of `Activity/GetList` and the `Status/GetList`
+query.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Processors/StatusProcessorsTest` | 18 | 92 |
+| `Unit/Install/StatusPageTest` | 48 | 94 |
+
+## The 0.12.1 additions
+
+The audience-change fix extends the status lifecycle tests (audience-only
+`Update` rows for both directions, the unchanged content+audience dedupe and
+the repeated save), the served-document tests (the live `ap_status` audience
+wins over a stale stored row in the object, activity and outbox; the
+anonymous gate denies the lying row; the resource `Create` row re-addresses
+after an audience change) and both tombstone forms (public after a followers
+change). The `StatusContent` hash test now pins the raw-text+audience input.
+
+## The 0.11.0 additions
+
+The self-service My ActivityPub page adds four classes: `Unit/Utils/AccountStateTest`
+(the per-user notification document), `Unit/Processors/AccountProcessorsTest`
+(the summary counts, the preference validation and the seen timestamps),
+`Unit/Processors/AccountOwnershipTest` (the ownership matrix of the reused
+processors, including the write mutations) and `Unit/Install/AccountPageTest`
+(the menu entry, the controller bootstrap and gate, and the page JS wiring).
+`PermissionsTest` gained the account-controller gate; `PermissionGateTest`
+turns `activitypub_account` off so its granular-permission denial matrix still
+tests the granular gates.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Utils/AccountStateTest` | 11 | 25 |
+| `Unit/Processors/AccountProcessorsTest` | 20 | 46 |
+| `Unit/Processors/AccountOwnershipTest` | 22 | 35 |
+| `Unit/Install/AccountPageTest` | 39 | 74 |
 
 ## The 0.10.0 additions
 

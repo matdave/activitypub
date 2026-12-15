@@ -71,10 +71,11 @@ class NodeInfo extends Restful
     }
 
     /**
-     * The distinct local resources an anonymous fetcher can see: the same
+     * The distinct local posts an anonymous fetcher can see: the same
      * effective-audience rule as the outbox, not the raw Create row count.
-     * Several Update rows of a post count once; a followers-only or deleted
-     * post counts not at all.
+     * Several Update rows of a post count once; a status and a resource are
+     * counted by their own id; a followers-only or deleted post counts not
+     * at all.
      */
     private function countLocalPosts(): int
     {
@@ -85,14 +86,17 @@ class NodeInfo extends Restful
                 ActivityBuilder::ACTION_DELETE,
             ],
         ]);
-        $resources = [];
+        $posts = [];
         foreach ((new Audience($this->modx))->visiblePosts($rows, Audience::VISIBLE) as $post) {
+            $status = (int)$post['row']->get('status');
             $resource = (int)$post['row']->get('resource');
-            if ($resource > 0) {
-                $resources[$resource] = true;
+            if ($status > 0) {
+                $posts['s' . $status] = true;
+            } elseif ($resource > 0) {
+                $posts['r' . $resource] = true;
             }
         }
-        return count($resources);
+        return count($posts);
     }
 
     /** The actor total, excluding soft-deleted actors once the column exists. */

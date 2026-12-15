@@ -5,12 +5,15 @@ namespace MatDave\ActivityPub\Processors\Follower;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\Processors\Model\UpdateProcessor;
 use MODX\Revolution\modX;
 
 class UpdateFromGrid extends UpdateProcessor
 {
-    use \MatDave\MODXPackage\Traits\Processors\UpdateFromGrid;
+    use \MatDave\MODXPackage\Traits\Processors\UpdateFromGrid {
+        initialize as initializeFromGrid;
+    }
 
     public $classKey = Follower::class;
     public string $alias = 'Follower';
@@ -20,9 +23,33 @@ class UpdateFromGrid extends UpdateProcessor
     /** approved before the update, captured in beforeSet before the request values are applied */
     private int $priorApproved = 0;
 
+    /**
+     * The grid trait sets the request fields and resolves the row; only then
+     * can an account-only caller be checked against the row's actor. A row of
+     * another actor is refused before anything is written.
+     */
+    public function initialize()
+    {
+        $initialized = $this->initializeFromGrid();
+        if ($initialized !== true) {
+            return $initialized;
+        }
+
+        $scope = Permissions::accountScope($this->modx, Permissions::AUTHORIZE_FOLLOWERS);
+        if ($scope !== null && ($scope <= 0 || (int)$this->object->get('actor') !== $scope)) {
+            $this->object = null;
+            return Permissions::denied($this->modx);
+        }
+
+        return true;
+    }
+
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && (Permissions::has($this->modx, Permissions::AUTHORIZE_FOLLOWERS)
+                || Permissions::has($this->modx, Permissions::ACCOUNT));
     }
 
     public function beforeSet(): bool

@@ -19,6 +19,7 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
             'action' => NULL,
             'type' => NULL,
             'resource' => 0,
+            'status' => NULL,
             'actor' => 0,
             'sensitive' => 0,
             'public' => 0,
@@ -52,6 +53,14 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
                 'phptype' => 'integer',
                 'null' => false,
                 'default' => 0,
+            ),
+            'status' =>
+            array (
+                'dbtype' => 'int',
+                'attributes' => 'unsigned',
+                'precision' => '10',
+                'phptype' => 'integer',
+                'null' => true,
             ),
             'actor' => 
             array (
@@ -148,6 +157,22 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
                     ),
                 ),
             ),
+            'status' =>
+            array (
+                'alias' => 'status',
+                'primary' => false,
+                'unique' => false,
+                'type' => 'BTREE',
+                'columns' =>
+                array (
+                    'status' =>
+                    array (
+                        'length' => '',
+                        'collation' => 'A',
+                        'null' => true,
+                    ),
+                ),
+            ),
             'actor' => 
             array (
                 'alias' => 'actor',
@@ -187,6 +212,14 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
             array (
                 'class' => 'MODX\\Revolution\\modResource',
                 'local' => 'resource',
+                'foreign' => 'id',
+                'cardinality' => 'one',
+                'owner' => 'foreign',
+            ),
+            'Status' =>
+            array (
+                'class' => 'MatDave\\ActivityPub\\Model\\Status',
+                'local' => 'status',
                 'foreign' => 'id',
                 'cardinality' => 'one',
                 'owner' => 'foreign',

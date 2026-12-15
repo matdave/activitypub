@@ -151,6 +151,9 @@ final class ActivityBuilderTest extends TestCase
                 'content' => $activity->parseContent(),
                 'published' =>  $activity->formatTime($noteDate),
                 'sensitive' => $activity->get('sensitive'),
+                // since 0.12.1 the object also carries the live audience
+                'to' => [ActivityBuilder::PUBLIC_AUDIENCE],
+                'cc' => [self::OWNER . '/followers'],
             ];
             if ($lang) {
                 $object['contentMap'] = [

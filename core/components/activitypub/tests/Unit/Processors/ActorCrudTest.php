@@ -620,11 +620,11 @@ final class ActorCrudTest extends TestCase
         self::assertSame('dave', $actor->get('username'));
     }
 
-    /** 4h user change ignored */
-    public function test_actor_update_user_change_ignored(): void
+    /** 4h the owner may be reassigned */
+    public function test_actor_update_applies_the_owner_change(): void
     {
         [, , $actor] = self::updateEnv();
-        self::assertSame(5, $actor->get('user'));
+        self::assertSame(99, $actor->get('user'));
     }
 
     /** 4i injected privatekey ignored */
@@ -666,12 +666,12 @@ final class ActorCrudTest extends TestCase
         return [$m, $actor];
     }
 
-    /** 4m changing only the user is warned and ignored */
-    public function test_actor_update_user_only_change_ignored(): void
+    /** 4m a row that only changes the owner applies it */
+    public function test_actor_update_user_only_change_applies(): void
     {
         [, $actor] = self::updateSecondEnv();
         self::runP(\MatDave\ActivityPub\Processors\Actor\UpdateFromGrid::class, self::$modx, ['data' => json_encode(['id' => $actor->get('id'), 'user' => 12345])]);
-        self::assertSame(5, $actor->get('user'));
+        self::assertSame(12345, $actor->get('user'));
     }
 
     /** 4n a row without type keeps the stored type */

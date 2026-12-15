@@ -3,6 +3,7 @@
 namespace MatDave\ActivityPub\Processors\Outbound;
 
 use MatDave\ActivityPub\Model\Outbound;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\Processors\Model\GetProcessor;
 
 /**
@@ -21,7 +22,9 @@ class GetPayload extends GetProcessor
 
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && Permissions::has($this->modx, Permissions::VIEW_OUTBOUND);
     }
 
     public function cleanup()

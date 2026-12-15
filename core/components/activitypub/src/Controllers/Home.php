@@ -7,6 +7,14 @@ class Home extends Base
     /** the actor outbound Likes/Boosts default to: the site actor */
     private ?\MatDave\ActivityPub\Model\Actor $siteActor = null;
 
+    public function checkPermissions(): bool
+    {
+        return \MatDave\ActivityPub\Utils\Permissions::has(
+            $this->modx,
+            \MatDave\ActivityPub\Utils\Permissions::ADMIN
+        );
+    }
+
     public function process(array $scriptProperties = []): void
     {
         // the Remote tab's actor combo defaults to the site actor; a missing

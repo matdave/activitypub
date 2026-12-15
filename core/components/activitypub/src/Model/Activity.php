@@ -9,8 +9,13 @@ use xPDO\xPDO;
 /**
  * Class Activity
  *
+ * Exactly one of $resource (>0) or $status (>0) is set: a row federates
+ * either a MODX resource or a standalone status. See Service::singleTarget().
+ *
+ * @property string $action
  * @property string $type
  * @property integer $resource
+ * @property integer $status
  * @property integer $actor
  * @property boolean $sensitive
  * @property boolean $public

@@ -4,15 +4,21 @@ namespace MatDave\ActivityPub\Utils;
 
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\ResourceData;
+use MatDave\ActivityPub\Model\Status;
 use MatDave\ActivityPub\Service;
 use MODX\Revolution\modX;
 
 /**
  * The effective audience of a local post, shared by the request policy
  * (AccessControl), the outbox listing, the inbound inbox listing and the
- * NodeInfo counts. A save appends an Update row, so the newest
- * Create/Update/Delete row of a (resource, actor) pair decides; the stored
- * ap_resource audience is only the fallback when no history exists.
+ * NodeInfo counts.
+ *
+ * A post has exactly one target kind (Service::singleTarget()): a MODX
+ * resource or a standalone ap_status. A resource save appends an Update row,
+ * so the newest Create/Update/Delete row of a (resource, actor) pair decides;
+ * a status carries its current audience on the ap_status row, which stays
+ * authoritative even when an audience-only edit writes an Update row (see
+ * Service::updateStatus()). A Delete is not restricted either way.
  */
 final class Audience
 {
@@ -21,11 +27,14 @@ final class Audience
 
     private modX $modx;
 
-    /** @var array<string,string> effectiveAudience() memoized by resource:actor */
+    /** @var array<string,string> effectiveAudience() memoized by target:actor */
     private array $audiences = [];
 
     /** @var array<int,string|null> resourceAudience() memoized by resource */
     private array $resourceAudiences = [];
+
+    /** @var array<int,string|null> statusAudience() memoized by status */
+    private array $statusAudiences = [];
 
     public function __construct(modX $modx)
     {
@@ -34,20 +43,33 @@ final class Audience
 
     /**
      * The effective audience of the post an activity row belongs to:
-     * public, unlisted or followers, from the newest Create/Update/Delete
-     * row of the (resource, actor) pair. A Delete is not restricted (a
-     * tombstone carries no content) and a missing history falls back to the
-     * resource's stored audience, then to public.
+     * public, unlisted or followers. A resource reads the newest
+     * Create/Update/Delete row of the (resource, actor) pair, a status reads
+     * ap_status.audience and falls back to public when the row is missing. A
+     * Delete is not restricted (a tombstone carries no content).
      */
     public function effectiveAudience(Activity $row): string
     {
-        $resource = (int)$row->get('resource');
+        $status = (int)$row->get('status');
         $actor = (int)$row->get('actor');
+        if ($status > 0) {
+            $key = 's:' . $status . ':' . $actor;
+            if (!array_key_exists($key, $this->audiences)) {
+                $newest = $actor > 0 ? $this->newestRow(0, $actor, $status) : null;
+                $this->audiences[$key] = $newest !== null
+                    && (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE
+                    ? Service::AUDIENCE_PUBLIC
+                    : $this->storedStatusAudience($status);
+            }
+            return $this->audiences[$key];
+        }
+
+        $resource = (int)$row->get('resource');
         if ($resource <= 0 || $actor <= 0) {
             return $this->storedResourceAudience($resource);
         }
 
-        $key = $resource . ':' . $actor;
+        $key = 'r:' . $resource . ':' . $actor;
         if (!array_key_exists($key, $this->audiences)) {
             $newest = $this->newestRow($resource, $actor);
             if ($newest === null) {
@@ -82,11 +104,55 @@ final class Audience
         return $this->resourceAudiences[$resource];
     }
 
+    /**
+     * The audience of the local post stored as $status, or null when the
+     * status is missing or retracted. The ap_status row is authoritative.
+     */
+    public function statusAudience(int $status): ?string
+    {
+        if ($status <= 0) {
+            return null;
+        }
+        if (!array_key_exists($status, $this->statusAudiences)) {
+            $this->statusAudiences[$status] = $this->loadStatusAudience($status);
+        }
+        return $this->statusAudiences[$status];
+    }
+
     /** Can an anonymous fetcher see the post stored as $resource? */
     public function isPublicResource(int $resource): bool
     {
         $audience = $this->resourceAudience($resource);
         return $audience !== null && in_array($audience, self::VISIBLE, true);
+    }
+
+    /** Can an anonymous fetcher see the post stored as $status? */
+    public function isPublicStatus(int $status): bool
+    {
+        $audience = $this->statusAudience($status);
+        return $audience !== null && in_array($audience, self::VISIBLE, true);
+    }
+
+    /**
+     * Is the status retracted (its newest Create/Update/Delete row is a
+     * Delete)? A status with no rows is not deleted.
+     */
+    public function statusDeleted(int $statusId, ?int $actor = null): bool
+    {
+        if ($statusId <= 0) {
+            return false;
+        }
+        $newest = $this->newestRow(0, $actor, $statusId);
+        return $newest !== null && (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE;
+    }
+
+    /**
+     * Can an anonymous fetcher see the post of an inbound row: a status
+     * target when set, a resource target otherwise?
+     */
+    public function isPublicTarget(int $resource, int $status): bool
+    {
+        return $status > 0 ? $this->isPublicStatus($status) : $this->isPublicResource($resource);
     }
 
     /** Is the row's effective audience one an anonymous fetcher may see? */
@@ -118,26 +184,77 @@ final class Audience
     }
 
     /**
+     * The to/cc addressing of a row's current audience: the effective
+     * audience of the live status or newest resource row, mapped through the
+     * same rule createActivityRow() writes. A served document reads this,
+     * never the row's stored columns, so an older row of a post that changed
+     * audience can never advertise the stale addressing.
+     *
+     * @return array{to: list<string>, cc: list<string>, public: int}
+     */
+    public function addressingFor(Activity $row, string $owner): array
+    {
+        $placeholder = Service::isPlaceholderUrl((string)$this->modx->getOption('site_url', null, ''));
+        return self::addressingForLevel($this->effectiveAudience($row), $owner, $placeholder);
+    }
+
+    /**
+     * The one audience-level to addressing mapping, shared by the writers
+     * (Service::audienceFor()) and the readers (addressingFor()). On a
+     * placeholder base the followers collection is omitted on every branch.
+     *
+     * @return array{to: list<string>, cc: list<string>, public: int}
+     */
+    public static function addressingForLevel(string $audience, string $owner, bool $placeholder): array
+    {
+        if (!in_array($audience, Service::AUDIENCES, true)) {
+            $audience = Service::AUDIENCE_PUBLIC;
+        }
+        $followers = $placeholder ? [] : [$owner . '/followers'];
+        return match ($audience) {
+            Service::AUDIENCE_UNLISTED => [
+                'to' => $followers,
+                'cc' => [ActivityBuilder::PUBLIC_AUDIENCE],
+                'public' => 1,
+            ],
+            Service::AUDIENCE_FOLLOWERS => [
+                'to' => $followers,
+                'cc' => [],
+                'public' => 0,
+            ],
+            default => [
+                'to' => [ActivityBuilder::PUBLIC_AUDIENCE],
+                'cc' => $followers,
+                'public' => 1,
+            ],
+        };
+    }
+
+    /**
      * The Create activities of the currently visible posts, newest first:
-     * one per (resource, actor) whose newest row is not a tombstone. Rows
-     * append chronologically, so the id decides what is newest — an edit
-     * keeps the post listed by its Create row, a Delete retracts it
-     * entirely, and a later Create republishes it once. Update and Delete
-     * rows never appear as items, so paging stays consistent with the
-     * visible count.
+     * one per target (status id when set, resource id otherwise) and actor
+     * whose newest row is not a tombstone. Rows append chronologically, so
+     * the id decides what is newest — an edit keeps the post listed by its
+     * Create row, a Delete retracts it entirely, and a later Create
+     * republishes it once. Update and Delete rows never appear as items, so
+     * paging stays consistent with the visible count.
+     *
+     * The audience of a status is read from ap_status (an audience-only edit
+     * writes no Update row), the audience of a resource from the newest row's
+     * addressing; the status rows of a page are primed in one query.
      *
      * @param iterable<Activity> $rows every candidate row, in any order
      * @param string|string[]|null $audiences optional effective-audience filter
      * @return array<int, array{row: Activity, audience: string}> the
      *         representative Create rows with the effective audience of the
-     *         newest row of their resource, createdon DESC
+     *         post, createdon DESC
      */
     public function visiblePosts(iterable $rows, string|array|null $audiences = null): array
     {
-        $newest = [];   // resource:actor => newest row seen, by id
-        $creates = [];  // resource:actor => [id, row] of the newest Create row seen
+        $newest = [];   // target:actor => newest row seen, by id
+        $creates = [];  // target:actor => [id, row] of the newest Create row seen
         foreach ($rows as $row) {
-            $key = (int)$row->get('resource') . ':' . (int)$row->get('actor');
+            $key = $this->targetKey($row) . ':' . (int)$row->get('actor');
             $id = (int)$row->get('id');
             if (!isset($newest[$key]) || $id > (int)$newest[$key]->get('id')) {
                 $newest[$key] = $row;
@@ -149,14 +266,26 @@ final class Audience
             }
         }
 
+        $statusIds = [];
+        foreach ($newest as $newestRow) {
+            $status = (int)$newestRow->get('status');
+            if ($status > 0) {
+                $statusIds[$status] = $status;
+            }
+        }
+        $this->primeStatusAudiences(array_values($statusIds));
+
         $posts = [];
         foreach ($newest as $key => $newestRow) {
             if ((string)$newestRow->get('action') === ActivityBuilder::ACTION_DELETE || !isset($creates[$key])) {
                 continue;
             }
+            $status = (int)$newestRow->get('status');
             $posts[] = [
                 'row' => $creates[$key]['row'],
-                'audience' => $this->audienceOfRow($newestRow),
+                'audience' => $status > 0
+                    ? ($this->statusAudiences[$status] ?? Service::AUDIENCE_PUBLIC)
+                    : $this->audienceOfRow($newestRow),
             ];
         }
 
@@ -174,18 +303,61 @@ final class Audience
         return $posts;
     }
 
-    /** The newest Create/Update/Delete row of a (resource, actor) pair, or of the resource. */
-    private function newestRow(int $resource, ?int $actor = null): ?Activity
+    /**
+     * Load the audiences of the given statuses in one query, the same
+     * per-page batching shape as the canonical id map.
+     *
+     * @param int[] $statusIds
+     */
+    public function primeStatusAudiences(array $statusIds): void
+    {
+        $missing = [];
+        foreach ($statusIds as $statusId) {
+            $statusId = (int)$statusId;
+            if ($statusId > 0 && !array_key_exists($statusId, $this->statusAudiences)) {
+                $missing[$statusId] = $statusId;
+            }
+        }
+        if ($missing === []) {
+            return;
+        }
+        try {
+            $c = $this->modx->newQuery(Status::class);
+            $c->where(['id:IN' => array_values($missing)]);
+            $rows = [];
+            foreach ($this->modx->getIterator(Status::class, $c) as $row) {
+                $rows[(int)$row->get('id')] = $row;
+            }
+        } catch (\Throwable) {
+            $rows = [];
+        }
+        foreach ($missing as $statusId) {
+            // a missing status (or a failed read) fails open as public
+            $this->statusAudiences[$statusId] = isset($rows[$statusId])
+                ? $this->audienceFromStatusRow($rows[$statusId])
+                : Service::AUDIENCE_PUBLIC;
+        }
+    }
+
+    /**
+     * The newest Create/Update/Delete row of a target, or of the resource
+     * when no status id is given.
+     */
+    private function newestRow(int $resource, ?int $actor = null, int $status = 0): ?Activity
     {
         $c = $this->modx->newQuery(Activity::class);
         $where = [
-            'resource' => $resource,
             'action:IN' => [
                 ActivityBuilder::ACTION_CREATE,
                 ActivityBuilder::ACTION_UPDATE,
                 ActivityBuilder::ACTION_DELETE,
             ],
         ];
+        if ($status > 0) {
+            $where['status'] = $status;
+        } else {
+            $where['resource'] = $resource;
+        }
         if ($actor !== null) {
             $where['actor'] = $actor;
         }
@@ -203,6 +375,38 @@ final class Audience
         $stored = $this->modx->getObject(ResourceData::class, ['resource' => $resource]);
         $audience = $stored?->get('audience');
         return in_array($audience, Service::AUDIENCES, true) ? $audience : Service::AUDIENCE_PUBLIC;
+    }
+
+    /** The stored audience of a status, public when the row is missing. */
+    private function storedStatusAudience(int $status): string
+    {
+        if (!array_key_exists($status, $this->statusAudiences)) {
+            $this->statusAudiences[$status] = $this->loadStatusAudience($status);
+        }
+        return $this->statusAudiences[$status] ?? Service::AUDIENCE_PUBLIC;
+    }
+
+    /** Read one status row; null when it is missing or retracted. */
+    private function loadStatusAudience(int $status): ?string
+    {
+        $newest = $this->newestRow(0, null, $status);
+        if ($newest !== null && (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE) {
+            return null;
+        }
+        $row = $this->modx->getObject(Status::class, ['id' => $status]);
+        return $row instanceof Status ? $this->audienceFromStatusRow($row) : null;
+    }
+
+    private function audienceFromStatusRow(Status $row): string
+    {
+        $audience = $row->get('audience');
+        return in_array($audience, Service::AUDIENCES, true) ? $audience : Service::AUDIENCE_PUBLIC;
+    }
+
+    private function targetKey(Activity $row): string
+    {
+        $status = (int)$row->get('status');
+        return $status > 0 ? 's' . $status : 'r' . (int)$row->get('resource');
     }
 
     private function decodeAudience(mixed $raw): array

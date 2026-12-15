@@ -98,7 +98,7 @@ The same gate runs in the [publish plugin](./publishing.md#the-activitypubtempla
 
 When enabled, every ActivityPub **content** endpoint requires a valid HTTP signature:
 
-- the post object, the post activity and the `replies`/`likes`/`shares` collections,
+- the post object, the post activity and the `replies`/`likes`/`shares` collections (resource posts and standalone statuses alike),
 - the `outbox`, `followers` and `liked` collections.
 
 Unsigned or unverifiable requests get `401` with a `WWW-Authenticate: Signature` challenge; signed requests get `200` with `Cache-Control: private, no-store`. **WebFinger, host-meta, NodeInfo and the actor document remain anonymous** — remote servers fetch the actor's public key without a signature, so gating the actor document would break every key fetch.
@@ -122,7 +122,7 @@ The cron worker prunes resolved delivery rows after it drains and purges. Two se
 
 ## Per-resource state (since 0.6.0)
 
-The extra ships **no template variables** anymore. Since 0.6.0 the per-resource state — the audience, the hashtags and the exclude checkbox — lives in the `ap_resource` table and is edited on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) of each resource in the manager. A resource without a row uses the defaults: not excluded, audience `public`, no hashtags.
+The extra ships **no template variables** anymore. Since 0.6.0 the per-resource state — the audience, the hashtags and the exclude checkbox — lives in the `ap_resource` table and is edited on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) of each resource in the manager. A resource without a row uses the defaults: not excluded, audience `public`, no hashtags. Standalone [statuses](./publishing.md#ad-hoc-statuses) are not resources: their audience lives on the `ap_status` row (the composer writes it), and they have no hashtag store — hashtags come from the plain text itself.
 
 Installs upgrading from a pre-0.6.0 state are **not** auto-migrated (see [Installation → Upgrading](./installation.md#upgrading)): TV values are ignored, and a resource without an `ap_resource` row reads as the defaults.
 

@@ -30,8 +30,17 @@ class Activity extends Restful
         $id = $request->getAttribute('id');
         $activity = $this->modx->getObject(\MatDave\ActivityPub\Model\Activity::class, ['id' => $id, 'actor' => $actor->id]);
 
-        if (empty($activity)) {
+        if (empty($activity) || (!$activity->get('resource') && !$activity->get('status'))) {
             throw RestfulException::notFound();
+        }
+        if ($activity->get('status')) {
+            $status = $this->modx->getObject(
+                \MatDave\ActivityPub\Model\Status::class,
+                ['id' => $activity->get('status')]
+            );
+            if (empty($status)) {
+                throw RestfulException::notFound();
+            }
         }
 
         $access = $this->access();

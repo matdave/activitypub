@@ -6,11 +6,6 @@ sidebar_position: 10
 
 # Roadmap
 
-## Completed
-
-- **Permalink access control for followers-only posts** (0.10.0). The ActivityPub object, activity, collection and outbox endpoints now enforce the effective audience: anonymous fetches get `401`, signed non-entitled fetches `404`, and followers, the owning actor, managers and mentioned actors get the content. The optional `activitypub.require_signed_requests` mode extends the gate to public content. The MODX HTML page remains unprotected by design — use resource access groups (see [Access control](./publishing.md#access-control-of-followers-only-posts)).
-- **Inbox and NodeInfo audience accuracy** (0.10.0). The inbox `GET` listings disclose only rows whose target post is public or unlisted (personal and shared alike), and are gated by owner/manager or any verified actor in secure mode. NodeInfo `localPosts` counts visible posts rather than raw `Create` rows, and `users.total` excludes soft-deleted actors.
-
 ## Not yet implemented
 
 - **Moderation beyond the blocklist.** No approval queues, no per-actor mutes, no report handling, no content filtering — see [Consuming → The moderation stance](./consuming.md#the-moderation-stance).

@@ -3,6 +3,7 @@
 namespace MatDave\ActivityPub\Processors\Follower;
 
 use MatDave\ActivityPub\Model\Follower;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\Processors\Model\GetListProcessor;
 
 class GetList extends GetListProcessor
@@ -40,11 +41,21 @@ class GetList extends GetListProcessor
             $this->setProperty('approved', '');
         }
 
+        // account-only callers read their own followers, never the actor a
+        // request names; -1 matches nobody when they own no actor
+        $scope = Permissions::accountScope($this->modx, Permissions::VIEW_FOLLOWERS);
+        if ($scope !== null) {
+            $this->setProperty('actor', $scope > 0 ? $scope : -1);
+        }
+
         return parent::initialize();
     }
 
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && (Permissions::has($this->modx, Permissions::VIEW_FOLLOWERS)
+                || Permissions::has($this->modx, Permissions::ACCOUNT));
     }
 }

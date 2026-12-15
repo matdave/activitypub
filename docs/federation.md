@@ -22,11 +22,11 @@ All routes are relative to the `activitypub.base_path` mount point (default `/ac
 | `/users/{alias}/inbox` | GET, POST | Personal inbox |
 | `/users/{alias}/followers`, `/following`, `/liked` | GET | Follower/following/liked collections |
 | `/users/{alias}/outbox` | GET | Outbox collection |
-| `/users/{alias}/posts[/{id}]` | GET | Post objects (paging); a browser `Accept` redirects to the resource |
+| `/users/{alias}/posts[/{id}]` | GET | Post objects (paging); a browser `Accept` redirects to the resource page (a status has no page, so it gets the JSON document) |
 | `/users/{alias}/posts/{id}/activity` | GET | The Create activity of a post |
 | `/users/{alias}/posts/{id}/replies` / `likes` / `shares` | GET | Interaction collections |
 
-The outbox, per-user inbox, followers/following and `liked` collections are paged `OrderedCollection`s (page size 10); each page is an `OrderedCollectionPage` with `partOf`, `next` and `prev` links. The `liked` collection of an actor lists the ids of the `Like` activities the manager sent to remote posts (see [Manager → Remote](./manager.md#remote)).
+The outbox, per-user inbox, followers/following and `liked` collections are paged `OrderedCollection`s (page size 10); each page is an `OrderedCollectionPage` with `partOf`, `next` and `prev` links. The `liked` collection of an actor lists the ids of the `Like` activities the manager sent to remote posts (see [Manager → Remote](./manager.md#remote)). The outbox includes standalone [statuses](./publishing.md#ad-hoc-statuses) as ordinary `Create` activities next to resource posts.
 
 Query parameters are additionally read back from the request URI, so proxied or rewritten setups that drop the PHP query array (a rewrite without QSA) still page (`?page=`) and resolve (`?resource=`) correctly. The front controller also restores the PHP query array from the request URI before the request is built, because MODX's request hardening (`modX::protect()`) html-encodes the CGI query string — a proxied setup needs no QSA-preserving rewrite for the API to see its parameters correctly.
 
@@ -70,6 +70,8 @@ Query parameters are additionally read back from the request URI, so proxied or 
   "content": "…",
   "published": "…",
   "sensitive": false,
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "cc": ["…/users/admin/followers"],
   "contentMap": { "en": "…" },
   "replies":  {"type": "Collection", "totalItems": 2, "first": "…/posts/12/replies"},
   "likes":    {"type": "Collection", "totalItems": 5, "first": "…/posts/12/likes"},
@@ -80,9 +82,31 @@ Query parameters are additionally read back from the request URI, so proxied or 
 
 The `id` is the [canonical post URI](./publishing.md#the-canonical-post-id) — stable across edits, so `Update` and `Delete` activities keep pointing at the object remote servers already know. Deleted, unpublished or missing resources render as a minimal `Tombstone`. The `totalItems` counts come from one grouped query per page.
 
+A standalone [status](./publishing.md#ad-hoc-statuses) is the same `Note`, without `url`, `name` or `summary` (it has no HTML page):
+
+```json
+{
+  "id": "https://example.com/activitypub/users/admin/posts/13",
+  "type": "Note",
+  "content": "<p>Hello <a href=\"…\" class=\"hashtag\" rel=\"tag\">#<span>fediverse</span></a></p>",
+  "published": "…",
+  "sensitive": false,
+  "to": ["https://www.w3.org/ns/activitystreams#Public"],
+  "cc": ["…/users/admin/followers"],
+  "replies":  {"type": "Collection", "totalItems": 0, "first": "…/posts/13/replies"},
+  "likes":    {"type": "Collection", "totalItems": 0, "first": "…/posts/13/likes"},
+  "shares":   {"type": "Collection", "totalItems": 0, "first": "…/posts/13/shares"},
+  "tag": [ {"type": "Hashtag", "name": "#fediverse", "href": "https://example.com?tag=fediverse"} ]
+}
+```
+
+Its `ap_activity` row carries `status` instead of the resource id; the invariant is *exactly one of resource > 0 or status > 0* (see [Publishing → Ad-hoc statuses](./publishing.md#ad-hoc-statuses)).
+
+The object and the wrapping activity both carry `to`/`cc` from the post's **live** audience — the current `ap_status.audience` or the effective resource audience — not from the stored columns of the row being fetched. An older `Create` row of a post that changed audience therefore renders the new addressing, and a followers-only post never advertises `#Public`.
+
 ### NodeInfo usage
 
-`/nodeinfo/2.0` counts what an anonymous fetcher can see. `localPosts` is the number of distinct local resources whose newest `Create`/`Update` row is public or unlisted — a post with several `Update` rows counts once, a followers-only or deleted post counts zero — not the raw `Create` row count. `users.total` excludes soft-deleted actors (`deletedon` set); on a pre-upgrade install without that column the total keeps its old meaning. The `activeMonth`/`activeHalfyear` windows always exclude soft-deleted actors.
+`/nodeinfo/2.0` counts what an anonymous fetcher can see. `localPosts` is the number of distinct local posts (resource ids and status ids) whose newest `Create`/`Update` row is public or unlisted — a post with several `Update` rows counts once, a followers-only or deleted post counts zero — not the raw `Create` row count. `users.total` excludes soft-deleted actors (`deletedon` set); on a pre-upgrade install without that column the total keeps its old meaning. The `activeMonth`/`activeHalfyear` windows always exclude soft-deleted actors.
 
 ## HTTP signatures
 
@@ -221,7 +245,7 @@ The same pipeline carries the manager's outbound interactions: a `Like` of a rem
 | Unhandled activity type | `200` with the `success` flag |
 | Unknown local actor / unusable payload | `200` with `success: false`, logged |
 
-`GET` on an inbox returns a paged `OrderedCollection` of the stored activities (compact JSON — id, type, actor, object — not the raw payload). Only rows whose local target post is public or unlisted are listed — the `ap_inbound.resource` column resolved at ingest decides — so a `Like`/`Announce` on a followers-only post is not disclosed by either the personal or the shared inbox (ActivityPub §5.6). A row whose target cannot be resolved to a local post (an interaction with an external object, or an activity addressed at the actor itself) is omitted. In secure mode an anonymous fetch is `401`, a personal inbox is readable by its owner or a manager (`404` for any other verified actor), and the shared inbox by any verified actor.
+`GET` on an inbox returns a paged `OrderedCollection` of the stored activities (compact JSON — id, type, actor, object — not the raw payload). Only rows whose local target post is public or unlisted are listed — the `ap_inbound.resource` / `ap_inbound.status` column resolved at ingest decides — so a `Like`/`Announce` on a followers-only post (resource or status) is not disclosed by either the personal or the shared inbox (ActivityPub §5.6). A row whose target cannot be resolved to a local post (an interaction with an external object, or an activity addressed at the actor itself) is omitted. In secure mode an anonymous fetch is `401`, a personal inbox is readable by its owner or a manager (`404` for any other verified actor), and the shared inbox by any verified actor.
 
 ## Caching
 

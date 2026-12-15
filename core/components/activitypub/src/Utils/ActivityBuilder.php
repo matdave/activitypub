@@ -4,6 +4,7 @@ namespace MatDave\ActivityPub\Utils;
 
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\ResourceData;
+use MatDave\ActivityPub\Model\Status;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
 use Throwable;
@@ -58,14 +59,18 @@ class ActivityBuilder
     private modX $modx;
     private InboundCounts $counts;
     private ?Mentions $mentions;
+    private ?StatusContent $statusContent = null;
+    private ?Audience $audience = null;
     /** @var array<string, array{replies:int,likes:int,shares:int}> */
     private array $countCache = [];
-    /** @var array<string, array{id:int, createdon:int}> the row that published a resource, keyed by actor and resource */
+    /** @var array<string, array{id:int, createdon:int}> the row that published a resource or status, keyed by actor and target */
     private array $canonicalIds = [];
     /** @var array<int, string[]> the clean hashtags of the ap_resource rows, keyed by resource */
     private array $tagCache = [];
     /** resources whose ap_resource row was already read (a miss is remembered too) */
     private array $tagsLoaded = [];
+    /** @var array<string,bool> statusDeleted() memoized by status:actor */
+    private array $statusDeleted = [];
 
     public function __construct(modX $modx, ?InboundCounts $counts = null, ?Mentions $mentions = null)
     {
@@ -94,27 +99,33 @@ class ActivityBuilder
     }
 
     /**
-     * The id of the row that published the resource of a row: the earliest
-     * Create row of the same actor. A resource without a Create row (rows
-     * written before the ids were stable) falls back to its earliest row.
+     * The id of the row that published the target of a row: the earliest
+     * Create row of the same actor for that resource or status. A target
+     * without a Create row (rows written before the ids were stable) falls
+     * back to its earliest row.
      */
     public function canonicalId(Activity $activity): int
     {
         $resource = (int)$activity->get('resource');
+        $status = (int)$activity->get('status');
         $actor = (int)$activity->get('actor');
-        if ($resource <= 0) {
+        if ($resource <= 0 && $status <= 0) {
             return (int)$activity->get('id');
         }
-        $key = $actor . '|' . $resource;
+        $key = $this->targetKey($status, $resource) . '|' . $actor;
         if (!isset($this->canonicalIds[$key])) {
-            $this->loadCanonicalIds([$actor], [$resource]);
+            $this->loadCanonicalIds(
+                [$actor],
+                $resource > 0 ? [$resource] : [],
+                $status > 0 ? [$status] : []
+            );
         }
         return $this->canonicalIds[$key]['id'] ?? (int)$activity->get('id');
     }
 
     /**
-     * Load the row that published every given resource, with one query for a
-     * whole page of posts.
+     * Load the row that published every given resource or status, with one
+     * query for a whole page of posts.
      *
      * @param Activity[] $activities
      */
@@ -122,113 +133,123 @@ class ActivityBuilder
     {
         $actors = [];
         $resources = [];
+        $statuses = [];
         foreach ($activities as $activity) {
             $resource = (int)$activity->get('resource');
-            if ($resource <= 0) {
+            $status = (int)$activity->get('status');
+            if ($resource <= 0 && $status <= 0) {
                 continue;
             }
             $actor = (int)$activity->get('actor');
             $actors[$actor] = $actor;
-            $resources[$resource] = $resource;
+            if ($status > 0) {
+                $statuses[$status] = $status;
+            } else {
+                $resources[$resource] = $resource;
+            }
         }
-        if ($resources === []) {
+        if ($resources === [] && $statuses === []) {
             return;
         }
-        $this->loadCanonicalIds(array_values($actors), array_values($resources));
+        $this->loadCanonicalIds(array_values($actors), array_values($resources), array_values($statuses));
     }
 
     /**
-     * The Create rows of the given resources in one query, plus the earliest
-     * row of the resources that have none.
+     * The Create rows of the given resources and statuses in one query per
+     * kind, plus the earliest row of the targets that have none.
      *
      * @param int[] $actors
      * @param int[] $resources
+     * @param int[] $statuses
      */
-    private function loadCanonicalIds(array $actors, array $resources): void
+    private function loadCanonicalIds(array $actors, array $resources, array $statuses = []): void
     {
-        $pairs = [];
-        foreach ($actors as $actor) {
-            foreach ($resources as $resource) {
-                if ($resource <= 0) {
-                    continue;
-                }
-                $key = $actor . '|' . $resource;
-                if (isset($this->canonicalIds[$key])) {
-                    continue;
-                }
-                $pairs[$key] = [$actor, $resource];
-            }
-        }
-        if ($pairs === []) {
-            return;
-        }
-        $queryActors = [];
-        $queryResources = [];
-        foreach ($pairs as [$actor, $resource]) {
-            $queryActors[$actor] = $actor;
-            $queryResources[$resource] = $resource;
-        }
-        $queryActors = array_values($queryActors);
-        $queryResources = array_values($queryResources);
-
-        $c = $this->modx->newQuery(Activity::class);
-        $c->where([
-            'action' => self::ACTION_CREATE,
-            'actor:IN' => $queryActors,
-            'resource:IN' => $queryResources,
-        ]);
-        $c->sortby('createdon', 'ASC');
-        $c->sortby('id', 'ASC');
-        foreach ($this->modx->getIterator(Activity::class, $c) as $row) {
-            $this->rememberCanonical((int)$row->get('actor'), (int)$row->get('resource'), $row);
-        }
-
-        // a resource without a Create row falls back to its earliest row
-        $missingActors = [];
-        $missingResources = [];
-        $fallbackKeys = [];
-        foreach ($pairs as $key => [$actor, $resource]) {
-            if (isset($this->canonicalIds[$key])) {
+        foreach (['resource' => $resources, 'status' => $statuses] as $kind => $ids) {
+            if ($ids === []) {
                 continue;
             }
-            $fallbackKeys[$key] = true;
-            $missingActors[$actor] = $actor;
-            $missingResources[$resource] = $resource;
-        }
-        if ($missingResources === []) {
-            return;
-        }
-        $c = $this->modx->newQuery(Activity::class);
-        $c->where([
-            'actor:IN' => array_values($missingActors),
-            'resource:IN' => array_values($missingResources),
-        ]);
-        $c->sortby('createdon', 'ASC');
-        $c->sortby('id', 'ASC');
-        foreach ($this->modx->getIterator(Activity::class, $c) as $row) {
-            $actor = (int)$row->get('actor');
-            $resource = (int)$row->get('resource');
-            if (!isset($fallbackKeys[$actor . '|' . $resource])) {
-                // another actor's Create row already names the canonical id
+            $pairs = [];
+            foreach ($actors as $actor) {
+                foreach ($ids as $id) {
+                    if ($id <= 0) {
+                        continue;
+                    }
+                    $key = ($kind === 'status' ? 's' : 'r') . $id . '|' . $actor;
+                    if (isset($this->canonicalIds[$key])) {
+                        continue;
+                    }
+                    $pairs[$key] = [$actor, $id];
+                }
+            }
+            if ($pairs === []) {
                 continue;
             }
-            $this->rememberCanonical($actor, $resource, $row);
+            $queryActors = [];
+            $queryIds = [];
+            foreach ($pairs as [$actor, $id]) {
+                $queryActors[$actor] = $actor;
+                $queryIds[$id] = $id;
+            }
+
+            $c = $this->modx->newQuery(Activity::class);
+            $c->where([
+                'action' => self::ACTION_CREATE,
+                'actor:IN' => array_values($queryActors),
+                $kind . ':IN' => array_values($queryIds),
+            ]);
+            $c->sortby('createdon', 'ASC');
+            $c->sortby('id', 'ASC');
+            foreach ($this->modx->getIterator(Activity::class, $c) as $row) {
+                $this->rememberCanonical($kind, (int)$row->get('actor'), (int)$row->get($kind), $row);
+            }
+
+            // a target without a Create row falls back to its earliest row
+            $fallbackKeys = [];
+            foreach ($pairs as $key => [$actor, $id]) {
+                if (!isset($this->canonicalIds[$key])) {
+                    $fallbackKeys[$key] = true;
+                }
+            }
+            if ($fallbackKeys === []) {
+                continue;
+            }
+            $c = $this->modx->newQuery(Activity::class);
+            $c->where([
+                'actor:IN' => array_values($queryActors),
+                $kind . ':IN' => array_values($queryIds),
+            ]);
+            $c->sortby('createdon', 'ASC');
+            $c->sortby('id', 'ASC');
+            foreach ($this->modx->getIterator(Activity::class, $c) as $row) {
+                $actor = (int)$row->get('actor');
+                $id = (int)$row->get($kind);
+                if (!isset($fallbackKeys[$this->targetKey($kind === 'status' ? $id : 0, $kind === 'resource' ? $id : 0) . '|' . $actor])) {
+                    // another actor's Create row already names the canonical id
+                    continue;
+                }
+                $this->rememberCanonical($kind, $actor, $id, $row);
+            }
         }
     }
 
     /**
-     * Remember the row that published a resource, the oldest one wins.
+     * Remember the row that published a target, the oldest one wins.
      */
-    private function rememberCanonical(int $actor, int $resource, Activity $row): void
+    private function rememberCanonical(string $kind, int $actor, int $id, Activity $row): void
     {
-        $key = $actor . '|' . $resource;
-        $id = (int)$row->get('id');
+        $key = ($kind === 'status' ? 's' : 'r') . $id . '|' . $actor;
+        $rowId = (int)$row->get('id');
         $createdon = (int)$row->get('createdon');
         $known = $this->canonicalIds[$key] ?? null;
-        if ($known !== null && ($createdon > $known['createdon'] || ($createdon === $known['createdon'] && $id >= $known['id']))) {
+        if ($known !== null && ($createdon > $known['createdon'] || ($createdon === $known['createdon'] && $rowId >= $known['id']))) {
             return;
         }
-        $this->canonicalIds[$key] = ['id' => $id, 'createdon' => $createdon];
+        $this->canonicalIds[$key] = ['id' => $rowId, 'createdon' => $createdon];
+    }
+
+    private function targetKey(int $status, int $resource): string
+    {
+        return $status > 0 ? 's' . $status : 'r' . $resource;
     }
 
     /**
@@ -245,20 +266,24 @@ class ActivityBuilder
      */
     public function buildActivity(Activity $activity, string $owner): array
     {
+        // the live audience of the post, never the row's historical columns:
+        // an audience-only edit appends a row, and every served row of the
+        // post must agree with the current choice
+        $addressing = $this->getAudience()->addressingFor($activity, $owner);
         $activityJson = [
             '@context' => self::CONTEXT,
             'id' => self::activityUri($owner, $activity->get('id')),
             'type' => $activity->get('action'),
             'actor' => $owner,
             'published' => $activity->formatTime($activity->get('createdon')),
-            'to' => $this->decodeAudience($activity->get('to'), [self::PUBLIC_AUDIENCE]),
-            'cc' => $this->decodeAudience($activity->get('cc'), [$owner . '/followers']),
+            'to' => $addressing['to'],
+            'cc' => $addressing['cc'],
         ];
 
-        if ($activity->get('resource')) {
+        if ($activity->get('resource') || $activity->get('status')) {
             $object = $this->buildObject($activity, $owner);
             $activityJson['object'] = $object;
-            // mentioned actors join the stored cc without displacing it
+            // mentioned actors join the current cc without displacing it
             $mentionTargets = [];
             foreach (($object['tag'] ?? []) as $tag) {
                 if (is_array($tag) && ($tag['type'] ?? null) === 'Mention' && is_string($tag['href'] ?? null) && $tag['href'] !== '') {
@@ -274,11 +299,17 @@ class ActivityBuilder
     }
 
     /**
-     * Build the object of an activity: the rendered resource, or the minimal
-     * tombstone form when it is gone, unpublished or deleted.
+     * Build the object of an activity: the rendered resource or status, or
+     * the minimal tombstone form when it is gone, unpublished, deleted or
+     * retracted.
      */
     public function buildObject(Activity $activity, string $owner): array
     {
+        $status = $activity->getOne('Status');
+        if ($status instanceof Status) {
+            return $this->buildStatusObject($activity, $status, $owner);
+        }
+
         /**
          * @var $resource modResource
          */
@@ -301,6 +332,7 @@ class ActivityBuilder
         // mentions and hashtags become links, tags and cc addressing
         $mentions = $this->getMentions()->process($content, $this->siteUrl());
         $content = $mentions['content'];
+        $addressing = $this->getAudience()->addressingFor($activity, $owner);
         $object = [
             'id' => $this->canonicalUri($activity, $owner),
             'type' => $activity->get('type'),
@@ -310,6 +342,8 @@ class ActivityBuilder
             'content' => $content,
             'published' => $activity->formatTime($noteDate),
             'sensitive' => $activity->get('sensitive'),
+            'to' => $addressing['to'],
+            'cc' => $addressing['cc'],
         ];
         if ($lang) {
             $object['contentMap'] = [
@@ -351,6 +385,79 @@ class ActivityBuilder
         return $object;
     }
 
+    /**
+     * The Note (or tombstone) of a standalone status. Statuses have no HTML
+     * page and therefore no url/name/summary; the content is the rendered
+     * plain text, paragraphs and mention/hashtag links included. The
+     * published stamp is the status createdon, or editedon once an Update
+     * changed the content.
+     */
+    private function buildStatusObject(Activity $activity, Status $status, string $owner): array
+    {
+        $id = $this->canonicalUri($activity, $owner);
+        $action = (string)$activity->get('action');
+        if ($action === self::ACTION_DELETE || $this->statusIsDeleted($activity)) {
+            return [
+                'id' => $id,
+                'type' => self::TOMBSTONE_TYPE,
+                'published' => $activity->formatTime($activity->get('createdon')),
+            ];
+        }
+
+        $processed = $this->getStatusContent()->process((string)$status->get('content'));
+        $noteDate = $action === self::ACTION_CREATE
+            ? $status->get('createdon')
+            : ($status->get('editedon') ?: $status->get('createdon'));
+        $addressing = $this->getAudience()->addressingFor($activity, $owner);
+        $object = [
+            'id' => $id,
+            'type' => $activity->get('type'),
+            'content' => $processed['content'],
+            'published' => $activity->formatTime((string)$noteDate),
+            'sensitive' => $activity->get('sensitive'),
+            'to' => $addressing['to'],
+            'cc' => $addressing['cc'],
+        ];
+        $lang = $this->modx->getOption('cultureKey', [], '');
+        if ($lang) {
+            $object['contentMap'] = [$lang => $processed['content']];
+        }
+        if ($this->hasCollections($activity)) {
+            $object = array_merge($object, $this->collections($activity, $owner));
+        }
+        if ($processed['tags'] !== []) {
+            $object['tag'] = $processed['tags'];
+        }
+
+        return $object;
+    }
+
+    /** Is the status of this row retracted by a newer Delete row? */
+    private function statusIsDeleted(Activity $activity): bool
+    {
+        $statusId = (int)$activity->get('status');
+        $actor = (int)$activity->get('actor');
+        if ($statusId <= 0) {
+            return false;
+        }
+        $key = $statusId . ':' . $actor;
+        if (!array_key_exists($key, $this->statusDeleted)) {
+            $c = $this->modx->newQuery(Activity::class);
+            $c->where([
+                'status' => $statusId,
+                'actor' => $actor,
+                'action:IN' => [self::ACTION_CREATE, self::ACTION_UPDATE, self::ACTION_DELETE],
+            ]);
+            $c->sortby('id', 'DESC');
+            $c->limit(1);
+            $this->statusDeleted[$key] = false;
+            foreach ($this->modx->getIterator(Activity::class, $c) as $newest) {
+                $this->statusDeleted[$key] = (string)$newest->get('action') === self::ACTION_DELETE;
+                break;
+            }
+        }
+        return $this->statusDeleted[$key];
+    }
     /**
      * The hashtags of a raw comma list as clean tags: entries split on
      * commas, '#' prefixes stripped, trimmed of whitespace and of stray
@@ -520,6 +627,7 @@ class ActivityBuilder
         $this->primeCanonicalIds($activities);
         $uris = [];
         $resources = [];
+        $statuses = [];
         foreach ($activities as $activity) {
             if (!$this->hasCollections($activity)) {
                 continue;
@@ -527,13 +635,14 @@ class ActivityBuilder
             $uri = $this->canonicalUri($activity, $owner);
             $uris[$uri] = $uri;
             $resources[$uri] = (int)$activity->get('resource');
+            $statuses[$uri] = (int)$activity->get('status');
         }
         if ($uris === []) {
             return;
         }
         $this->countCache = array_merge(
             $this->countCache,
-            $this->counts->forPosts(array_values($uris), $resources)
+            $this->counts->forPosts(array_values($uris), $resources, $statuses)
         );
     }
 
@@ -546,7 +655,11 @@ class ActivityBuilder
         if (!isset($this->countCache[$uri])) {
             $this->countCache = array_merge(
                 $this->countCache,
-                $this->counts->forPosts([$uri], [$uri => (int)$activity->get('resource')])
+                $this->counts->forPosts(
+                    [$uri],
+                    [$uri => (int)$activity->get('resource')],
+                    [$uri => (int)$activity->get('status')]
+                )
             );
         }
         $counts = $this->countCache[$uri] ?? ['replies' => 0, 'likes' => 0, 'shares' => 0];
@@ -575,18 +688,19 @@ class ActivityBuilder
         return $this->mentions ??= new Mentions($this->modx);
     }
 
+    private function getStatusContent(): StatusContent
+    {
+        return $this->statusContent ??= new StatusContent($this->modx, $this->mentions);
+    }
+
+    private function getAudience(): Audience
+    {
+        return $this->audience ??= new Audience($this->modx);
+    }
+
     private function siteUrl(): string
     {
         return (string)$this->modx->getOption('site_url', null, '');
     }
 
-    /**
-     * Decode a stored audience column (JSON array of URIs), falling back to
-     * the default addressing when the row has none.
-     */
-    private function decodeAudience(?string $json, array $default): array
-    {
-        $decoded = $json !== null && $json !== '' ? json_decode($json, true) : null;
-        return is_array($decoded) && $decoded !== [] ? array_values($decoded) : $default;
-    }
 }

@@ -21,7 +21,9 @@ activitypub.grid.Activity = function (config) {
             'createdon',
             'actor_username',
             'actor_deletedon',
-            'resource_pagetitle'
+            'resource_pagetitle',
+            'status_excerpt',
+            'status_audience'
         ],
         autoHeight: true,
         paging: true,
@@ -51,7 +53,14 @@ activitypub.grid.Activity = function (config) {
             {
                 header: _('activitypub.field.summary'),
                 dataIndex: 'summary',
-                sortable: true
+                sortable: true,
+                renderer: function (value, metaData, record) {
+                    if (value) {
+                        return Ext.util.Format.htmlEncode(value);
+                    }
+                    var excerpt = record.get('status_excerpt');
+                    return excerpt ? Ext.util.Format.htmlEncode(excerpt) : '';
+                }
             },
             {
                 header: _('activitypub.field.actor'),
@@ -73,7 +82,23 @@ activitypub.grid.Activity = function (config) {
                 header: _('activitypub.field.pagetitle'),
                 dataIndex: 'resource_pagetitle',
                 sortable: true,
-                hidden: true
+                hidden: true,
+                renderer: function (value, metaData, record) {
+                    if (value) {
+                        return Ext.util.Format.htmlEncode(value);
+                    }
+                    var excerpt = record.get('status_excerpt');
+                    if (!excerpt) {
+                        return '';
+                    }
+                    var audience = record.get('status_audience');
+                    var hint = _('activitypub.status.title');
+                    if (audience) {
+                        hint += ' / ' + _('activitypub.status.audience_' + audience);
+                    }
+                    return '<span title="' + Ext.util.Format.htmlEncode(hint) + '">' +
+                        Ext.util.Format.htmlEncode(excerpt) + '</span>';
+                }
             }
         ],
         tbar: this.getTbar(config)

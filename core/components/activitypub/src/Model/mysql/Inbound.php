@@ -21,6 +21,7 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
             'remoteid' => NULL,
             'target' => NULL,
             'resource' => NULL,
+            'status' => NULL,
             'payload' => '',
             'createdon' => 0,
         ),
@@ -54,6 +55,14 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
                 'null' => true,
             ),
             'resource' => 
+            array (
+                'dbtype' => 'int',
+                'attributes' => 'unsigned',
+                'precision' => '10',
+                'phptype' => 'integer',
+                'null' => true,
+            ),
+            'status' =>
             array (
                 'dbtype' => 'int',
                 'attributes' => 'unsigned',
@@ -133,6 +142,22 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
                     ),
                 ),
             ),
+            'status' =>
+            array (
+                'alias' => 'status',
+                'primary' => false,
+                'unique' => false,
+                'type' => 'BTREE',
+                'columns' =>
+                array (
+                    'status' =>
+                    array (
+                        'length' => '',
+                        'collation' => 'A',
+                        'null' => true,
+                    ),
+                ),
+            ),
             'remoteid' => 
             array (
                 'alias' => 'remoteid',
@@ -156,6 +181,14 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
             array (
                 'class' => 'MODX\\Revolution\\modResource',
                 'local' => 'resource',
+                'foreign' => 'id',
+                'cardinality' => 'one',
+                'owner' => 'foreign',
+            ),
+            'Status' =>
+            array (
+                'class' => 'MatDave\\ActivityPub\\Model\\Status',
+                'local' => 'status',
                 'foreign' => 'id',
                 'cardinality' => 'one',
                 'owner' => 'foreign',

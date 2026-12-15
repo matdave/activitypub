@@ -8,11 +8,15 @@ use MatDave\ActivityPub\Model\Delivery as DeliveryRow;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Outbound;
 use MatDave\ActivityPub\Model\ResourceData;
+use MatDave\ActivityPub\Model\Status;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\Audience;
 use MatDave\ActivityPub\Utils\Blocklist;
 use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\DeliveryQueue;
+use MatDave\ActivityPub\Utils\Permissions;
 use MatDave\ActivityPub\Utils\RemoteObject;
+use MatDave\ActivityPub\Utils\StatusContent;
 use MatDave\MODXPackage\Service as BaseService;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modUser;
@@ -21,7 +25,7 @@ use Throwable;
 
 class Service extends BaseService
 {
-    public const VERSION = '0.10.1';
+    public const VERSION = '0.13.0';
 
     /** Fallback for the activitypub.base_path setting when it is unset or unusable */
     public const DEFAULT_BASE_PATH = '/activitypub';
@@ -240,6 +244,27 @@ class Service extends BaseService
     public function resourceTableReady(): bool
     {
         return $this->tableExists(ResourceData::class);
+    }
+
+    /**
+     * Is the ap_status table installed? Ad-hoc statuses ship with the same
+     * package upgrade as the table, so a pre-upgrade request answers null
+     * instead of querying a missing table.
+     */
+    public function statusTableReady(): bool
+    {
+        return $this->tableExists(Status::class);
+    }
+
+    /**
+     * The ownership invariant of an ap_activity row: exactly one of the
+     * resource id (>0) or the status id (>0) is set. Dateless rows (both 0)
+     * cannot render an object; setting both would make the target and the
+     * audience ambiguous. Enforced by createActivityRow() on every write.
+     */
+    public static function singleTarget(int $resourceId, int $statusId): bool
+    {
+        return ($resourceId > 0) !== ($statusId > 0);
     }
 
     /**
@@ -638,6 +663,7 @@ class Service extends BaseService
                 continue;
             }
             $id = (int)$actor->get('id');
+            $userId = (int)$actor->get('user');
             if ($this->hasOpenDeliveries($id)) {
                 continue;
             }
@@ -651,6 +677,7 @@ class Service extends BaseService
                 $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to purge soft-deleted actor {$id}.");
                 continue;
             }
+            Permissions::syncActorMembership($this->modx, $userId, false);
             $purged++;
         }
         if ($purged > 0) {
@@ -1163,8 +1190,9 @@ class Service extends BaseService
     /**
      * The followers audience of an owner URI: [owner/followers], or an empty
      * list when the base URL of the site is a placeholder. The one
-     * implementation of the placeholder rule behind followersAudience() and
-     * audienceFor(), so no branch can reintroduce the bogus followers URL.
+     * implementation of the placeholder rule behind followersAudience(), so
+     * no branch can reintroduce the bogus followers URL. audienceFor() and
+     * the readers share the same rule through Audience::addressingForLevel().
      */
     private function followersAudienceFor(string $owner): array
     {
@@ -1176,9 +1204,10 @@ class Service extends BaseService
     }
 
     /**
-     * The to/cc addressing and the public flag of an audience level: the one
-     * place an audience level becomes addressing, and createActivityRow() the
-     * only row writer that uses it, so no branch can disagree.
+     * The to/cc addressing and the public flag of an audience level. The
+     * mapping itself is Audience::addressingForLevel(), shared with the
+     * served documents; createActivityRow() is the only row writer, so no
+     * branch can disagree with what a reader renders.
      *
      * | level     | to          | cc          | public | outbox               |
      * | --------- | ----------- | ----------- | ------ | -------------------- |
@@ -1203,24 +1232,11 @@ class Service extends BaseService
         if (!in_array($level, self::AUDIENCES, true)) {
             $level = self::AUDIENCE_PUBLIC;
         }
-        $followers = $this->followersAudienceFor($owner);
-        return match ($level) {
-            self::AUDIENCE_UNLISTED => [
-                'to' => $followers,
-                'cc' => [ActivityBuilder::PUBLIC_AUDIENCE],
-                'public' => 1,
-            ],
-            self::AUDIENCE_FOLLOWERS => [
-                'to' => $followers,
-                'cc' => [],
-                'public' => 0,
-            ],
-            default => [
-                'to' => [ActivityBuilder::PUBLIC_AUDIENCE],
-                'cc' => $followers,
-                'public' => 1,
-            ],
-        };
+        $placeholder = $this->isPlaceholderBase();
+        if ($placeholder) {
+            $this->warnPlaceholderBase();
+        }
+        return Audience::addressingForLevel($level, $owner, $placeholder);
     }
 
     /**
@@ -1312,6 +1328,7 @@ class Service extends BaseService
      * @param string $type the object type, e.g. Note
      * @param string $audience the audience level: public, unlisted or followers
      * @param string|null $contentHash the content signature of the row
+     * @param int $statusId the owning ap_status id, 0 for a resource row
      * @return Activity|null the saved row, null when the save failed
      */
     public function createActivityRow(
@@ -1320,13 +1337,21 @@ class Service extends BaseService
         string $action = ActivityBuilder::ACTION_CREATE,
         string $type = ActivityBuilder::OBJECT_TYPE,
         string $audience = self::AUDIENCE_PUBLIC,
-        ?string $contentHash = null
+        ?string $contentHash = null,
+        int $statusId = 0,
+        ?string $ownerUri = null
     ): ?Activity {
-        $addressing = $this->audienceFor($audience, $this->ownerUri($actor));
+        if (!self::singleTarget($resourceId, $statusId)) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: refusing the {$action} activity of resource {$resourceId} / status {$statusId}: exactly one target must be set.");
+            return null;
+        }
+        $audienceOwner = $ownerUri !== null && $ownerUri !== '' ? $ownerUri : $this->ownerUri($actor);
+        $addressing = $this->audienceFor($audience, $audienceOwner);
         $activity = $this->modx->newObject(Activity::class);
         $activity->set('action', $action);
         $activity->set('type', $type);
         $activity->set('resource', $resourceId);
+        $activity->set('status', $statusId > 0 ? $statusId : null);
         $activity->set('actor', $actor->get('id'));
         $activity->set('sensitive', 0);
         $activity->set('public', $addressing['public']);
@@ -1335,7 +1360,7 @@ class Service extends BaseService
         $activity->set('cc', json_encode($addressing['cc']));
         $activity->set('contenthash', $contentHash);
         if (!$activity->save()) {
-            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to save the ' . $action . ' activity for resource ' . $resourceId . '.');
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to save the ' . $action . ' activity for ' . ($statusId > 0 ? 'status ' . $statusId : 'resource ' . $resourceId) . '.');
             return null;
         }
 
@@ -1367,8 +1392,218 @@ class Service extends BaseService
     }
 
     /**
+     * Create a standalone status and its Create activity, then enqueue the
+     * delivery of the saved row. $ownerUri is the calling actor's owner URI
+     * (the caller resolves the actor; this service trusts the explicit
+     * actor id). Validation and the pre-upgrade table pre-flight refuse
+     * without writing anything.
+     */
+    public function createStatus(int $actorId, string $ownerUri, string $content, string $audience): ?Status
+    {
+        if (!$this->statusTableReady()) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the ap_status table does not exist yet, the status is not created.');
+            return null;
+        }
+        if (($error = StatusContent::validate($content)) !== null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the new status of actor {$actorId}: {$error}.");
+            return null;
+        }
+        if (!in_array($audience, self::AUDIENCES, true)) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the new status of actor {$actorId}: unknown audience '{$audience}'.");
+            return null;
+        }
+        $actor = $this->activeActorForId($actorId);
+        if ($actor === null) {
+            return null;
+        }
+
+        $status = $this->modx->newObject(Status::class);
+        $status->set('actor', $actorId);
+        $status->set('content', $content);
+        $status->set('audience', $audience);
+        $status->set('createdon', time());
+        if (!$status->save()) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: failed to save the new status of actor {$actorId}.");
+            return null;
+        }
+        $statusId = (int)$status->get('id');
+
+        $activity = $this->createActivityRow(
+            0,
+            $actor,
+            ActivityBuilder::ACTION_CREATE,
+            ActivityBuilder::OBJECT_TYPE,
+            $audience,
+            StatusContent::hash($content, $audience),
+            $statusId,
+            $ownerUri
+        );
+        if ($activity === null) {
+            // no activity means the status can never be served: undo the row
+            $status->remove();
+            return null;
+        }
+        $this->publishActivity($activity, $actor);
+        return $status;
+    }
+
+    /**
+     * Update a status row and federate an Update only when the content or
+     * audience hash changed. The live ap_status row is always authoritative
+     * for the effective audience, while the row written here stores the
+     * addressing of THIS change; a deleted status is not resurrected.
+     * $ownerUri as createStatus().
+     */
+    public function updateStatus(int $actorId, string $ownerUri, int $statusId, string $content, string $audience): ?Status
+    {
+        if (!$this->statusTableReady()) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the ap_status table does not exist yet, the status is not updated.');
+            return null;
+        }
+        if (($error = StatusContent::validate($content)) !== null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the status {$statusId} update: {$error}.");
+            return null;
+        }
+        if (!in_array($audience, self::AUDIENCES, true)) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the status {$statusId} update: unknown audience '{$audience}'.");
+            return null;
+        }
+        $actor = $this->activeActorForId($actorId);
+        if ($actor === null) {
+            return null;
+        }
+        $status = $this->modx->getObject(Status::class, ['id' => $statusId, 'actor' => $actorId]);
+        if (!$status instanceof Status) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: status {$statusId} does not belong to actor {$actorId}, the update is refused.");
+            return null;
+        }
+        if ($this->statusDeleted($statusId, $actorId)) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: status {$statusId} is deleted, the update is refused.");
+            return null;
+        }
+
+        $changed = StatusContent::hash((string)$status->get('content'), (string)$status->get('audience'))
+            !== StatusContent::hash($content, $audience);
+        $status->set('content', $content);
+        $status->set('audience', $audience);
+        $status->set('editedon', time());
+        if (!$status->save()) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: failed to save the updated status {$statusId}.");
+            return null;
+        }
+        if (!$changed) {
+            // same bytes and audience: the live object already renders them
+            return $status;
+        }
+
+        $activity = $this->createActivityRow(
+            0,
+            $actor,
+            ActivityBuilder::ACTION_UPDATE,
+            ActivityBuilder::OBJECT_TYPE,
+            $audience,
+            StatusContent::hash($content, $audience),
+            $statusId,
+            $ownerUri
+        );
+        if ($activity !== null) {
+            $this->publishActivity($activity, $actor);
+        }
+        return $status;
+    }
+
+    /**
+     * Retract a status with one Delete/Tombstone row and its delivery. The
+     * status row survives so the canonical Create id still resolves to the
+     * tombstone (the resource path's Delete behaviour). A repeated delete
+     * writes and delivers nothing: the newest row is already the Delete.
+     */
+    public function deleteStatus(int $actorId, string $ownerUri, int $statusId): ?Activity
+    {
+        if (!$this->statusTableReady()) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the ap_status table does not exist yet, the status is not deleted.');
+            return null;
+        }
+        $actor = $this->activeActorForId($actorId);
+        if ($actor === null) {
+            return null;
+        }
+        $status = $this->modx->getObject(Status::class, ['id' => $statusId, 'actor' => $actorId]);
+        if (!$status instanceof Status) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: status {$statusId} does not belong to actor {$actorId}, the delete is refused.");
+            return null;
+        }
+        $newest = $this->newestStatusRow($statusId, $actorId);
+        if ($newest !== null && (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE) {
+            return $newest;
+        }
+
+        $activity = $this->createActivityRow(
+            0,
+            $actor,
+            ActivityBuilder::ACTION_DELETE,
+            ActivityBuilder::TOMBSTONE_TYPE,
+            self::AUDIENCE_PUBLIC,
+            null,
+            $statusId,
+            $ownerUri
+        );
+        if ($activity === null) {
+            return null;
+        }
+        $this->publishActivity($activity, $actor);
+        return $activity;
+    }
+
+    /**
+     * The active actor of an explicit id, or null with one warning. A
+     * soft-deleted actor publishes nothing new.
+     */
+    private function activeActorForId(int $actorId): ?Actor
+    {
+        $actor = $actorId > 0 ? $this->modx->getObject(Actor::class, ['id' => $actorId]) : null;
+        if (!$actor instanceof Actor) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: actor {$actorId} does not exist, the status change is refused.");
+            return null;
+        }
+        if ($actor->isDeleted()) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: actor {$actorId} is soft-deleted, the status change is refused.");
+            return null;
+        }
+        return $actor;
+    }
+
+    /** The newest Create/Update/Delete row of one status and actor, by id. */
+    private function newestStatusRow(int $statusId, int $actorId): ?Activity
+    {
+        $c = $this->modx->newQuery(Activity::class);
+        $c->where([
+            'status' => $statusId,
+            'actor' => $actorId,
+            'action:IN' => [
+                ActivityBuilder::ACTION_CREATE,
+                ActivityBuilder::ACTION_UPDATE,
+                ActivityBuilder::ACTION_DELETE,
+            ],
+        ]);
+        $c->sortby('id', 'DESC');
+        $c->limit(1);
+        foreach ($this->modx->getIterator(Activity::class, $c) as $row) {
+            return $row;
+        }
+        return null;
+    }
+
+    /** Is the status retracted (its newest row is a Delete)? */
+    public function statusDeleted(int $statusId, int $actorId): bool
+    {
+        $newest = $this->newestStatusRow($statusId, $actorId);
+        return $newest !== null && (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE;
+    }
+    /**
      * Federate a saved activity to the audience's inboxes: the shared
-     * post-save delivery of the publish plugin and the backfill engine.
+     * post-save delivery of the publish plugin, the backfill engine and the
+     * status lifecycle.
      * A delivery failure is logged, it never breaks the caller.
      *
      * @return array [inboxUrl => ['ok' => bool, 'status' => int|null, 'error' => string|null]]

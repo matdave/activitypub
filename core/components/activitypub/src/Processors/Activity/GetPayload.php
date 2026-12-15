@@ -5,6 +5,7 @@ namespace MatDave\ActivityPub\Processors\Activity;
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\Processors\Model\GetProcessor;
 
 /**
@@ -21,9 +22,33 @@ class GetPayload extends GetProcessor
     public $languageTopics = ['activitypub'];
     public $objectType = 'activitypub.activity';
 
+    /**
+     * The ownership check runs after the row is resolved: an account-only
+     * caller may only read a row of their own actor, whatever id the request
+     * carried.
+     */
+    public function initialize()
+    {
+        $initialized = parent::initialize();
+        if ($initialized !== true) {
+            return $initialized;
+        }
+
+        $scope = Permissions::accountScope($this->modx, Permissions::VIEW_ACTIVITY);
+        if ($scope !== null && ($scope <= 0 || (int)$this->object->get('actor') !== $scope)) {
+            $this->object = null;
+            return Permissions::denied($this->modx);
+        }
+
+        return true;
+    }
+
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && (Permissions::has($this->modx, Permissions::VIEW_ACTIVITY)
+                || Permissions::has($this->modx, Permissions::ACCOUNT));
     }
 
     public function cleanup()

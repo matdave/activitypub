@@ -112,7 +112,7 @@ final class InboundCountsTest extends TestCase
         self::assertSame([], $modx->queries);
     }
 
-    public function test_one_query_groups_by_resource_type_and_target(): void
+    public function test_one_query_groups_by_resource_status_type_and_target(): void
     {
         $modx = self::modx();
         self::countsStore($modx);
@@ -120,9 +120,9 @@ final class InboundCountsTest extends TestCase
         self::call($modx);
 
         self::assertCount(1, $modx->queries);
-        self::assertSame(['resource, type, target'], $modx->lastQuery?->groups);
+        self::assertSame(['resource, status, type, target'], $modx->lastQuery?->groups);
         self::assertSame(
-            ['resource' => 'resource', 'type' => 'type', 'target' => 'target', 'total' => 'COUNT(*)'],
+            ['resource' => 'resource', 'status' => 'status', 'type' => 'type', 'target' => 'target', 'total' => 'COUNT(*)'],
             $modx->lastQuery?->selects,
         );
         self::assertSame([

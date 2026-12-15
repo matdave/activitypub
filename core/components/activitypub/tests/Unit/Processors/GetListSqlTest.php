@@ -120,9 +120,29 @@ final class GetListSqlTest extends TestCase
         self::assertLegal($sql);
         self::assertStringContainsString('LEFT JOIN ap_actor `Actor`', $sql);
         self::assertStringContainsString('LEFT JOIN site_content `Resource`', $sql);
+        self::assertStringContainsString('LEFT JOIN ap_status `Status`', $sql);
         self::assertStringContainsString('Actor.actor_deletedon', $sql);
         self::assertStringContainsString('Actor.actor_username', $sql);
         self::assertStringContainsString('Resource.resource_pagetitle', $sql);
+        self::assertStringContainsString('Status.status_content', $sql);
+        self::assertStringContainsString('Status.status_audience', $sql);
+    }
+
+    public function test_the_status_grid_compiles_legal_sql(): void
+    {
+        $modx = self::processorModx(true);
+        $processor = \MatDave\ActivityPub\Processors\Status\GetList::getInstance(
+            $modx,
+            \MatDave\ActivityPub\Processors\Status\GetList::class,
+            []
+        );
+        $processor->initialize();
+        $query = CompiledSql::query(\MatDave\ActivityPub\Model\Status::class);
+        $processor->prepareQueryBeforeCount($query);
+        $sql = CompiledSql::render($query);
+
+        self::assertLegal($sql);
+        self::assertStringContainsString('`Status`.`actor`', $sql);
     }
 
     public function test_nodeinfo_compiles_the_deleted_actor_exclusion_legally(): void

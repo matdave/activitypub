@@ -9,6 +9,7 @@ use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Inbound;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\Audience;
 use MatDave\ActivityPub\Utils\TargetResolver;
 use MODX\Revolution\modX;
 use Psr\Http\Message\ResponseInterface;
@@ -56,13 +57,21 @@ abstract class PostCollection extends Restful
         }
         $activity = $resolved['activity'];
         $resource = $resolved['resource'];
+        $status = $resolved['status'];
         // only a published post has collections, a tombstone does not
         if (
             !in_array($activity->get('action'), [ActivityBuilder::ACTION_CREATE, ActivityBuilder::ACTION_UPDATE], true) ||
-            empty($resource) ||
-            !$resource->get('published') ||
-            $resource->get('deleted')
+            (empty($resource) && empty($status))
         ) {
+            throw RestfulException::notFound();
+        }
+        if ($resource && (!$resource->get('published') || $resource->get('deleted'))) {
+            throw RestfulException::notFound();
+        }
+        if ($status && (new Audience($this->modx))->statusDeleted(
+            (int)$status->get('id'),
+            (int)$activity->get('actor')
+        )) {
             throw RestfulException::notFound();
         }
 
@@ -76,7 +85,7 @@ abstract class PostCollection extends Restful
         $collectionUri = $postUri . '/' . static::COLLECTION;
 
         $c = $this->modx->newQuery(Inbound::class);
-        $this->filter($c, $postUri, (int)$resource->get('id'));
+        $this->filter($c, $postUri, (int)($resource?->get('id') ?? 0), (int)($status?->get('id') ?? 0));
         $total = $this->modx->getCount(Inbound::class, $c);
 
         if ($params['page'] > 0) {
@@ -116,18 +125,29 @@ abstract class PostCollection extends Restful
     /**
      * Restrict the query to the activities of this collection.
      *
-     * A like and a share name the post they target, and the resource they
-     * resolved to names the same post, so a row stored before the targets
-     * were normalized is listed as well.
+     * A like and a share name the post they target, and the target id
+     * (resource or status) they resolved to names the same post, so a row
+     * stored before the targets were normalized is listed as well.
      *
      * @param \xPDO\xPDOQuery $c
      */
-    protected function filter($c, string $postUri, int $resourceId): void
+    protected function filter($c, string $postUri, int $resourceId, int $statusId = 0): void
     {
+        $target = [];
+        $hasTarget = false;
+        if ($resourceId > 0) {
+            $target['resource'] = $resourceId;
+            $hasTarget = true;
+        }
+        if ($statusId > 0) {
+            $target[$hasTarget ? 'OR:status' : 'status'] = $statusId;
+            $hasTarget = true;
+        }
+        $target[$hasTarget ? 'OR:target:=' : 'target:='] = $postUri;
         // the nested group keeps the OR inside the parentheses
         $c->where([
             'type' => static::TYPE,
-            ['resource' => $resourceId, 'OR:target:=' => $postUri],
+            $target,
         ]);
     }
 

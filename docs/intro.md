@@ -32,6 +32,7 @@ Version 0.6.0. Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported yet.
 | Manager — a five-tab page: Actors, Followers, Inbound, Activities, Remote | works, with two known UI warts (see the [manager page](./manager.md)) |
 | ActivityPub resource tab — audience, hashtags, the exclude checkbox and a live replies/likes/shares grid on the resource edit form; the per-resource state lives in the `ap_resource` table (no template variables) | works |
 | No-op Update suppression — a save that changes none of the federated content records no row and delivers nothing | works |
+| Standalone statuses — the `ap_status` data model with full Create/Update/Delete federation through the outbox, queue and access control, and a plain-text composer in **My ActivityPub → My Posts** | works (see [Ad-hoc statuses](./publishing.md#ad-hoc-statuses)) |
 | Backfill — resources published before the extra was installed, via a snippet or the CLI | works (see [Backfill](./backfill.md)) |
 | Mentions and hashtags — `@user@domain` handles and `#tags` in content become tags, links and cc addressing | works |
 | Blocklist — blocked domains are refused at the inbox (`403`) and skipped in delivery | works |
@@ -44,12 +45,12 @@ See the [roadmap](./roadmap.md) for the not-yet list and the known technical deb
 
 ## The moving parts
 
-The extra ships one plugin, one snippet, seven system settings and six database tables:
+The extra ships one plugin, one snippet, seven system settings and eight database tables:
 
 - the **ActivityPub plugin** maps the discovery endpoints into the API and records activities when resources are saved,
 - the **`activitypubBackfill` snippet** (and its CLI twin) turns resources that were published before installation into posts,
 - the settings live in the `activitypub` namespace (see [Configuration](./configuration.md)),
-- `ap_actor`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound` and `ap_resource` hold the actors, the outbox history, the followers, the received activities, the likes/boosts your actors sent and the per-resource publishing state (audience, hashtags, opt-out).
+- `ap_actor`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound`, `ap_resource`, `ap_status` and `ap_delivery` hold the actors, the outbox history, the followers, the received activities, the likes/boosts your actors sent, the per-resource publishing state (audience, hashtags, opt-out), the standalone statuses and the delivery queue.
 
 The API itself is a Slim 4 front controller served under `activitypub.base_path` (default `/activitypub`); the plugin routes discovery and API requests to it, so no webserver configuration is needed. The full route map is on the [federation page](./federation.md).
 

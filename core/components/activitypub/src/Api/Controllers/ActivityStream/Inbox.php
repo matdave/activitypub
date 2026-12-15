@@ -177,20 +177,28 @@ class Inbox extends Restful
         $c = $this->modx->newQuery(Inbound::class);
         if ($actor) {
             $resourceIds = $this->ownedResourceIds($actor);
-            if ($resourceIds === []) {
+            $statusIds = $this->ownedStatusIds($actor);
+            $target = [];
+            if ($resourceIds !== []) {
+                $target['resource:IN'] = $resourceIds;
+            }
+            if ($statusIds !== []) {
+                $target[$resourceIds === [] ? 'status:IN' : 'OR:status:IN'] = $statusIds;
+            }
+            if ($target === []) {
                 $c->where(['target' => $owner]);
             } else {
-                $c->where(['resource:IN' => $resourceIds]);
+                $c->where([$target]);
                 $c->orCondition(['target' => $owner]);
             }
         }
 
-        // the audience of a target is per resource history, so the SQL count
-        // cannot express it: fetch the candidate rows and filter in PHP
+        // the audience of a target is per post, so the SQL count cannot
+        // express it: fetch the candidate rows and filter in PHP
         $audience = new Audience($this->modx);
         $rows = [];
         foreach ($this->modx->getIterator(Inbound::class, $c) as $inbound) {
-            if ($audience->isPublicResource((int)$inbound->get('resource'))) {
+            if ($audience->isPublicTarget((int)$inbound->get('resource'), (int)$inbound->get('status'))) {
                 $rows[] = $inbound;
             }
         }
@@ -247,7 +255,7 @@ class Inbox extends Restful
             return false;
         }
         $remoteId = $this->normalizeUri($activity['id'] ?? null);
-        [$target, $resourceId] = $this->inboundTarget($type, $object);
+        [$target, $resourceId, $statusId] = $this->inboundTarget($type, $object);
 
         if ($this->findInbound($actorUri, $remoteId, $type, $target) !== null) {
             return true;
@@ -259,6 +267,7 @@ class Inbox extends Restful
         $inbound->set('remoteid', $remoteId);
         $inbound->set('target', $target);
         $inbound->set('resource', $resourceId);
+        $inbound->set('status', $statusId);
         $inbound->set('payload', $payload);
         $inbound->set('createdon', time());
         if (!$inbound->save()) {
@@ -269,12 +278,12 @@ class Inbox extends Restful
     }
 
     /**
-     * The URI an activity targets and the local resource it resolves to.
-     * Like/Announce target their object; a Create targets the object it
-     * creates (falling back to the parent it replies to) and its resource is
-     * the local post the reply answers, when any.
+     * The URI an activity targets and the local post it resolves to (a
+     * resource or a status). Like/Announce target their object; a Create
+     * targets the object it creates (falling back to the parent it replies
+     * to) and its post is the local target the reply answers, when any.
      *
-     * @return array{0:?string,1:?int} target URI, resolved local resource id
+     * @return array{0:?string,1:?int,2:?int} target URI, resolved resource id, resolved status id
      */
     private function inboundTarget(string $type, $object): array
     {
@@ -282,34 +291,35 @@ class Inbox extends Restful
         $inReplyTo = is_array($object) ? $this->normalizeUri($object['inReplyTo'] ?? null) : null;
         if ($type === 'Create') {
             [$target] = $this->resolveTarget($objectId ?? $inReplyTo);
-            [, $resource] = $this->resolveTarget($inReplyTo);
-            if ($resource === null) {
-                [, $resource] = $this->resolveTarget($objectId);
+            [, $resource, $status] = $this->resolveTarget($inReplyTo);
+            if ($resource === null && $status === null) {
+                [, $resource, $status] = $this->resolveTarget($objectId);
             }
-            return [$target, $resource];
+            return [$target, $resource, $status];
         }
         return $this->resolveTarget($objectId);
     }
 
     /**
      * The local post an inbound URI points at: its canonical URI and the
-     * resource it belongs to. An URI that points at something else is kept
-     * as it is.
+     * resource or status it belongs to. An URI that points at something else
+     * is kept as it is.
      *
-     * @return array{0:?string,1:?int} canonical target URI, local resource id
+     * @return array{0:?string,1:?int,2:?int} canonical target URI, local resource id, local status id
      */
     private function resolveTarget(?string $uri): array
     {
         if ($uri === null) {
-            return [null, null];
+            return [null, null, null];
         }
         $resolved = $this->getResolver()->resolve($uri);
         if ($resolved === null) {
-            return [$uri, null];
+            return [$uri, null, null];
         }
         return [
             $resolved['uri'],
             ((int)$resolved['activity']->get('resource')) ?: null,
+            ((int)$resolved['activity']->get('status')) ?: null,
         ];
     }
 
@@ -655,6 +665,27 @@ class Inbox extends Restful
             }
         } catch (\Throwable $e) {
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to read the activities of actor ' . $actor->get('username') . ': ' . $e->getMessage());
+        }
+        return array_values($ids);
+    }
+
+    /**
+     * Ids of the statuses this actor has activities for.
+     *
+     * @return int[]
+     */
+    private function ownedStatusIds(Actor $actor): array
+    {
+        $ids = [];
+        try {
+            foreach ($this->modx->getIterator(Activity::class, ['actor' => $actor->get('id')]) as $activity) {
+                $statusId = (int)$activity->get('status');
+                if ($statusId > 0) {
+                    $ids[$statusId] = $statusId;
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to read the statuses of actor ' . $actor->get('username') . ': ' . $e->getMessage());
         }
         return array_values($ids);
     }

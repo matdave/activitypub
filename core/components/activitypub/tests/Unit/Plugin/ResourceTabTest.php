@@ -1435,6 +1435,8 @@ final class ResourceTabTest extends TestCase
             'content' => 'Hello',
             'published' => 'ISO(1000)',
             'sensitive' => 0,
+            'to' => [ActivityBuilder::PUBLIC_AUDIENCE],
+            'cc' => [self::SITE . '/activitypub/users/site-admin/followers'],
             'replies' => ['type' => 'Collection', 'totalItems' => 0, 'first' => self::OWNER . '/posts/7/replies'],
             'likes' => ['type' => 'Collection', 'totalItems' => 0, 'first' => self::OWNER . '/posts/7/likes'],
             'shares' => ['type' => 'Collection', 'totalItems' => 0, 'first' => self::OWNER . '/posts/7/shares'],
@@ -1591,10 +1593,10 @@ final class ResourceTabTest extends TestCase
         self::assertTrue(in_array('MatDave\\ActivityPub\\Model\\ResourceData', $tables, true));
     }
 
-    /** 10 the yaml version is 0.10.1 */
+    /** 10 the yaml version is 0.13.0 */
     public function test_the_yaml_version_is_0101(): void
     {
-        self::assertSame('0.10.1', self::gpmConfig()['version'] ?? null);
+        self::assertSame('0.13.0', self::gpmConfig()['version'] ?? null);
     }
 
     /** 10 the service version matches the yaml */

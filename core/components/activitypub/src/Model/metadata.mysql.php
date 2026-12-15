@@ -12,12 +12,13 @@ $xpdo_meta_map = array (
         'xPDO\\Om\\xPDOSimpleObject' => 
         array (
             0 => 'MatDave\\ActivityPub\\Model\\Actor',
-            1 => 'MatDave\\ActivityPub\\Model\\Activity',
-            2 => 'MatDave\\ActivityPub\\Model\\Follower',
-            3 => 'MatDave\\ActivityPub\\Model\\Inbound',
-            4 => 'MatDave\\ActivityPub\\Model\\Outbound',
-            5 => 'MatDave\\ActivityPub\\Model\\ResourceData',
-            6 => 'MatDave\\ActivityPub\\Model\\Delivery',
+            1 => 'MatDave\\ActivityPub\\Model\\Status',
+            2 => 'MatDave\\ActivityPub\\Model\\Activity',
+            3 => 'MatDave\\ActivityPub\\Model\\Follower',
+            4 => 'MatDave\\ActivityPub\\Model\\Inbound',
+            5 => 'MatDave\\ActivityPub\\Model\\Outbound',
+            6 => 'MatDave\\ActivityPub\\Model\\ResourceData',
+            7 => 'MatDave\\ActivityPub\\Model\\Delivery',
         ),
     ),
 );

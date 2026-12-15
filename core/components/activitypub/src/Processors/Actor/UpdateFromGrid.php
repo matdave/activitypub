@@ -4,6 +4,7 @@ namespace MatDave\ActivityPub\Processors\Actor;
 
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\modX;
 use MODX\Revolution\Processors\Model\UpdateProcessor;
 
@@ -16,20 +17,32 @@ class UpdateFromGrid extends UpdateProcessor
     public $languageTopics = ['activitypub'];
     public $objectType = 'activitypub.actor';
 
+    private ?int $originalUser = null;
+
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && Permissions::has($this->modx, Permissions::ACTOR_EDIT);
     }
 
     public function beforeSet(): bool
     {
-        // the owner and the username are the actor's identity, changes are ignored
-        foreach (['user', 'username'] as $field) {
-            $incoming = $this->getProperty($field);
-            if ($incoming !== null && $incoming != $this->object->get($field)) {
-                $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: ignoring an attempt to change the actor field '{$field}'.");
-            }
-            $this->unsetProperty($field);
+        $this->originalUser = (int)$this->object->get('user');
+
+        // the username is the actor's identity, changes are ignored
+        $incoming = $this->getProperty('username');
+        if ($incoming !== null && $incoming != $this->object->get('username')) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: ignoring an attempt to change the actor field 'username'.");
+        }
+        $this->unsetProperty('username');
+
+        // the owner may be reassigned; the group membership follows in cleanup()
+        $incoming = $this->getProperty('user');
+        if ($incoming === null || (int)$incoming === $this->originalUser) {
+            $this->unsetProperty('user');
+        } else {
+            $this->setProperty('user', (int)$incoming);
         }
         // keys are generated on first federation use, never accepted from a request
         foreach (['privatekey', 'publickey', 'createdon', 'id'] as $field) {
@@ -55,7 +68,21 @@ class UpdateFromGrid extends UpdateProcessor
 
     public function cleanup(): array
     {
+        $newUser = (int)$this->object->get('user');
+        if ($this->originalUser !== null && $newUser !== $this->originalUser) {
+            $this->syncOwnerChange($this->originalUser, $newUser);
+        }
         return $this->success('', $this->prepareActorRow($this->object));
+    }
+
+    private function syncOwnerChange(int $oldUser, int $newUser): void
+    {
+        // the unique index forbids a second actor, but only drop the old
+        // membership when no other actor still points at that user
+        if ($oldUser > 0 && !$this->modx->getCount(Actor::class, ['user' => $oldUser])) {
+            Permissions::syncActorMembership($this->modx, $oldUser, false);
+        }
+        Permissions::syncActorMembership($this->modx, $newUser, true);
     }
 
     private function prepareActorRow(Actor $actor): array

@@ -844,11 +844,11 @@ final class CollectionsTest extends TestCase
     }
 
     /** 9.3 */
-    public function test_grouped_query_groups_by_resource_type_target(): void
+    public function test_grouped_query_groups_by_resource_status_type_and_target(): void
     {
         [$modx] = $this->outboxBudgetEnv();
         $grouped = array_values(array_filter($modx->queries, fn($q) => $q[0] === 'grouped'));
-        self::assertSame(['resource, type, target'], $grouped[0][2]);
+        self::assertSame(['resource, status, type, target'], $grouped[0][2]);
     }
 
     /** 9.3 */
@@ -856,7 +856,10 @@ final class CollectionsTest extends TestCase
     {
         [$modx] = $this->outboxBudgetEnv();
         $grouped = array_values(array_filter($modx->queries, fn($q) => $q[0] === 'grouped'));
-        self::assertSame(['resource' => 'resource', 'type' => 'type', 'target' => 'target', 'total' => 'COUNT(*)'], $grouped[0][3]);
+        self::assertSame(
+            ['resource' => 'resource', 'status' => 'status', 'type' => 'type', 'target' => 'target', 'total' => 'COUNT(*)'],
+            $grouped[0][3],
+        );
     }
 
     /** 9.3 */

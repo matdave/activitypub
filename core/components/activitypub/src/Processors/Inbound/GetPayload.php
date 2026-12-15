@@ -3,6 +3,8 @@
 namespace MatDave\ActivityPub\Processors\Inbound;
 
 use MatDave\ActivityPub\Model\Inbound;
+use MatDave\ActivityPub\Utils\AccountPosts;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\Processors\Model\GetProcessor;
 
 /**
@@ -17,9 +19,48 @@ class GetPayload extends GetProcessor
     public $languageTopics = ['activitypub'];
     public $objectType = 'activitypub.inbound';
 
+    /**
+     * An account-only caller may only read a row about one of their own
+     * posts; the resolved row is checked after the id lookup, so a forged id
+     * of another actor is refused, never served.
+     */
+    public function initialize()
+    {
+        $initialized = parent::initialize();
+        if ($initialized !== true) {
+            return $initialized;
+        }
+
+        if ($this->ownedRow() === false) {
+            $this->object = null;
+            return Permissions::denied($this->modx);
+        }
+
+        return true;
+    }
+
+    /** null when the caller is not account-scoped, false when the row is foreign. */
+    private function ownedRow(): ?bool
+    {
+        $scope = Permissions::accountScope($this->modx, Permissions::VIEW_INBOUND);
+        if ($scope === null) {
+            return null;
+        }
+        $actor = Permissions::accountActor($this->modx);
+        if ($actor === null) {
+            return false;
+        }
+        [$resourceIds, $targetUris, $statusIds] = (new AccountPosts($this->modx))->scopes($scope, (string)$actor->get('username'));
+
+        return AccountPosts::ownsInbound($this->object, $resourceIds, $targetUris, $statusIds);
+    }
+
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && (Permissions::has($this->modx, Permissions::VIEW_INBOUND)
+                || Permissions::has($this->modx, Permissions::ACCOUNT));
     }
 
     public function cleanup()

@@ -4,6 +4,7 @@ namespace MatDave\ActivityPub\Processors\Actor;
 
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\modUser;
 use MODX\Revolution\modX;
 use MODX\Revolution\Processors\Model\CreateProcessor;
@@ -21,7 +22,9 @@ class Create extends CreateProcessor
 
     public function checkPermissions(): bool
     {
-        return parent::checkPermissions() && !empty($this->modx->user?->get('id'));
+        return parent::checkPermissions()
+            && !empty($this->modx->user?->get('id'))
+            && Permissions::has($this->modx, Permissions::ACTOR_CREATE);
     }
 
     public function process()
@@ -80,6 +83,7 @@ class Create extends CreateProcessor
 
     public function cleanup(): array
     {
+        Permissions::syncActorMembership($this->modx, (int)$this->object->get('user'));
         return $this->success('', $this->prepareActorRow($this->object));
     }
 

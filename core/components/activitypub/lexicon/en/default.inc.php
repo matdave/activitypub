@@ -21,6 +21,7 @@ $_lang['activitypub.field.target'] = 'Target';
 $_lang['activitypub.field.remoteid'] = 'Remote ID';
 $_lang['activitypub.field.object'] = 'Remote post';
 $_lang['activitypub.field.remoteactor'] = 'Remote actor';
+$_lang['activitypub.field.editedon'] = 'Edited On';
 
 $_lang['activitypub.manage.actor'] = 'Actors';
 $_lang['activitypub.manage.actor_desc'] = 'Manage Actors in your ActivityPub application.';
@@ -34,6 +35,79 @@ $_lang['activitypub.manage.remote'] = 'Remote';
 $_lang['activitypub.manage.remote_desc'] = 'Like and boost (Announce) posts of the fediverse with your actors, and review what was sent.';
 
 $_lang['activitypub.home.page_title'] = 'ActivityPub Dashboard';
+
+// the self-service page: menu, header, review box, tabs
+$_lang['activitypub.account'] = 'My ActivityPub';
+$_lang['activitypub.account_desc'] = 'Manage your own actor: your activity, followers and the interactions on your posts.';
+$_lang['activitypub.account.page_title'] = 'My ActivityPub';
+$_lang['activitypub.account.header_desc'] = 'Your ActivityPub actor, its activity and its followers.';
+$_lang['activitypub.account.no_actor'] = 'You do not have an ActivityPub actor yet. Ask an administrator to create one for you.';
+$_lang['activitypub.account.no_actor_create'] = 'You do not have an ActivityPub actor yet. Create one to start federating.';
+$_lang['activitypub.account.create_actor'] = 'Create actor';
+$_lang['activitypub.account.actor_uri'] = 'Actor URI';
+$_lang['activitypub.account.deleted'] = 'This actor is pending deletion. Its activity and followers are read-only until an administrator restores or purges it.';
+$_lang['activitypub.account.new_activity'] = 'New activity';
+$_lang['activitypub.account.none'] = 'No new activity.';
+$_lang['activitypub.account.mark_all_read'] = 'Mark all read';
+$_lang['activitypub.account.like'] = 'Likes';
+$_lang['activitypub.account.reply'] = 'Replies';
+$_lang['activitypub.account.share'] = 'Shares';
+$_lang['activitypub.account.follow'] = 'Followers';
+$_lang['activitypub.account.pending_followers'] = 'Pending follow requests';
+$_lang['activitypub.account.toggle_like'] = 'Notify me about likes';
+$_lang['activitypub.account.toggle_reply'] = 'Notify me about replies';
+$_lang['activitypub.account.toggle_share'] = 'Notify me about shares';
+$_lang['activitypub.account.toggle_follow'] = 'Notify me about new followers';
+$_lang['activitypub.account.tab_activity'] = 'My Activity';
+$_lang['activitypub.account.tab_activity_desc'] = 'The outbox history of your actor.';
+$_lang['activitypub.account.tab_followers'] = 'My Followers';
+$_lang['activitypub.account.tab_followers_desc'] = 'The remote followers of your actor. Approve, unapprove or remove them here.';
+$_lang['activitypub.account.tab_inbound'] = 'Interactions on my posts';
+$_lang['activitypub.account.tab_inbound_desc'] = 'The replies, likes and shares your posts received from the fediverse.';
+$_lang['activitypub.account.empty_activity'] = 'Your actor has not published any activity yet.';
+$_lang['activitypub.account.empty_inbound'] = 'Your posts have not received any fediverse interaction yet.';
+$_lang['activitypub.account.empty_followers'] = 'Your actor has no followers yet.';
+$_lang['activitypub.account.view_payload'] = 'View payload';
+$_lang['activitypub.account.filter_pending'] = 'Pending only';
+$_lang['activitypub.account.all_followers'] = 'All followers';
+$_lang['activitypub.account.err_prefs'] = 'The notification preferences could not be read.';
+$_lang['activitypub.account.err_type'] = 'One of the notification types is not supported.';
+$_lang['activitypub.account.err_save'] = 'The notification preferences could not be saved.';
+
+// the Posts section of the self-service page: the plain-text composer and the
+// caller's own statuses. A status has no page on the site; its canonical
+// object URI is {actor}/posts/{activity id}
+$_lang['activitypub.status.tab_posts'] = 'My Posts';
+$_lang['activitypub.status.title'] = 'Post';
+$_lang['activitypub.status.composer_desc'] = 'Write plain text. Your post has no page on this site; it is delivered to your followers and appears in their timelines according to the audience you choose.';
+$_lang['activitypub.status.content'] = 'Post';
+$_lang['activitypub.status.column_excerpt'] = 'Post';
+$_lang['activitypub.status.empty'] = 'You have not published a post yet.';
+$_lang['activitypub.status.post'] = 'Post';
+$_lang['activitypub.status.update'] = 'Update post';
+$_lang['activitypub.status.cancel'] = 'Cancel';
+$_lang['activitypub.status.edit'] = 'Edit';
+$_lang['activitypub.status.delete'] = 'Delete';
+$_lang['activitypub.status.counter'] = 'Characters left:';
+$_lang['activitypub.status.delete_confirm'] = 'Delete this post? A federated Delete (Tombstone) is sent to your followers and the post cannot be restored.';
+$_lang['activitypub.status.audience_public'] = 'Public';
+$_lang['activitypub.status.audience_unlisted'] = 'Unlisted';
+$_lang['activitypub.status.audience_followers'] = 'Followers';
+$_lang['activitypub.status.msg_created'] = 'The post was published.';
+$_lang['activitypub.status.msg_updated'] = 'The post was updated.';
+$_lang['activitypub.status.msg_unchanged'] = 'Nothing changed: the post was not updated.';
+$_lang['activitypub.status.msg_deleted'] = 'The post was deleted.';
+$_lang['activitypub.status.msg_already_deleted'] = 'The post was already deleted; nothing was sent.';
+$_lang['activitypub.status.err_no_actor'] = 'You need an ActivityPub actor before you can post.';
+$_lang['activitypub.status.err_empty'] = 'The post is empty.';
+$_lang['activitypub.status.err_too_long'] = 'The post is longer than the allowed length.';
+$_lang['activitypub.status.err_audience'] = 'The chosen audience is not supported.';
+$_lang['activitypub.status.err_ns'] = 'No post specified.';
+$_lang['activitypub.status.err_nfs'] = 'The post was not found.';
+$_lang['activitypub.status.err_deleted'] = 'The post is deleted and cannot be edited.';
+$_lang['activitypub.status.err_save'] = 'The post could not be saved.';
+$_lang['activitypub.status.err_service'] = 'The ActivityPub service is unavailable.';
+
 
 // the delivery queue banner: a standing configuration error, not dismissible
 $_lang['activitypub.queue.banner_title'] = 'Delivery queue is not draining';

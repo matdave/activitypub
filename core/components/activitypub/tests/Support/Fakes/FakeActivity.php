@@ -27,6 +27,7 @@ class FakeActivity extends Activity
             'action' => null,
             'type' => null,
             'resource' => 0,
+            'status' => null,
             'actor' => 0,
             'createdon' => 0,
             'contenthash' => null,
@@ -45,16 +46,23 @@ class FakeActivity extends Activity
 
     /**
      * Relations resolve by primary key, never by array index: a lookup for
-     * resource or actor 0 must not return the first stored row.
+     * resource, status or actor 0 must not return the first stored row.
      */
     public function getOne($alias, $criteria = null, $cacheFlag = true)
     {
-        $id = (int)$this->get($alias === 'Resource' ? 'resource' : ($alias === 'Actor' ? 'actor' : 'id'));
+        $field = match ($alias) {
+            'Resource' => 'resource',
+            'Status' => 'status',
+            'Actor' => 'actor',
+            default => 'id',
+        };
+        $id = (int)$this->get($field);
         if ($id === 0) {
             return null;
         }
         $store = match ($alias) {
             'Resource' => $this->modx->resources,
+            'Status' => $this->modx->statuses,
             'Actor' => $this->modx->actors,
             default => [],
         };

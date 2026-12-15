@@ -9,6 +9,7 @@ use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Inbound;
 use MatDave\ActivityPub\Model\Outbound;
 use MatDave\ActivityPub\Model\ResourceData;
+use MatDave\ActivityPub\Model\Status;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeCountQuery;
@@ -21,10 +22,13 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeOutbound;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakePdo;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeResourceData;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeServices;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeStatus;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeUserSetting;
 use MODX\Revolution\Error\modError;
 use MODX\Revolution\modManagerLog;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modUser;
+use MODX\Revolution\modUserSetting;
 use MODX\Revolution\modX;
 
 /**
@@ -63,7 +67,9 @@ class FakeModx extends modX
         Inbound::class => 'inbounds',
         Outbound::class => 'outbounds',
         ResourceData::class => 'resourceData',
+        Status::class => 'statuses',
         modManagerLog::class => 'managerLogs',
+        modUserSetting::class => 'userSettings',
     ];
 
     /** model class => xPDO table name (as getTableName reports it) */
@@ -75,6 +81,7 @@ class FakeModx extends modX
         Inbound::class => 'ap_inbound',
         Outbound::class => 'ap_outbound',
         ResourceData::class => 'ap_resource',
+        Status::class => 'ap_status',
     ];
 
     public array $actors = [];
@@ -84,11 +91,17 @@ class FakeModx extends modX
     public array $inbounds = [];
     public array $outbounds = [];
     public array $resourceData = [];
+    public array $statuses = [];
+    /** per-user setting rows (the self-service notification preferences) */
+    public array $userSettings = [];
     /** plain user rows (arrays); countable, never fetchable */
     public array $users = [];
     public array $resources = [];
     /** @var array<array{int,string}> every log call as [level, message] */
     public array $logs = [];
+
+    /** the hasPermission() answers, defaulting to allowed */
+    public array $permissions = [];
 
     /** The tables the fake PDO answers FROM for — [] replays pre-install. */
     public array $existingTables = [
@@ -98,6 +111,7 @@ class FakeModx extends modX
         'modx_ap_inbound',
         'modx_ap_outbound',
         'modx_ap_resource',
+        'modx_ap_status',
     ];
 
     /** Created lazily on the first connect(), like the real modX. @var FakePdo|null */
@@ -154,6 +168,11 @@ class FakeModx extends modX
             return $options[$key];
         }
         return $this->config[$key] ?? $default;
+    }
+
+    public function hasPermission($pm)
+    {
+        return $this->permissions[$pm] ?? true;
     }
 
     public function connect($driverOptions = [], array $options = [])
@@ -256,7 +275,9 @@ class FakeModx extends modX
             is_a($className, Inbound::class, true) => new FakeInbound($fields),
             is_a($className, Outbound::class, true) => new FakeOutbound($fields),
             is_a($className, ResourceData::class, true) => new FakeResourceData($fields),
+            is_a($className, Status::class, true) => new FakeStatus($fields),
             is_a($className, modManagerLog::class, true) => new FakeManagerLog($fields),
+            is_a($className, modUserSetting::class, true) => new FakeUserSetting($fields),
             default => null,
         };
         if ($row) {
