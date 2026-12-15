@@ -1,6 +1,7 @@
 <?php
 
 $_lang['activitypub'] = 'ActivityPub';
+$_lang['activitypub.admin'] = 'ActivityPub Admin';
 $_lang['activitypub.desc'] = 'Manage your ActivityPub application';
 
 $_lang['activitypub.field.fullname'] = 'Display Name';
@@ -58,11 +59,11 @@ $_lang['activitypub.account.toggle_like'] = 'Notify me about likes';
 $_lang['activitypub.account.toggle_reply'] = 'Notify me about replies';
 $_lang['activitypub.account.toggle_share'] = 'Notify me about shares';
 $_lang['activitypub.account.toggle_follow'] = 'Notify me about new followers';
-$_lang['activitypub.account.tab_activity'] = 'My Activity';
+$_lang['activitypub.account.tab_activity'] = 'Activity';
 $_lang['activitypub.account.tab_activity_desc'] = 'The outbox history of your actor.';
-$_lang['activitypub.account.tab_followers'] = 'My Followers';
+$_lang['activitypub.account.tab_followers'] = 'Followers';
 $_lang['activitypub.account.tab_followers_desc'] = 'The remote followers of your actor. Approve, unapprove or remove them here.';
-$_lang['activitypub.account.tab_inbound'] = 'Interactions on my posts';
+$_lang['activitypub.account.tab_inbound'] = 'Interactions';
 $_lang['activitypub.account.tab_inbound_desc'] = 'The replies, likes and shares your posts received from the fediverse.';
 $_lang['activitypub.account.empty_activity'] = 'Your actor has not published any activity yet.';
 $_lang['activitypub.account.empty_inbound'] = 'Your posts have not received any fediverse interaction yet.';
@@ -77,7 +78,7 @@ $_lang['activitypub.account.err_save'] = 'The notification preferences could not
 // the Posts section of the self-service page: the plain-text composer and the
 // caller's own statuses. A status has no page on the site; its canonical
 // object URI is {actor}/posts/{activity id}
-$_lang['activitypub.status.tab_posts'] = 'My Posts';
+$_lang['activitypub.status.tab_posts'] = 'Posts';
 $_lang['activitypub.status.title'] = 'Post';
 $_lang['activitypub.status.composer_desc'] = 'Write plain text. Your post has no page on this site; it is delivered to your followers and appears in their timelines according to the audience you choose.';
 $_lang['activitypub.status.content'] = 'Post';

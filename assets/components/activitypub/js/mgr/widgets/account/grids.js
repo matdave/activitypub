@@ -87,12 +87,26 @@ activitypub.grid.AccountActivity = function (config) {
         autoHeight: true,
         paging: true,
         remoteSort: true,
+        grouping: true,
+        groupBy: 'resource',
+        groupingConfig: {
+            groupRenderer: function(v, u, r) {
+                console.log(v, u, r);
+                return v ? r.data.resource_pagetitle + ' (' + v + ')' : 'Posts';
+            },
+            groupTextTpl: '{[values.rs[0].data.resource_pagetitle ? values.rs[0].data.resource_pagetitle + " (" + values.rs[0].data.id + ")"  : "Posts"]}: {[values.rs.length]} {[values.rs.length > 1 ? "Items" : "Item"]}',
+        },
         autoExpandColumn: 'resource_pagetitle',
         emptyText: _('activitypub.account.empty_activity'),
         columns: [
             {
                 header: _('id'),
                 dataIndex: 'id',
+                hidden: true
+            },
+            {
+                header: _('resource'),
+                dataIndex: 'resource',
                 hidden: true
             },
             {
@@ -103,7 +117,8 @@ activitypub.grid.AccountActivity = function (config) {
             {
                 header: _('activitypub.field.createdon'),
                 dataIndex: 'createdon',
-                width: 150
+                width: 150,
+                sortable: true
             },
             {
                 header: _('activitypub.field.pagetitle'),

@@ -5,7 +5,7 @@ namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'
 author: matdave
 menus:
-  - text: activitypub
+  - text: activitypub.admin
     description: activitypub.desc
     action: home
     permission: activitypub_admin

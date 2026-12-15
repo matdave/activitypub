@@ -146,13 +146,29 @@ activitypub.panel.AccountReview = function (config) {
         cls: 'activitypub-account-review',
         items: [
             {
-                xtype: 'activitypub-account-review-counts',
-                id: 'activitypub-account-review-counts'
-            },
-            {
-                xtype: 'activitypub-account-toggles',
-                id: 'activitypub-account-toggles',
-                prefs: (config.prefs || {})
+                xtype: 'form',
+                border: false,
+                layout: 'form',
+                cls: 'main-wrapper',
+                defaults: {anchor: '100%'},
+                items: [
+                    {
+                        xtype: 'panel',
+                        border: false,
+                        html: '<p class="panel-desc">' +
+                            Ext.util.Format.htmlEncode(_('activitypub.status.composer_desc')) +
+                            '</p>'
+                    },
+                    {
+                        xtype: 'activitypub-account-review-counts',
+                        id: 'activitypub-account-review-counts'
+                    },
+                    {
+                        xtype: 'activitypub-account-toggles',
+                        id: 'activitypub-account-toggles',
+                        prefs: (config.prefs || {})
+                    }
+                ]
             }
         ]
     });

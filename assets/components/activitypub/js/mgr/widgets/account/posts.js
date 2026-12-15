@@ -182,7 +182,8 @@ activitypub.panel.AccountPosts = function (config) {
                         '</p>'
                 },
                 {
-                    xtype: 'textarea',
+                    xtype: Ext.ComponentMgr.isRegistered('modx-texteditor') ? 'modx-texteditor' : 'textarea',
+                    mimeType: 'text/plain',
                     id: 'activitypub-status-content',
                     fieldLabel: _('activitypub.status.content'),
                     grow: true,
@@ -224,7 +225,8 @@ activitypub.panel.AccountPosts = function (config) {
                 }
             ]
         }, {
-            xtype: 'activitypub-grid-account-status'
+            xtype: 'activitypub-grid-account-status',
+            cls: "main-wrapper"
         }]
     });
 
@@ -313,10 +315,15 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
             delay: 3
         });
         this.cancel();
+        var form = Ext.getCmp('activitypub-status-content');
+        if (form) {
+            form.reset();
+        }
         var grid = Ext.getCmp('activitypub-status-grid');
         if (grid) {
             grid.refresh();
         }
+        MODx.fireEvent('ready');
     },
 
     loadStatus: function (id) {
@@ -348,6 +355,7 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
                             cancel.show();
                         }
                         this.updateCounter();
+                        MODx.fireEvent('ready');
                     },
                     scope: this
                 },

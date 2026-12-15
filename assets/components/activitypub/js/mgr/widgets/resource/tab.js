@@ -21,7 +21,7 @@ activitypub.combo.Audience = function (config) {
         name: 'activitypub_audience',
         hiddenName: 'activitypub_audience',
         hiddenId: 'activitypub-audience-hidden',
-        fieldLabel: _('activitypub.resource.audience'),
+        fieldLabel: '<span ext:qtip="' + _('activitypub.resource.audience_desc') + '">' + _('activitypub.resource.audience') +'</span>',
         // keep the labels in sync with the audience levels of the
         // ap_resource row (Public==public||Unlisted==unlisted||Followers==followers)
         store: new Ext.data.SimpleStore({
@@ -56,7 +56,7 @@ activitypub.field.Hashtags = function (config) {
     config = config || {};
     Ext.applyIf(config, {
         name: 'activitypub_hashtags',
-        fieldLabel: _('activitypub.resource.hashtags'),
+        fieldLabel: '<span ext:qtip="' + _('activitypub.resource.hashtags_desc') + '">' + _('activitypub.resource.hashtags') +'</span>',
         // no placeholder text here: Ext 3 renders the placeholder as the
         // input's value, and the resource form serializes the raw form DOM —
         // the hint would post as a value (the static desc paragraph in
@@ -340,22 +340,16 @@ activitypub.panel.Resource = function (config) {
             msgTarget: 'under',
         },
         items: [{
-            html: '<p>' + _('activitypub.resource.audience_desc') + '</p>',
-            cls: 'panel-desc ls-panel-desc',
-            preventRender: true,
-        }, {
             html: banner,
             cls: 'activitypub-excluded-banner-wrap',
             preventRender: true,
         }, {
             xtype: 'activitypub-combo-audience',
+            id: 'activitypub-combo-audience',
             audience: config.audience || 'public',
         }, {
-            html: '<p>' + _('activitypub.resource.hashtags_desc') + '</p>',
-            cls: 'panel-desc ls-panel-desc',
-            preventRender: true,
-        }, {
             xtype: 'activitypub-field-hashtags',
+            id: 'activitypub-field-hashtags',
             hashtags: config.hashtags || '',
         }, {
             xtype: 'activitypub-field-exclude',

@@ -16,8 +16,7 @@ activitypub.account.buildActorHtml = function (account) {
             '</p>';
     }
     var uri = Ext.util.Format.htmlEncode(actor.uri || '');
-    return '<p class="panel-desc">' + Ext.util.Format.htmlEncode(_('activitypub.account.header_desc')) + '</p>' +
-        '<p><strong>' + Ext.util.Format.htmlEncode(actor.username || '') + '</strong>' +
+    return '<p><strong>' + Ext.util.Format.htmlEncode(actor.username || '') + '</strong>' +
         (uri !== ''
             ? ' &nbsp;&middot;&nbsp; <span style="color: #666;">' +
                 Ext.util.Format.htmlEncode(_('activitypub.account.actor_uri')) + ':</span> ' +
@@ -121,10 +120,6 @@ activitypub.panel.Account = function (config) {
     }
 
     if (actor) {
-        items.push({
-            xtype: 'activitypub-account-review',
-            prefs: account.prefs || {}
-        });
         if (actor.deleted) {
             items.push({
                 xtype: 'panel',
@@ -197,6 +192,16 @@ activitypub.panel.Account = function (config) {
                     items: [
                         {
                             xtype: 'activitypub-account-posts'
+                        }
+                    ]
+                },
+                {
+                    title: 'Notification Preferences',
+                    layout: 'form',
+                    items: [
+                        {
+                            xtype: 'activitypub-account-review',
+                            prefs: account.prefs || {}
                         }
                     ]
                 }
