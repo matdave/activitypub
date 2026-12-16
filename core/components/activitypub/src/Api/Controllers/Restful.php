@@ -8,6 +8,9 @@ use Slim\Psr7\Response;
 use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
+use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\ActorDirectory;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use MatDave\ActivityPub\Api\Transformers\Transformer;
@@ -36,6 +39,8 @@ abstract class Restful implements RequestHandlerInterface
     protected $contentType = 'application/activity+json';
 
     protected ?AccessControl $accessControl = null;
+
+    private ?ActorDirectory $actorDirectory = null;
 
     public function __construct(modX $modx, \DI\FactoryInterface $factoryInterface, Configuration $config)
     {
@@ -214,5 +219,68 @@ abstract class Restful implements RequestHandlerInterface
     protected function cacheResponse(bool $cacheResponse = true): void
     {
         $this->cacheResponse = $cacheResponse;
+    }
+
+    /**
+     * The actor the route alias names — current username or retired one —
+     * or a 404. The one actor resolution of the content endpoints.
+     */
+    protected function actorForAlias(ServerRequestInterface $request): Actor
+    {
+        $alias = $request->getAttribute('alias');
+        $actor = is_string($alias) ? $this->getActorDirectory()->forUsername($alias) : null;
+        if (!$actor instanceof Actor) {
+            throw RestfulException::notFound();
+        }
+        return $actor;
+    }
+
+    /**
+     * The 301 of a request that used a retired username: the Location is the
+     * actor's current owner URI plus the requested path remainder and query,
+     * so /users/old/outbox?page=2 lands on /users/new/outbox?page=2. Null
+     * when the request already used the current name.
+     *
+     * A 301 is only ever built for a GET; a POST must never be redirected
+     * (the body and the signature would be lost), see Inbox::post().
+     */
+    protected function canonicalActorRedirect(ServerRequestInterface $request, Actor $actor): ?ResponseInterface
+    {
+        if (strtoupper($request->getMethod()) !== 'GET') {
+            return null;
+        }
+        $alias = $request->getAttribute('alias');
+        $canonical = (string)$actor->get('username');
+        if (!is_string($alias) || $alias === '' || $alias === $canonical) {
+            return null;
+        }
+        $location = Service::ownerUriFor($this->modx, $canonical) . $this->pathSuffix($request, $alias);
+        $query = $request->getUri()->getQuery();
+        if ($query !== '') {
+            $location .= '?' . $query;
+        }
+        return (new Response(301))
+            ->withHeader('Location', $location)
+            ->withHeader('Cache-Control', 'public, max-age=' . $this->expires)
+            ->withHeader('Vary', 'Accept');
+    }
+
+    /**
+     * Everything the requested path carries after its /users/{alias}
+     * segment, e.g. /outbox or /posts/7/replies; empty for the actor itself.
+     */
+    private function pathSuffix(ServerRequestInterface $request, string $alias): string
+    {
+        $path = $request->getUri()->getPath();
+        $pattern = '~^.*?/users/' . preg_quote($alias, '~') . '(?=/|$)~';
+        if (!preg_match($pattern, $path, $matches)) {
+            return '';
+        }
+        return substr($path, strlen($matches[0]));
+    }
+
+    protected function getActorDirectory(): ActorDirectory
+    {
+        return $this->actorDirectory ??= new ActorDirectory($this->modx);
     }
 }

@@ -31,6 +31,7 @@ class Home extends Base
     {
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/window.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/rename.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/follower/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/inbound/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/activity/grid.js');

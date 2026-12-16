@@ -13,7 +13,7 @@ The `MatDave\ActivityPub` extra turns a MODX 3 site into an [ActivityPub](https:
 - replies, likes and shares from the fediverse are collected, counted and served back as per-post collections,
 - your actors can like and boost (Announce) posts of the fediverse from the manager, signed and delivered to the remote inboxes.
 
-Version 0.6.0. Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported yet.
+Version 0.16.1. Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported yet.
 
 ## What works today
 
@@ -24,7 +24,7 @@ Version 0.6.0. Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported yet.
 | Per-post audience — public / unlisted / followers, chosen on the ActivityPub tab; followers-only posts stay out of the public outbox | works |
 | Delivery — HTTP-signed POSTs to the inboxes of approved followers, shared inboxes collapsed, 5-second batch budget | works |
 | Discovery — `/.well-known/webfinger`, `/.well-known/host-meta`, `/.well-known/nodeinfo` without webserver rewrite rules | works |
-| Actors — the site actor is created automatically; per-user actors are created and managed in the manager | works |
+| Actors — the site actor is created automatically; per-user actors are created and managed in the manager; a username can be renamed without losing followers, with the old names permanently resolvable and old URIs redirecting | works |
 | Follows — `Follow` stored and answered with a signed `Accept` (automatic, or on manager approval), `Undo/Follow` unfollows | works |
 | Inbox — `Like`, `Announce` (boost) and `Create` (replies) stored per target post, `Undo`/`Delete` retract them | works |
 | Signature enforcement — missing or unverifiable signatures get `401`, key/actor mismatch and blocked hosts get `403`, redeliveries get `202` | works |
@@ -45,12 +45,12 @@ See the [roadmap](./roadmap.md) for the not-yet list and the known technical deb
 
 ## The moving parts
 
-The extra ships one plugin, one snippet, seven system settings and eight database tables:
+The extra ships one plugin, one snippet, seven system settings and nine database tables:
 
 - the **ActivityPub plugin** maps the discovery endpoints into the API and records activities when resources are saved,
 - the **`activitypubBackfill` snippet** (and its CLI twin) turns resources that were published before installation into posts,
 - the settings live in the `activitypub` namespace (see [Configuration](./configuration.md)),
-- `ap_actor`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound`, `ap_resource`, `ap_status` and `ap_delivery` hold the actors, the outbox history, the followers, the received activities, the likes/boosts your actors sent, the per-resource publishing state (audience, hashtags, opt-out), the standalone statuses and the delivery queue.
+- `ap_actor`, `ap_actor_alias`, `ap_activity`, `ap_follower`, `ap_inbound`, `ap_outbound`, `ap_resource`, `ap_status` and `ap_delivery` hold the actors, the retired usernames of renamed actors, the outbox history, the followers, the received activities, the likes/boosts your actors sent, the per-resource publishing state (audience, hashtags, opt-out), the standalone statuses and the delivery queue.
 
 The API itself is a Slim 4 front controller served under `activitypub.base_path` (default `/activitypub`); the plugin routes discovery and API requests to it, so no webserver configuration is needed. The full route map is on the [federation page](./federation.md).
 

@@ -31,11 +31,9 @@ class Outbox extends Restful
         $basePath = rtrim($this->modx->config['site_url'], '/');
         $apiPath = $basePath . $this->config->get('base_path_manage', '/activitypub');
 
-        $condition = ['username' => $request->getAttribute('alias')];
-
-        $actor = $this->modx->getObject(\MatDave\ActivityPub\Model\Actor::class, $condition);
-        if (!$actor) {
-            throw RestfulException::notFound();
+        $actor = $this->actorForAlias($request);
+        if (($redirect = $this->canonicalActorRedirect($request, $actor)) !== null) {
+            return $redirect;
         }
         $owner = $apiPath . '/users/' . $actor->get('username');
         $access = $this->access();

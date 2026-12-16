@@ -20,13 +20,27 @@
  * at most activitypub.delivery_prune_batch rows per run. Pending and sending
  * rows are never pruned.
  *
+ * After the ActivityPub delivery queue, the worker drains the cross-post
+ * queue to the actors' linked Mastodon accounts (its own --crosspost-limit
+ * batch, its own summary counters). A cross-post failure never fails the run;
+ * the row backs off and turns dead after five attempts.
+ *
+ * The same final step prunes the cross-post queue: sent rows after
+ * activitypub.crosspost_retention_days (default 365) and dead rows after
+ * activitypub.crosspost_dead_retention_days (default 30), at most
+ * activitypub.crosspost_prune_batch rows of each per run. A sent row holds
+ * the Mastodon status id, so pruning it ends edit/delete propagation for that
+ * post (a later local edit goes dead with no_remote, a later delete writes
+ * nothing).
+ *
  * Usage:
  *   php core/components/activitypub/cli/deliver.php [options]
  *
- *   --limit=50    the maximum number of rows to claim in this run
- *   --purge-only  skip the queue drain and only purge eligible actors
- *   --prune-only  skip the drain and the purge and only prune resolved rows
- *   --help        this text
+ *   --limit=50             the maximum number of AP rows to claim in this run
+ *   --crosspost-limit=20   the maximum number of cross-post rows to claim
+ *   --purge-only           skip the queue drain and only purge eligible actors
+ *   --prune-only           skip the drain and the purge and only prune resolved rows in both queues
+ *   --help                 this text
  *
  * Run it from cron every five minutes: the exact crontab line is in
  * docs/federation.md and in the --help text.
@@ -38,6 +52,7 @@
  */
 
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\CrosspostQueue;
 use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\DeliveryQueue;
 use MODX\Revolution\modX;
@@ -131,11 +146,12 @@ function runDeliver(array $argv): int
     $summary = emptySummary();
     if ($options['prune-only']) {
         try {
-            $summary = pruneQueue(new DeliveryQueue($modx));
+            $summary = pruneQueue(new DeliveryQueue($modx), new CrosspostQueue($modx));
         } catch (Throwable $e) {
             fwrite(STDERR, 'ActivityPub deliver: the prune failed: ' . $e->getMessage() . "\n");
         }
         logPruned($modx, (int)$summary['pruned']);
+        logCrosspostPruned($modx, (int)$summary['crosspost_pruned']);
         echo summaryLine($summary), "\n";
         $completed = true;
         return 0;
@@ -148,6 +164,20 @@ function runDeliver(array $argv): int
             fwrite(STDERR, 'ActivityPub deliver: the run failed: ' . $e->getMessage() . "\n");
             return 1;
         }
+        try {
+            $crossposts = $service instanceof Service
+                ? $service->processCrossposts($options['crosspost-limit'])
+                : [];
+        } catch (Throwable $e) {
+            fwrite(STDERR, 'ActivityPub deliver: the cross-post drain failed: ' . $e->getMessage() . "\n");
+            $crossposts = [];
+        }
+        $summary['crosspost_released'] = (int)($crossposts['released'] ?? 0);
+        $summary['crosspost_claimed'] = (int)($crossposts['claimed'] ?? 0);
+        $summary['crosspost_sent'] = (int)($crossposts['sent'] ?? 0);
+        $summary['crosspost_failed'] = (int)($crossposts['failed'] ?? 0);
+        $summary['crosspost_dead'] = (int)($crossposts['dead'] ?? 0);
+        $summary['crosspost_skipped'] = (int)($crossposts['skipped'] ?? 0);
     }
 
     try {
@@ -165,6 +195,14 @@ function runDeliver(array $argv): int
     }
     logPruned($modx, (int)$summary['pruned']);
 
+    try {
+        $summary['crosspost_pruned'] = (new CrosspostQueue($modx))->prune();
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'ActivityPub deliver: the cross-post prune failed: ' . $e->getMessage() . "\n");
+        $summary['crosspost_pruned'] = 0;
+    }
+    logCrosspostPruned($modx, (int)$summary['crosspost_pruned']);
+
     echo summaryLine($summary), "\n";
     if (!$summary['installed']) {
         fwrite(STDERR, "ActivityPub deliver: the ap_delivery table does not exist yet; the package install creates it.\n");
@@ -179,7 +217,7 @@ function runDeliver(array $argv): int
  */
 function parseOptions(array $argv): array
 {
-    $options = ['limit' => 50, 'purge-only' => false, 'prune-only' => false, 'help' => false];
+    $options = ['limit' => 50, 'crosspost-limit' => 20, 'purge-only' => false, 'prune-only' => false, 'help' => false];
     foreach (array_slice($argv, 1) as $argument) {
         if ($argument === '--help' || $argument === '-h') {
             $options['help'] = true;
@@ -199,10 +237,10 @@ function parseOptions(array $argv): array
         $parts = explode('=', substr($argument, 2), 2);
         $name = $parts[0];
         $value = $parts[1] ?? '';
-        if ($name !== 'limit') {
+        if ($name !== 'limit' && $name !== 'crosspost-limit') {
             throw new InvalidArgumentException('unknown option "--' . $name . '"');
         }
-        $options['limit'] = max(1, (int)$value);
+        $options[$name] = max(1, (int)$value);
     }
     if ($options['purge-only'] && $options['prune-only']) {
         throw new InvalidArgumentException('--purge-only and --prune-only cannot be combined');
@@ -226,14 +264,24 @@ function emptySummary(): array
         'skipped' => 0,
         'purged' => 0,
         'pruned' => 0,
+        'crosspost_released' => 0,
+        'crosspost_claimed' => 0,
+        'crosspost_sent' => 0,
+        'crosspost_failed' => 0,
+        'crosspost_dead' => 0,
+        'crosspost_skipped' => 0,
+        'crosspost_pruned' => 0,
     ];
 }
 
-/** The --prune-only run: prune resolved rows and report the zero drain counters. */
-function pruneQueue(DeliveryQueue $queue): array
+/** The --prune-only run: prune resolved rows of both queues and report the zero drain counters. */
+function pruneQueue(DeliveryQueue $queue, ?CrosspostQueue $crossposts = null): array
 {
     $summary = emptySummary();
     $summary['pruned'] = $queue->prune();
+    if ($crossposts !== null) {
+        $summary['crosspost_pruned'] = $crossposts->prune();
+    }
     return $summary;
 }
 
@@ -245,13 +293,21 @@ function logPruned(modX $modx, int $pruned): void
     }
 }
 
+/** The cross-post prune logs separately so the table is identifiable. */
+function logCrosspostPruned(modX $modx, int $pruned): void
+{
+    if ($pruned > 0) {
+        $modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub deliver: pruned ' . $pruned . ' resolved ap_crosspost row(s).');
+    }
+}
+
 /**
  * The one line the cron mail and the operator read.
  */
 function summaryLine(array $summary): string
 {
     return sprintf(
-        'ActivityPub deliver: claimed=%d sent=%d failed=%d dead=%d skipped=%d released=%d purged=%d pruned=%d',
+        'ActivityPub deliver: claimed=%d sent=%d failed=%d dead=%d skipped=%d released=%d purged=%d pruned=%d crosspost_claimed=%d crosspost_sent=%d crosspost_failed=%d crosspost_dead=%d crosspost_skipped=%d crosspost_released=%d crosspost_pruned=%d',
         (int)($summary['claimed'] ?? 0),
         (int)($summary['sent'] ?? 0),
         (int)($summary['failed'] ?? 0),
@@ -260,6 +316,13 @@ function summaryLine(array $summary): string
         (int)($summary['released'] ?? 0),
         (int)($summary['purged'] ?? 0),
         (int)($summary['pruned'] ?? 0),
+        (int)($summary['crosspost_claimed'] ?? 0),
+        (int)($summary['crosspost_sent'] ?? 0),
+        (int)($summary['crosspost_failed'] ?? 0),
+        (int)($summary['crosspost_dead'] ?? 0),
+        (int)($summary['crosspost_skipped'] ?? 0),
+        (int)($summary['crosspost_released'] ?? 0),
+        (int)($summary['crosspost_pruned'] ?? 0),
     );
 }
 
@@ -272,13 +335,15 @@ function usage(): string
       php core/components/activitypub/cli/deliver.php [options]
 
     Options:
-      --limit=50    the maximum number of rows to claim in this run
-      --purge-only  skip the queue drain and only purge eligible actors
-      --prune-only  skip the drain and the purge and only prune resolved rows
-      --help        this text
+      --limit=50             the maximum number of AP rows to claim in this run
+      --crosspost-limit=20   the maximum number of cross-post rows to claim
+      --purge-only           skip the queue drain and only purge eligible actors
+      --prune-only           skip the drain and the purge and only prune resolved rows in both queues
+      --help                 this text
 
-    --purge-only and --prune-only cannot be combined; every other run drains,
-    purges and then prunes.
+    --purge-only and --prune-only cannot be combined; every other run drains
+    the AP queue, drains the cross-post queue, purges and then prunes both
+    queues.
 
     Run it every five minutes from cron:
 

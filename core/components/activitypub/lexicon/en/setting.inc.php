@@ -2,7 +2,7 @@
 
 $_lang['area_activitypub'] = 'ActivityPub';
 $_lang['area_config'] = 'Configuration';
-$_lang['area_retention'] = 'Delivery retention';
+$_lang['area_retention'] = 'Queue retention';
 $_lang['area_server'] = 'Server';
 
 $_lang['setting_activitypub.nodeName'] = 'Node name';
@@ -25,6 +25,12 @@ $_lang['setting_activitypub.delivery_retention_days'] = 'Delivery retention (day
 $_lang['setting_activitypub.delivery_retention_days_desc'] = 'How many days resolved (sent or dead) ap_delivery rows are kept before the cron worker prunes them. Defaults to 30; 0 keeps them forever. Pending and sending rows are never pruned. Dead rows stay available for diagnosis until this window passes.';
 $_lang['setting_activitypub.delivery_prune_batch'] = 'Delivery prune batch size';
 $_lang['setting_activitypub.delivery_prune_batch_desc'] = 'The maximum number of resolved ap_delivery rows the cron worker deletes per run. Defaults to 500. A small bound keeps the first prune of a large backlog a short delete; the next run continues where this one stopped.';
+$_lang['setting_activitypub.crosspost_retention_days'] = 'Cross-post retention (days)';
+$_lang['setting_activitypub.crosspost_retention_days_desc'] = 'How many days sent ap_crosspost rows are kept before the cron worker prunes them. Defaults to 365; 0 keeps them forever. A sent row holds the Mastodon status id, so deleting it ends edit/delete propagation for that post: a later local edit then goes dead with reason no_remote, and a later local delete writes nothing. Pending and failed rows are never pruned.';
+$_lang['setting_activitypub.crosspost_dead_retention_days'] = 'Cross-post dead retention (days)';
+$_lang['setting_activitypub.crosspost_dead_retention_days_desc'] = 'How many days dead ap_crosspost rows are kept before the cron worker prunes them. Defaults to 30; 0 keeps them forever. A dead row records why a post was not mirrored; pruning it only removes that audit. Pending and failed rows are never pruned.';
+$_lang['setting_activitypub.crosspost_prune_batch'] = 'Cross-post prune batch size';
+$_lang['setting_activitypub.crosspost_prune_batch_desc'] = 'The maximum number of sent rows and, separately, dead rows the cron worker deletes per run. Defaults to 500. A small bound keeps the first prune of a large backlog a short delete; the next run continues where this one stopped.';
 
 $_lang['setting_activitypub.lit'] = 'Asset cache marker';
 $_lang['setting_activitypub.lit_desc'] = 'A timestamp written automatically when the package is installed or upgraded. It busts the browser cache for the manager assets (the setting value is appended to their URLs), so it should not normally be edited.';

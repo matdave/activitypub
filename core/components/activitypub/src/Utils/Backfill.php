@@ -380,7 +380,8 @@ class Backfill
             }
             // the delivery budget is per activity, an exhausted budget is
             // logged by the delivery and never aborts the backfill
-            foreach ($this->service->publishActivity($activity, $owner) as $inbox => $result) {
+            // backfill never cross-posts: only posts published after linking do
+            foreach ($this->service->publishActivity($activity, $owner, false) as $inbox => $result) {
                 if (empty($result['ok'])) {
                     $this->addError($summary, 'the delivery to ' . $inbox . ' failed: ' . ($result['error'] ?? 'unknown error'));
                 }

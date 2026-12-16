@@ -28,6 +28,8 @@ All routes are relative to the `activitypub.base_path` mount point (default `/ac
 
 The outbox, per-user inbox, followers/following and `liked` collections are paged `OrderedCollection`s (page size 10); each page is an `OrderedCollectionPage` with `partOf`, `next` and `prev` links. The `liked` collection of an actor lists the ids of the `Like` activities the manager sent to remote posts (see [Manager → Remote](./manager.md#remote)). The outbox includes standalone [statuses](./publishing.md#ad-hoc-statuses) as ordinary `Create` activities next to resource posts.
 
+**Retired usernames.** A renamed actor keeps every old username resolvable ([see below](#renaming-an-actor)). Every route above answers a **`301`** to the same route under the canonical username when the request used a retired alias; the path remainder and the query string are preserved. The personal inbox is the one exception for `POST`: a delivery to an old inbox URI is **processed**, never redirected (a `301` on `POST` would drop the body and the signature).
+
 Query parameters are additionally read back from the request URI, so proxied or rewritten setups that drop the PHP query array (a rewrite without QSA) still page (`?page=`) and resolve (`?resource=`) correctly. The front controller also restores the PHP query array from the request URI before the request is built, because MODX's request hardening (`modX::protect()`) html-encodes the CGI query string — a proxied setup needs no QSA-preserving rewrite for the API to see its parameters correctly.
 
 ## JSON shapes
@@ -57,6 +59,18 @@ Query parameters are additionally read back from the request URI, so proxied or 
 ```
 
 `url` is added when the actor's `profile` field is set; `icon` (an `Image` with its media type) when the `icon` field is set. RSA keys are generated lazily on first use and stored on the actor row.
+
+After a rename the document additionally carries `alsoKnownAs` — one URI per retired username, oldest first:
+
+```json
+{
+  "id": "https://example.com/activitypub/users/alicia",
+  "preferredUsername": "alicia",
+  "alsoKnownAs": ["https://example.com/activitypub/users/alice"]
+}
+```
+
+The `id`, `preferredUsername` and every embedded URI (including `publicKey.id`) always name the **current** username; the retired URIs only appear in `alsoKnownAs`. A rename is never a `Move`, so `movedTo` is never written and the followers collection is unchanged.
 
 ### Post (Note) object
 
@@ -179,18 +193,36 @@ Each resolved inbox also gets one `ap_delivery` row holding the JSON document fr
 - without cron nothing is lost: rows accumulate and drain on the next publish (which drains due backlog after its own rows) or the next worker run. Rows past five attempts are never sent again,
 - the payload is frozen: an edit published later is a new activity row and a new payload; the queue never re-renders an old document.
 
-The worker prints one summary line (`claimed`, `sent`, `failed`, `dead`, `skipped`, `released`, `purged`, `pruned`); a failed POST is recorded in the summary, never fatal. It exits non-zero only when MODX/the service cannot start or the worker itself errors. Run it with `--help` for the flags.
+The worker prints one summary line (`claimed`, `sent`, `failed`, `dead`, `skipped`, `released`, `purged`, `pruned`, then the cross-post counters `crosspost_claimed`, `crosspost_sent`, `crosspost_failed`, `crosspost_dead`, `crosspost_skipped`, `crosspost_released` and `crosspost_pruned`); a failed POST is recorded in the summary, never fatal. It exits non-zero only when MODX/the service cannot start or the worker itself errors. Run it with `--help` for the flags.
+
+### Cross-post queue
+
+When an actor's linked Mastodon account has cross-posting enabled, `Service::publishActivity()` enqueues one `ap_crosspost` row after the ActivityPub delivery step and drains it inside the same request budget. The worker drains the rest after the `ap_delivery` batch, with its own `--crosspost-limit` (default 20):
+
+```sh
+php core/components/activitypub/cli/deliver.php --crosspost-limit=20
+```
+
+- the unique `(actor, service, kind, target)` key is the idempotency guard: a repeated Create inserts nothing, an Update edits the same row and reuses its stored Mastodon id, and a Delete retracts it,
+- retries use the same ladder (1, 5, 15 and 60 minutes; dead after five), with a fifteen-minute lease. A 429 schedules from `Retry-After` without spending an attempt,
+- a 401/403 flags the credential (`meta.invalid`) and marks the row dead with `token_invalid`; later publishes skip enqueueing until the owner re-links,
+- no token is stored in the queue: the credential is decrypted at send time and never logged,
+- `sent` and `dead` cross-post rows are kept as the audit of what was mirrored until their retention window passes (see [Retention](#retention)). Pruning a `sent` row also deletes the stored Mastodon id: a later local edit then goes `dead` with `no_remote`, and a later local delete writes nothing, because the row that named the remote status is gone. The sent window therefore sets how long edit/delete propagation to Mastodon remains possible. A dead row is never retried automatically.
+
+See [Manager → What cross-posting mirrors](./manager.md#what-cross-posting-mirrors) for the content and visibility rules.
 
 ### Retention
 
-Every normal worker run ends by pruning resolved queue rows, so `ap_delivery` does not grow forever (`--prune-only` does just that step; `--purge-only` skips it):
+Every normal worker run ends by pruning resolved queue rows, so neither `ap_delivery` nor `ap_crosspost` grows forever (`--prune-only` does just that step; `--purge-only` skips it):
 
-- only `sent` and `dead` rows are pruned, and only once they are older than **`activitypub.delivery_retention_days`** (default **30** days; `0` keeps them forever),
+- for `ap_delivery`, only `sent` and `dead` rows are pruned, and only once they are older than **`activitypub.delivery_retention_days`** (default **30** days; `0` keeps them forever),
 - `pending` and `sending` rows are never pruned — a stuck `sending` row is reclaimed by the stale-lease sweep, not deleted,
 - at most **`activitypub.delivery_prune_batch`** rows (default **500**) leave per run, so the first prune of a large backlog is a short `DELETE ... LIMIT` rather than one long table lock; the next run continues,
-- the summary line and log report the count as `pruned=N` (logged only when N is greater than zero).
+- for `ap_crosspost`, `sent` rows are pruned after **`activitypub.crosspost_retention_days`** (default **365** days) and `dead` rows after **`activitypub.crosspost_dead_retention_days`** (default **30** days); `0` keeps that category forever,
+- `pending` and `failed` cross-post rows are never pruned, and at most **`activitypub.crosspost_prune_batch`** sent rows and, separately, that many dead rows leave per run,
+- the summary line and log report the counts as `pruned=N` and `crosspost_pruned=N` (each logged only when greater than zero).
 
-`dead` rows are kept until their window passes on purpose: they record why a delivery never succeeded and are what the queue-health banner and manual diagnosis read. To prune immediately once, run `php core/components/activitypub/cli/deliver.php --prune-only`; it skips the drain and the actor purge. It cannot be combined with `--purge-only`.
+Pruning a `sent` cross-post row deletes the Mastodon status id it stored in `remoteid`. A later local edit of that post then has no stored id and goes `dead` with `no_remote` (it never posts a duplicate); a later local delete writes nothing. The sent window is therefore also the window in which edit/delete propagation to Mastodon still works — see [Configuration → Cross-post queue retention](./configuration.md#cross-post-queue-retention). `dead` rows are kept until their window passes on purpose: they record why a post was not mirrored and are what manual diagnosis reads. To prune both queues immediately once, run `php core/components/activitypub/cli/deliver.php --prune-only`; it skips the drain and the actor purge. It cannot be combined with `--purge-only`.
 
 
 ### Deleting an actor (soft delete, then purge)
@@ -217,7 +249,53 @@ php core/components/activitypub/cli/deliver.php --purge-only
 
 Clearing `deletedon` (a manual DB update) before the purge restores the actor — the row was never removed. There is no manager action for that; the grid protects `deletedon` from saves. If cron never runs, a soft-deleted actor is never purged; it stays hidden but its row and key remain.
 
-Retention pruning never changes this: only `sent` and `dead` rows are deleted, and only after the retention window. An actor's Delete retries stay `pending`/`sending` and keep blocking the purge exactly as before.
+Delivery retention pruning never changes this: only `sent` and `dead` rows are deleted, and only after the retention window. An actor's Delete retries stay `pending`/`sending` and keep blocking the purge exactly as before.
+
+A renamed actor's retired usernames are **not** purged with it: `ap_actor_alias` rows survive the actor row on purpose (see [Renaming an actor](#renaming-an-actor)). Its alias URI then answers `404` (there is no actor to redirect to) while the name stays reserved for allocation.
+
+### Renaming an actor
+
+A rename is a federation event on the same identity:
+
+1. the old username is inserted into `ap_actor_alias` and the new one written to `ap_actor.username`,
+2. one **`Update{Person}`** is enqueued for every approved follower inbox (shared inboxes collapsed) and drained within the same 30-second budget the deletion uses; a queue-less install falls back to a direct signed send,
+3. the actor document inside the `Update` is the **new** document: `id` = new owner URI, `preferredUsername` = new name, `keyId` = `{new owner}#main-key`, and `alsoKnownAs` = the retired owner URIs. No `movedTo` is ever sent.
+
+```json
+{
+  "@context": ["https://www.w3.org/ns/activitystreams", {"manuallyApprovesFollowers": "as:manuallyApprovesFollowers"}],
+  "id": "https://example.com/activitypub/users/alicia#updates/actor/<md5 of the new owner>",
+  "type": "Update",
+  "actor": "https://example.com/activitypub/users/alicia",
+  "object": { "…": "the actor document of the new name" },
+  "to": ["https://example.com/activitypub/users/alicia/followers"],
+  "cc": ["https://www.w3.org/ns/activitystreams#Public"]
+}
+```
+
+The activity id is pinned to the new owner (`#updates/actor/{md5}`), so a retried or repeated send keeps the same id.
+
+Returning to an own retired name works the same way: the actor's alias row for that name is deleted first (a live name must not also be an alias) and the name being left is inserted into `ap_actor_alias` in its place.
+
+**Redirects.** Every content route under an old username answers `301` to the canonical URI, preserving the remaining path and query:
+
+| Request at an old alias | Response | Same route at the current name |
+| --- | --- | --- |
+| `/users/old` | `301` → `/users/new` | `200` |
+| `/users/old/outbox`, `/followers`, `/following`, `/liked` | `301` (query preserved) | `200` |
+| `/users/old/posts/{id}`, `/posts/{id}/activity`, `/replies`, `/likes`, `/shares` | `301` | `200` |
+| `/users/old/inbox` (`GET`) | `301` | `200` |
+| `/users/old/inbox` (`POST`) | processed against the actor, no redirect | processed |
+
+The redirects are `Cache-Control: public, max-age=3600`. A POST is deliberately never redirected: the body and the HTTP signature would be lost, and a delivery would silently disappear.
+
+**Inbound resolution.** `TargetResolver` and the local `@mention` resolution read the same directory (current names first, then `ap_actor_alias`), so a `Like`, reply or `Undo` addressed to a pre-rename post URI still lands on the same activity, resource or status, and `@old` mentions link to the canonical actor.
+
+**WebFinger.** A retired handle (`acct:old@host`) resolves. The `subject` keeps the **requested** handle; `aliases` and the `self` link point at the canonical actor URI.
+
+**keyId change, plainly.** Every future activity is signed with `{new owner}#main-key`. Previously delivered activities carry the old keyId in their stored `Signature` header; they are **not** re-verified by us. A peer that re-verifies such a stored signature fetches the old key document: an HTTP client that follows `GET` redirects lands on the canonical document and sees the same public key (the private key never changes), while a client that refuses redirects can no longer verify a pre-rename signature at all. Peers also cache the actor document (TTL 300 s in this extra, up to an hour for the public HTTP cache), so they only learn the new name when they refetch; the `Update{Person}` is what triggers that refetch. A peer that was offline for the send keeps the stale document until its cache expires.
+
+**HTTP cache staleness.** The actor document, outbox, followers, following and post responses keep `Cache-Control: public, max-age=3600`, so a shared cache may serve the old document for up to an hour after a rename. The `301` is the safety net for link followers; the `Update` is the safety net for the documents already in remote stores.
 
 ### Detecting a worker that is not running
 

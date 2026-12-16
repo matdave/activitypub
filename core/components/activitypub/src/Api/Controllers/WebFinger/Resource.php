@@ -5,6 +5,7 @@ namespace MatDave\ActivityPub\Api\Controllers\WebFinger;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Utils\ActorDirectory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -49,21 +50,22 @@ class Resource extends Restful
             throw RestfulException::badRequest(['error' => 'Invalid host']);
         }
 
-        $actorObj = $this->modx->getObject(Actor::class, ['username' => $actor]);
-        if (!$actorObj) {
+        $actorObj = (new ActorDirectory($this->modx))->forUsername((string)$actor);
+        if (!$actorObj instanceof Actor) {
             throw RestfulException::notFound(['error' => 'Actor not found']);
         }
+        $canonicalUri = $apiPath . "/users/" . $actorObj->get('username');
 
         $response = [
             "subject" => "acct:" . $username,
             "aliases" => [
-                $apiPath . "/users/" . $actor,
+                $canonicalUri,
             ],
             "links" => [
                 [
                     "rel" => "self",
                     "type" => "application/activity+json",
-                    "href" => $apiPath . "/users/" . $actorObj->get('username')
+                    "href" => $canonicalUri
                 ],
                 [
                     "rel" => "http://ostatus.org/schema/1.0/subscribe",

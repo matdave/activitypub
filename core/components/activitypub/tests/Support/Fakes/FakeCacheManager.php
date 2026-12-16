@@ -37,4 +37,10 @@ class FakeCacheManager
         $this->permissionFlushes++;
         return true;
     }
+
+    public function delete($key, $options = [])
+    {
+        unset($this->store[$key]);
+        return true;
+    }
 }

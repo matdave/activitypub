@@ -75,6 +75,35 @@ $_lang['activitypub.account.err_prefs'] = 'The notification preferences could no
 $_lang['activitypub.account.err_type'] = 'One of the notification types is not supported.';
 $_lang['activitypub.account.err_save'] = 'The notification preferences could not be saved.';
 
+// the Linked account tab: the pasted Mastodon token, its encrypted storage and
+// the (not yet implemented) cross-post toggle
+$_lang['activitypub.credential.tab'] = 'Linked account';
+$_lang['activitypub.credential.help'] = 'Link a Mastodon account to this actor. On the Mastodon instance open Preferences → Development → New application, create an application with the read:accounts and write:statuses scopes, then paste its access token here. The token is verified before it is stored, encrypted at rest, and never shown again.';
+$_lang['activitypub.credential.instance'] = 'Instance';
+$_lang['activitypub.credential.instance_desc'] = 'The public HTTPS host of the instance, for example mastodon.social. A path or a port is not accepted.';
+$_lang['activitypub.credential.token'] = 'Access token';
+$_lang['activitypub.credential.token_desc'] = 'Paste the access token of your application.';
+$_lang['activitypub.credential.link'] = 'Link account';
+$_lang['activitypub.credential.unlink'] = 'Unlink account';
+$_lang['activitypub.credential.unlink_confirm_title'] = 'Unlink account';
+$_lang['activitypub.credential.unlink_confirm'] = 'Unlink this Mastodon account? The stored token is deleted; published posts are no longer mirrored and the already-cross-posted statuses stay on the instance.';
+$_lang['activitypub.credential.enabled'] = 'Cross-post new posts to this account';
+$_lang['activitypub.credential.enabled_desc'] = 'Published articles and ad-hoc posts are mirrored to the linked account as they are published. New posts only: nothing already published is backfilled.';
+$_lang['activitypub.credential.crosspost_help'] = 'Cross-posting mirrors each published article (title, permalink and hashtags) and each ad-hoc post (its text) to the linked account. Edits and deletes are mirrored too, and an audience of followers becomes a followers-only status. Only new posts are mirrored: there is no backfill of older content. The stored Mastodon id is pruned after a year by default, so edits and deletes of older posts can no longer reach Mastodon.';
+$_lang['activitypub.credential.invalid'] = 'The instance rejected the stored token, so cross-posting stopped. Re-link the account with a fresh token to resume.';
+$_lang['activitypub.credential.verified'] = 'Verified';
+$_lang['activitypub.credential.err_no_actor'] = 'You do not have an ActivityPub actor to link an account to.';
+$_lang['activitypub.credential.err_token'] = 'Paste an instance and an access token.';
+$_lang['activitypub.credential.err_instance'] = 'That instance address is not a public HTTPS hostname.';
+$_lang['activitypub.credential.err_unauthorized'] = 'The instance rejected the token. Check that it is an access token with read:accounts access.';
+$_lang['activitypub.credential.err_rate_limited'] = 'The instance is rate limiting requests. Try again in [[+retry_after]] seconds.';
+$_lang['activitypub.credential.err_unreachable'] = 'The instance could not be reached.';
+$_lang['activitypub.credential.err_server'] = 'The instance returned a server error. Try again later.';
+$_lang['activitypub.credential.err_response'] = 'The instance returned an unexpected response.';
+$_lang['activitypub.credential.err_key'] = 'The credential encryption key is missing. Ask an administrator to run the package upgrade.';
+$_lang['activitypub.credential.err_save'] = 'The linked account could not be saved.';
+$_lang['activitypub.credential.err_not_linked'] = 'No Mastodon account is linked to this actor.';
+
 // the Posts section of the self-service page: the plain-text composer and the
 // caller's own statuses. A status has no page on the site; its canonical
 // object URI is {actor}/posts/{activity id}
@@ -129,6 +158,19 @@ $_lang['activitypub.activity.page_title'] = 'Activity';
 $_lang['activitypub.actor.create'] = 'Create Actor';
 $_lang['activitypub.actor.update'] = 'Edit Actor';
 $_lang['activitypub.actor.remove'] = 'Remove Actor';
+$_lang['activitypub.actor.rename'] = 'Rename Actor';
+$_lang['activitypub.actor.rename_username'] = 'New username';
+$_lang['activitypub.actor.rename_confirm'] = 'Rename the actor [[+name]]? Its followers keep following it, old links keep working (they redirect to the new address), the old name is permanently reserved, and a signed Update is sent to its followers. Public keys and cached documents are refetched under the new address; up to one hour of HTTP caching may still show the old name.';
+$_lang['activitypub.actor_rename_msg'] = 'The actor was renamed from [[+old]] to [[+username]]; a signed Update was sent to its followers.';
+$_lang['activitypub.actor_rename_err_ns'] = 'Please enter a new username.';
+$_lang['activitypub.actor_rename_err_nfs'] = 'The actor was not found, or you may not rename it.';
+$_lang['activitypub.actor_rename_err_service'] = 'The ActivityPub service is unavailable.';
+$_lang['activitypub.actor_rename_err_invalid_username'] = 'The username may only contain lowercase letters, digits and hyphens, and is at most [[+max]] characters long.';
+$_lang['activitypub.actor_rename_err_unchanged'] = 'That is already the username of the actor; nothing was renamed.';
+$_lang['activitypub.actor_rename_err_taken'] = 'That username is taken, or it was used by an actor before and is permanently reserved.';
+$_lang['activitypub.actor_rename_err_not_ready'] = 'The usernames table is not installed yet; run the package upgrade before renaming.';
+$_lang['activitypub.actor_rename_err_deleted'] = 'The actor is pending deletion; restore it before renaming.';
+$_lang['activitypub.actor_rename_err_save_failed'] = 'The rename could not be saved; the actor keeps its current username.';
 $_lang['activitypub.actor_exists'] = 'An actor for this user already exists.';
 $_lang['activitypub.actor_err_ns'] = 'No actor specified.';
 $_lang['activitypub.actor_err_nfs'] = 'The actor was not found.';

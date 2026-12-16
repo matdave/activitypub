@@ -180,11 +180,20 @@ Ext.extend(activitypub.grid.Actor, MODx.grid.Grid, {
     },
 
     getMenu: function () {
-        return [
+        var menu = [
             {
                 text: _('activitypub.actor.update'),
                 handler: this.editActor
-            },
+            }
+        ];
+        // a pending-deletion actor publishes nothing, so it cannot be renamed
+        if (!this.menu.record.deletedon) {
+            menu.push({
+                text: _('activitypub.actor.rename'),
+                handler: this.renameActor
+            });
+        }
+        menu.push(
             {
                 text: _('activitypub.actor.remove'),
                 handler: this.removeActor
@@ -193,7 +202,8 @@ Ext.extend(activitypub.grid.Actor, MODx.grid.Grid, {
                 text: _('selected_remove'),
                 handler: this.removeActors
             }
-        ];
+        );
+        return menu;
     },
 
     createActor: function () {
@@ -229,6 +239,12 @@ Ext.extend(activitypub.grid.Actor, MODx.grid.Grid, {
         });
         win.show();
         return true;
+    },
+
+    renameActor: function () {
+        return activitypub.renameActor(this.menu.record, this, function () {
+            this.refresh();
+        });
     },
 
     removeActor: function () {

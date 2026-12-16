@@ -29,6 +29,23 @@
         <aggregate alias="User" class="MODX\Revolution\modUser" local="user" foreign="id" cardinality="one" owner="foreign" />
         <composite alias="Activities" class="MatDave\ActivityPub\Model\Activity" local="id" foreign="actor" cardinality="many" owner="local" />
         <composite alias="Followers" class="MatDave\ActivityPub\Model\Follower" local="id" foreign="actor" cardinality="many" owner="local" />
+        <composite alias="Aliases" class="MatDave\ActivityPub\Model\ActorAlias" local="id" foreign="actor" cardinality="many" owner="local" />
+        <composite alias="Credentials" class="MatDave\ActivityPub\Model\Credential" local="id" foreign="actor" cardinality="many" owner="local" />
+        <composite alias="Crossposts" class="MatDave\ActivityPub\Model\Crosspost" local="id" foreign="actor" cardinality="many" owner="local" />
+    </object>
+    <object class="ActorAlias" table="ap_actor_alias">
+        <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="username" dbtype="varchar" precision="100" phptype="string" null="false" default="" index="unique" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="true" />
+        </index>
+        <index alias="username" name="username" primary="false" unique="true" type="BTREE">
+            <column key="username" length="" collation="A" null="false" />
+        </index>
+
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
     </object>
     <object class="Status" table="ap_status">
         <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
@@ -197,6 +214,56 @@
         </index>
 
         <aggregate alias="Activity" class="MatDave\ActivityPub\Model\Activity" local="activity" foreign="id" cardinality="one" owner="foreign" />
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="Credential" table="ap_credential">
+        <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="service" dbtype="varchar" precision="32" phptype="string" null="false" default="" />
+        <field key="secret" dbtype="text" phptype="string" null="false" default="" />
+        <field key="meta" dbtype="text" phptype="string" null="false" default="" />
+        <field key="verifiedon" dbtype="int" precision="20" phptype="timestamp" null="true" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+        </index>
+        <index alias="actor_service" name="actor_service" primary="false" unique="true" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+            <column key="service" length="" collation="A" null="false" />
+        </index>
+
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="Crosspost" table="ap_crosspost">
+        <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="service" dbtype="varchar" precision="32" phptype="string" null="false" default="" />
+        <field key="kind" dbtype="varchar" precision="16" phptype="string" null="false" default="" />
+        <field key="target" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="action" dbtype="varchar" precision="16" phptype="string" null="false" default="create" />
+        <field key="remoteid" dbtype="text" phptype="string" null="true" />
+        <field key="remoteurl" dbtype="text" phptype="string" null="true" />
+        <field key="state" dbtype="varchar" precision="16" phptype="string" null="false" default="pending" />
+        <field key="attempts" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="nextattempt" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+        <field key="lockeduntil" dbtype="int" precision="20" phptype="timestamp" null="true" />
+        <field key="laststatus" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
+        <field key="lasterror" dbtype="text" phptype="string" null="true" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+        </index>
+        <index alias="state_nextattempt" name="state_nextattempt" primary="false" unique="false" type="BTREE">
+            <column key="state" length="" collation="A" null="false" />
+            <column key="nextattempt" length="" collation="A" null="false" />
+        </index>
+        <index alias="actor_service_kind_target" name="actor_service_kind_target" primary="false" unique="true" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+            <column key="service" length="" collation="A" null="false" />
+            <column key="kind" length="" collation="A" null="false" />
+            <column key="target" length="" collation="A" null="false" />
+        </index>
+
         <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
     </object>
 </model>

@@ -194,6 +194,12 @@ class ConditionQuery extends xPDOQuery
     private static function match($row, string $field, string $op, $value, array $joined = []): bool
     {
         $actual = self::valueOf($row, $field, $joined);
+        if (!str_contains($field, '.') && FakeModx::columnIsCaseInsensitive($row, $field)) {
+            // the *_ci column folds both sides before any comparison (MySQL)
+            $fold = static fn ($v) => is_string($v) ? strtolower($v) : $v;
+            $actual = $fold($actual);
+            $value = is_array($value) ? array_map($fold, $value) : $fold($value);
+        }
         return match ($op) {
             'IN' => is_array($value) && in_array($actual, $value, true),
             'NOT IN' => is_array($value) && !in_array($actual, $value, true),

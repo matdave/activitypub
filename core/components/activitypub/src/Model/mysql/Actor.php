@@ -187,6 +187,30 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
                 'cardinality' => 'many',
                 'owner' => 'local',
             ),
+            'Aliases' => 
+            array (
+                'class' => 'MatDave\\ActivityPub\\Model\\ActorAlias',
+                'local' => 'id',
+                'foreign' => 'actor',
+                'cardinality' => 'many',
+                'owner' => 'local',
+            ),
+            'Credentials' => 
+            array (
+                'class' => 'MatDave\\ActivityPub\\Model\\Credential',
+                'local' => 'id',
+                'foreign' => 'actor',
+                'cardinality' => 'many',
+                'owner' => 'local',
+            ),
+            'Crossposts' => 
+            array (
+                'class' => 'MatDave\\ActivityPub\\Model\\Crosspost',
+                'local' => 'id',
+                'foreign' => 'actor',
+                'cardinality' => 'many',
+                'owner' => 'local',
+            ),
         ),
         'aggregates' => 
         array (

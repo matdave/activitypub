@@ -26,6 +26,7 @@ class TargetResolver
     private modX $modx;
     private ?string $basePathManage;
     private ?ActivityBuilder $builder = null;
+    private ?ActorDirectory $directory = null;
 
     /**
      * $basePathManage overrides the activitypub.base_path setting; it is only
@@ -103,7 +104,7 @@ class TargetResolver
         if (!preg_match($pattern, $path, $matches)) {
             return null;
         }
-        $actor = $this->modx->getObject(Actor::class, ['username' => $matches[1]]);
+        $actor = $this->getDirectory()->forUsername($matches[1]);
         if (!$actor) {
             return null;
         }
@@ -277,5 +278,10 @@ class TargetResolver
     private function getBuilder(): ActivityBuilder
     {
         return $this->builder ??= new ActivityBuilder($this->modx);
+    }
+
+    private function getDirectory(): ActorDirectory
+    {
+        return $this->directory ??= new ActorDirectory($this->modx);
     }
 }

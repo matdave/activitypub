@@ -58,6 +58,7 @@ class Mentions
     private modX $modx;
     private ?Client $client;
     private string $basePathManage;
+    private ?ActorDirectory $directory = null;
 
     public function __construct(modX $modx, ?Client $client = null, string $basePathManage = self::DEFAULT_BASE_PATH_MANAGE)
     {
@@ -260,20 +261,13 @@ class Mentions
     }
 
     /**
-     * The actor URI of a local handle, no network. The exact lookup is
-     * case-insensitive on MySQL; the scan keeps that promise on strict stores.
+     * The actor URI of a local handle, no network. The lookup resolves the
+     * current name and every retired one (case-insensitively), and the link
+     * always names the actor's canonical URI.
      */
     private function localActorUri(string $username): ?string
     {
-        $actor = $this->modx->getObject(Actor::class, ['username' => $username]);
-        if (!$actor instanceof Actor) {
-            foreach ($this->modx->getIterator(Actor::class) as $candidate) {
-                if (strcasecmp((string)$candidate->get('username'), $username) === 0) {
-                    $actor = $candidate;
-                    break;
-                }
-            }
-        }
+        $actor = $this->getDirectory()->forUsername($username);
         if (!$actor instanceof Actor) {
             $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub: mention @' . $username . ' does not name a local actor, left as plain text.');
             return null;
@@ -321,6 +315,11 @@ class Mentions
     private function getClient(): Client
     {
         return $this->client ??= new Client(['timeout' => self::DEFAULT_TIMEOUT]);
+    }
+
+    private function getDirectory(): ActorDirectory
+    {
+        return $this->directory ??= new ActorDirectory($this->modx);
     }
 
     private function cacheGet(string $cacheKey): mixed

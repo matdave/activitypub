@@ -4,28 +4,37 @@ namespace MatDave\ActivityPub;
 
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Model\ActorAlias;
+use MatDave\ActivityPub\Model\Credential;
 use MatDave\ActivityPub\Model\Delivery as DeliveryRow;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Outbound;
 use MatDave\ActivityPub\Model\ResourceData;
 use MatDave\ActivityPub\Model\Status;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\ActorDirectory;
+use MatDave\ActivityPub\Utils\ActorDocument;
 use MatDave\ActivityPub\Utils\Audience;
 use MatDave\ActivityPub\Utils\Blocklist;
+use MatDave\ActivityPub\Utils\CrosspostContent;
+use MatDave\ActivityPub\Utils\CrosspostQueue;
 use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\DeliveryQueue;
+use MatDave\ActivityPub\Utils\MastodonClient;
 use MatDave\ActivityPub\Utils\Permissions;
 use MatDave\ActivityPub\Utils\RemoteObject;
+use MatDave\ActivityPub\Utils\SecretBox;
 use MatDave\ActivityPub\Utils\StatusContent;
 use MatDave\MODXPackage\Service as BaseService;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modUser;
 use MODX\Revolution\modX;
 use Throwable;
+use xPDO\xPDO;
 
 class Service extends BaseService
 {
-    public const VERSION = '0.13.0';
+    public const VERSION = '0.16.1';
 
     /** Fallback for the activitypub.base_path setting when it is unset or unusable */
     public const DEFAULT_BASE_PATH = '/activitypub';
@@ -54,6 +63,18 @@ class Service extends BaseService
     /** Seconds the one-off manager delete action spends draining its Deletes */
     public const ACTOR_DELETE_BUDGET = 30.0;
 
+    /** The most cross-post rows one publish or worker run drains */
+    public const CROSSPOST_BATCH = 20;
+
+    /** The cross-post drain share of a publish (the AP delivery has its own) */
+    public const CROSSPOST_BUDGET = 3.0;
+
+    /** The longest username a rename accepts (room for the varchar(100) column) */
+    public const USERNAME_MAX_LENGTH = 90;
+
+    /** The only characters a username may carry: the owner-URI and route shapes */
+    public const USERNAME_PATTERN = '/^[a-z0-9-]+$/';
+
     /** The reserved domains that never host a real site (RFC 2606, RFC 6761) */
     private const RESERVED_HOSTS = '/(^|\.)(example\.(com|org|net))$/';
 
@@ -67,6 +88,16 @@ class Service extends BaseService
     private ?RemoteObject $remoteObject = null;
 
     private ?DeliveryQueue $queue = null;
+
+    private ?CrosspostQueue $crossposts = null;
+
+    private ?MastodonClient $mastodonClient = null;
+
+    private ?SecretBox $secretBox = null;
+
+    private ?ActorDirectory $directory = null;
+
+    private ?ActorDocument $actorDocument = null;
 
     /** tableExists() results, memoized per service instance (one request) */
     private array $tableProbes = [];
@@ -109,6 +140,27 @@ class Service extends BaseService
     public function setDeliveryQueue(?DeliveryQueue $queue): void
     {
         $this->queue = $queue;
+    }
+
+    /**
+     * Test seam: inject the cross-post queue (or null to reset the lazily
+     * created one) so the publish and worker paths run without a database.
+     */
+    public function setCrosspostQueue(?CrosspostQueue $queue): void
+    {
+        $this->crossposts = $queue;
+    }
+
+    /** Test seam: inject the Mastodon client (or null to reset it). */
+    public function setMastodonClient(?MastodonClient $client): void
+    {
+        $this->mastodonClient = $client;
+    }
+
+    /** Test seam: inject the credential cipher (or null to reset it). */
+    public function setSecretBox(?SecretBox $box): void
+    {
+        $this->secretBox = $box;
     }
 
     /**
@@ -257,6 +309,50 @@ class Service extends BaseService
     }
 
     /**
+     * Is the ap_actor_alias table installed? Renamed usernames live there;
+     * before the 0.14.0 upgrade no alias can exist, so the resolver reads the
+     * current names only and renameActor() refuses instead of half-renaming.
+     */
+    public function actorAliasReady(): bool
+    {
+        return $this->getDirectory()->aliasesReady();
+    }
+
+    /**
+     * The actor a username names — its current username first, then a retired
+     * one (ap_actor_alias). Case-insensitive in both directions, matching
+     * MySQL's collation; the caller compares the actor's canonical username
+     * with the requested name to decide whether a redirect is due.
+     */
+    public function actorForUsername(string $username): ?Actor
+    {
+        return $this->getDirectory()->forUsername($username);
+    }
+
+    /**
+     * The retired usernames of an actor, oldest first.
+     *
+     * @return string[]
+     */
+    public function retiredUsernames(Actor $actor): array
+    {
+        return $this->getDirectory()->aliasesFor($actor);
+    }
+
+    /**
+     * Is a username claimed by a current actor or a retired one? The
+     * anti-impersonation rule behind allocation and rename.
+     *
+     * $exceptActorId exempts the retired names of one actor. Only the rename
+     * passes it (reclaiming an own former name); new-actor allocation calls
+     * this with no exemption, so every alias stays reserved.
+     */
+    public function usernameTaken(string $username, ?int $exceptActorId = null): bool
+    {
+        return $this->getDirectory()->isTaken($username, $exceptActorId);
+    }
+
+    /**
      * The ownership invariant of an ap_activity row: exactly one of the
      * resource id (>0) or the status id (>0) is set. Dateless rows (both 0)
      * cannot render an object; setting both would make the target and the
@@ -372,6 +468,21 @@ class Service extends BaseService
     private function getQueue(): DeliveryQueue
     {
         return $this->queue ??= new DeliveryQueue($this->modx);
+    }
+
+    private function getCrosspostQueue(): CrosspostQueue
+    {
+        return $this->crossposts ??= new CrosspostQueue($this->modx);
+    }
+
+    private function getMastodonClient(): MastodonClient
+    {
+        return $this->mastodonClient ??= new MastodonClient($this->modx);
+    }
+
+    private function getSecretBox(): SecretBox
+    {
+        return $this->secretBox ??= new SecretBox($this->modx);
     }
 
     private function getRemoteObject(): RemoteObject
@@ -572,8 +683,54 @@ class Service extends BaseService
      */
     public function federateActorDeletion(Actor $actor): array
     {
+        return $this->federateToApprovedFollowers($actor, $this->actorDeletionActivity($actor), 'the actor deletion');
+    }
+
+    /**
+     * The one Update{Person} document of a rename: actor and object are the
+     * NEW owner URI and the new actor document (with alsoKnownAs carrying the
+     * retired URIs). No movedTo — the identity, the followers and the key
+     * stay; only the name changed. The id is pinned to the new owner so a
+     * retried send keeps the same id.
+     */
+    public function actorUpdateActivity(Actor $actor): array
+    {
+        $owner = $this->ownerUri($actor);
+        return [
+            '@context' => ActivityBuilder::CONTEXT,
+            'id' => $owner . '#updates/actor/' . md5($owner),
+            'type' => 'Update',
+            'actor' => $owner,
+            'object' => $this->getActorDocument()->build($actor),
+            'to' => [$owner . '/followers'],
+            'cc' => [ActivityBuilder::PUBLIC_AUDIENCE],
+        ];
+    }
+
+    /**
+     * Federate the Update{Person} of a rename to the approved followers: the
+     * same queue-then-drain path as the deletion (and the same direct-send
+     * fallback), because a peer must learn the new document and keyId.
+     *
+     * @return array{ok: bool, queued: int, sent: int, failed: int, error: string|null}
+     */
+    public function federateActorUpdate(Actor $actor): array
+    {
+        return $this->federateToApprovedFollowers($actor, $this->actorUpdateActivity($actor), 'the actor update');
+    }
+
+    /**
+     * The shared fanout of the actor-level activities: build the approved
+     * follower inbox targets, enqueue the document and drain the fresh rows
+     * inside ACTOR_DELETE_BUDGET. The queue is the only outbound path; a
+     * pre-install site (or a queue write failure) falls back to the direct
+     * send so the activity still reaches the followers.
+     *
+     * @return array{ok: bool, queued: int, sent: int, failed: int, error: string|null}
+     */
+    private function federateToApprovedFollowers(Actor $actor, array $doc, string $reason): array
+    {
         $summary = ['ok' => true, 'queued' => 0, 'sent' => 0, 'failed' => 0, 'error' => null];
-        $doc = $this->actorDeletionActivity($actor);
         $targets = $this->followerInboxTargets($actor);
         if ($targets === []) {
             return $summary;
@@ -583,13 +740,13 @@ class Service extends BaseService
         try {
             $queue = $this->getQueue();
         } catch (Throwable $e) {
-            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the delivery queue is unavailable for the actor deletion: ' . $e->getMessage());
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: the delivery queue is unavailable for {$reason}: " . $e->getMessage());
         }
         if ($queue !== null && $queue->isInstalled()) {
             try {
                 $rows = $queue->enqueueWithIds((int)$actor->get('id'), $doc, $targets);
             } catch (Throwable $e) {
-                $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to enqueue the actor deletion: ' . $e->getMessage());
+                $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: unable to enqueue {$reason}: " . $e->getMessage());
                 $rows = null;
             }
             if (is_array($rows)) {
@@ -636,11 +793,188 @@ class Service extends BaseService
     }
 
     /**
+     * Rename an actor's username without changing its identity: same actor
+     * row, same key, same followers. The old username is retired into
+     * ap_actor_alias (it stays resolvable and no other actor can ever take
+     * it), the actor row keeps the new one, and one Update{Person} goes to
+     * the approved followers so peers refetch the document and the new keyId.
+     *
+     * An actor may reclaim a name it retired itself: when $new is an own
+     * alias row, that row is deleted first. An alias equal to the live
+     * username is redundant and would violate the "a retired name never
+     * shadows a live one" rule, while the previous name takes its place in
+     * the alias table. The exemption covers own aliases only — a live name
+     * of another actor stays taken.
+     *
+     * States, in order — the alias is written BEFORE the actor row, so a
+     * failed actor save can never lose the old name; when the actor save
+     * fails the fresh alias row is removed again, the reclaimed alias is
+     * recreated and the in-memory row is restored, leaving exactly the
+     * pre-call state:
+     *
+     *   invalid_username -> unchanged -> taken
+     *     -> [delete reclaimed alias] -> [alias insert] -> [actor save]
+     *
+     * A soft-deleted actor is refused before anything is written (a
+     * pending-deletion actor publishes nothing new).
+     * A failed release returns save_failed with nothing written; a failed
+     * alias insert returns save_failed with the reclaimed alias restored; a
+     * failed actor save returns save_failed with the fresh alias removed.
+     * A delivery failure is reported in the summary (the rename itself is
+     * kept): the queued rows are retried by cli/deliver.php.
+     *
+     * @return array{ok: bool, error: string|null, alias: string|null, username: string|null, owner: string|null, queued: int, sent: int, failed: int}
+     */
+    public function renameActor(Actor $actor, string $username): array
+    {
+        $summary = [
+            'ok' => false,
+            'error' => null,
+            'alias' => null,
+            'username' => null,
+            'owner' => null,
+            'queued' => 0,
+            'sent' => 0,
+            'failed' => 0,
+        ];
+        $new = trim($username);
+        if ($new === '' || strlen($new) > self::USERNAME_MAX_LENGTH || !preg_match(self::USERNAME_PATTERN, $new)) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the rename of actor " . $actor->get('id') . " to '" . $username . "': only [a-z0-9-] up to " . self::USERNAME_MAX_LENGTH . ' characters are allowed.');
+            $summary['error'] = 'invalid_username';
+            return $summary;
+        }
+        if ($actor->isDeleted()) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: actor ' . $actor->get('id') . ' is soft-deleted, the rename is refused.');
+            $summary['error'] = 'deleted';
+            return $summary;
+        }
+        $actorId = (int)$actor->get('id');
+        $old = (string)$actor->get('username');
+        if (strcasecmp($old, $new) === 0) {
+            $this->modx->log(modX::LOG_LEVEL_INFO, "ActivityPub: actor " . $actor->get('id') . " already uses the username '{$old}', nothing renamed.");
+            $summary['error'] = 'unchanged';
+            return $summary;
+        }
+        if (!$this->actorAliasReady()) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the ap_actor_alias table does not exist yet, the rename is refused (run the package upgrade first).');
+            $summary['error'] = 'not_ready';
+            return $summary;
+        }
+        if ($this->usernameTaken($new, $actorId)) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the rename of actor " . $actor->get('id') . " to '{$new}': the name is claimed by an actor or a retired username.");
+            $summary['error'] = 'taken';
+            return $summary;
+        }
+        if ($old === '') {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: actor " . $actor->get('id') . ' carries no username to retire, the rename is refused.');
+            $summary['error'] = 'unchanged';
+            return $summary;
+        }
+
+        $reclaimed = $this->getDirectory()->aliasOwnedBy($new, $actorId);
+        if ($reclaimed instanceof ActorAlias && !$reclaimed->remove()) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to release the retired username '{$new}' of actor {$actorId} for the reclaim, the rename is aborted.");
+            $summary['error'] = 'save_failed';
+            return $summary;
+        }
+
+        $alias = $this->modx->newObject(ActorAlias::class);
+        $alias->set('actor', $actorId);
+        $alias->set('username', $old);
+        $alias->set('createdon', time());
+        if (!$alias->save()) {
+            if ($reclaimed instanceof ActorAlias) {
+                $this->restoreAlias($actorId, $new);
+            }
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to retire the username '{$old}' of actor " . $actor->get('id') . ', the rename is aborted.');
+            $summary['error'] = 'save_failed';
+            return $summary;
+        }
+
+        $actor->set('username', $new);
+        if (!$actor->save()) {
+            $alias->remove();
+            if ($reclaimed instanceof ActorAlias) {
+                $this->restoreAlias($actorId, $new);
+            }
+            $actor->set('username', $old);
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to save the new username '{$new}' of actor " . $actor->get('id') . ', the retired alias was rolled back.');
+            $summary['error'] = 'save_failed';
+            return $summary;
+        }
+
+        $this->forgetActorCache($old, $new);
+        $federation = $this->federateActorUpdate($actor);
+        if (!empty($federation['failed'])) {
+            $this->modx->log(
+                modX::LOG_LEVEL_WARN,
+                'ActivityPub: ' . (int)$federation['failed'] . ' Update(s) of the renamed actor ' . $actor->get('id')
+                . ' failed; the queued rows are retried by cli/deliver.php.'
+            );
+        }
+
+        return [
+            'ok' => true,
+            'error' => null,
+            'alias' => $old,
+            'username' => $new,
+            'owner' => $this->ownerUri($actor),
+            'queued' => (int)$federation['queued'],
+            'sent' => (int)$federation['sent'],
+            'failed' => (int)$federation['failed'],
+        ];
+    }
+
+    /**
+     * Recreate a retired-username row after a failed reclaim, so the actor
+     * keeps owning its former name. Best effort: the caller reports
+     * save_failed either way, and a failure here only loses the reservation.
+     */
+    private function restoreAlias(int $actorId, string $username): void
+    {
+        $alias = $this->modx->newObject(ActorAlias::class);
+        $alias->set('actor', $actorId);
+        $alias->set('username', $username);
+        $alias->set('createdon', time());
+        if (!$alias->save()) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to restore the retired username '{$username}' of actor {$actorId}; the former name stays unreserved.");
+        }
+    }
+
+    /**
+     * Drop the cached actor documents of the retired and the new owner URI.
+     * The cache holds remote documents under actors/{md5(uri)}; a local
+     * document can land there when the site fetches itself (a signed fetch
+     * of the own actor), and a stale copy would advertise the old keyId.
+     */
+    private function forgetActorCache(string ...$usernames): void
+    {
+        if ($this->modx->cacheManager === null) {
+            return;
+        }
+        foreach ($usernames as $username) {
+            try {
+                $this->modx->cacheManager->delete(
+                    'actors/' . md5(self::ownerUriFor($this->modx, $username)),
+                    [xPDO::OPT_CACHE_KEY => 'activitypub']
+                );
+            } catch (Throwable) {
+                // a broken cache must never fail the rename
+            }
+        }
+    }
+
+    /**
      * Purge the soft-deleted actors whose Delete has no open queue row left.
      * A pending or sending row means the Delete may still go out, so the row
      * and its key stay; sent and dead rows do not block (a dead row can never
      * succeed and the Delete was attempted). Followers and outbox rows
      * cascade, the same cleanup the old hard delete performed.
+     *
+     * ap_actor_alias rows are deliberately NOT removed: a retired username
+     * stays reserved after its actor is gone, so no new actor can take it
+     * (anti-impersonation). Its alias URI then resolves to nothing (the owning
+     * actor is gone) while usernameTaken() keeps answering true.
      *
      * @return int the number of purged actors
      */
@@ -1606,16 +1940,360 @@ class Service extends BaseService
      * status lifecycle.
      * A delivery failure is logged, it never breaks the caller.
      *
+     * $crosspost is false for the backfill engine: historical posts are never
+     * mirrored to a linked Mastodon account (no backfill).
+     *
      * @return array [inboxUrl => ['ok' => bool, 'status' => int|null, 'error' => string|null]]
      */
-    public function publishActivity(Activity $activity, Actor $actor): array
+    public function publishActivity(Activity $activity, Actor $actor, bool $crosspost = true): array
     {
         try {
-            return $this->deliverActivity($activity, $actor);
+            $result = $this->deliverActivity($activity, $actor);
         } catch (Throwable $e) {
             $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to deliver the ' . $activity->get('action') . ' activity for resource ' . $activity->get('resource') . ': ' . $e->getMessage());
-            return [];
+            $result = [];
         }
+
+        if ($crosspost) {
+            try {
+                $this->crosspostActivity($activity, $actor);
+            } catch (Throwable $e) {
+                $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to queue the cross-post of the ' . $activity->get('action') . ' activity: ' . $e->getMessage());
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Mirror a published activity to the actor's linked account when the
+     * owner opted in. A missing credential, an unlinked table, enabled=false
+     * or an already-invalid token performs no work and writes no row.
+     */
+    private function crosspostActivity(Activity $activity, Actor $actor): void
+    {
+        if (!$this->crosspostQueueEnabled()) {
+            return;
+        }
+        if ($this->crosspostCredential($actor) === null) {
+            return;
+        }
+        $target = $this->crosspostTarget($activity);
+        if ($target === null) {
+            return;
+        }
+        $this->getCrosspostQueue()->enqueue($actor, $target['kind'], $target['target'], (string)$activity->get('action'));
+        $this->processCrossposts(self::CROSSPOST_BATCH, self::CROSSPOST_BUDGET);
+    }
+
+    /**
+     * The link is used only when its row exists, enabled is on and the token
+     * has not been invalidated. Decryption happens at send time, not here.
+     */
+    private function crosspostCredential(Actor $actor, bool $respectGates = true): ?Credential
+    {
+        try {
+            $credential = $this->modx->getObject(Credential::class, [
+                'actor' => (int)$actor->get('id'),
+                'service' => CrosspostQueue::SERVICE_MASTODON,
+            ]);
+        } catch (Throwable) {
+            return null;
+        }
+        if (!$credential instanceof Credential) {
+            return null;
+        }
+        $meta = $credential->get('meta');
+        if (is_string($meta)) {
+            $meta = json_decode($meta, true);
+        }
+        if (!is_array($meta)) {
+            return null;
+        }
+        if (!$respectGates) {
+            return $credential;
+        }
+        if (empty($meta['enabled']) || !empty($meta['invalid'])) {
+            return null;
+        }
+
+        return $credential;
+    }
+
+    /**
+     * The row the activity mirrors: a status id or a resource id, never both.
+     *
+     * @return array{kind: string, target: int}|null
+     */
+    private function crosspostTarget(Activity $activity): ?array
+    {
+        $status = (int)($activity->get('status') ?? 0);
+        if ($status > 0) {
+            return ['kind' => CrosspostQueue::KIND_STATUS, 'target' => $status];
+        }
+        $resource = (int)($activity->get('resource') ?? 0);
+        if ($resource > 0) {
+            return ['kind' => CrosspostQueue::KIND_RESOURCE, 'target' => $resource];
+        }
+
+        return null;
+    }
+
+    /** The queue table may be missing in the window before the upgrade runs. */
+    private function crosspostQueueEnabled(): bool
+    {
+        try {
+            return $this->getCrosspostQueue()->isInstalled();
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Drain the cross-post queue. The worker calls this with no budget; a
+     * publish calls it with a short one, and whatever it does not reach is
+     * left to the cron worker.
+     *
+     * @return array{installed: bool, released: int, claimed: int, sent: int, failed: int, dead: int, skipped: int}
+     */
+    public function processCrossposts(int $limit = self::CROSSPOST_BATCH, ?float $budget = null): array
+    {
+        $summary = ['installed' => false, 'released' => 0, 'claimed' => 0, 'sent' => 0, 'failed' => 0, 'dead' => 0, 'skipped' => 0];
+        $queue = $this->getCrosspostQueue();
+        if (!$queue->isInstalled()) {
+            return $summary;
+        }
+        $summary['installed'] = true;
+        $summary['released'] = $queue->releaseStale(CrosspostQueue::LEASE_TIMEOUT);
+        $deadline = $budget === null ? null : microtime(true) + $budget;
+        $outcomes = $queue->drain($limit, $deadline, fn(array $row): array => $this->sendCrosspost($row));
+        $summary['claimed'] = count($outcomes);
+        foreach ($outcomes as $outcome) {
+            match ($outcome['state'] ?? '') {
+                'sent' => $summary['sent']++,
+                'dead' => $summary['dead']++,
+                'skipped' => $summary['skipped']++,
+                default => $summary['failed']++,
+            };
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Send one claimed row. Returns the classified sender result the queue
+     * settles: ok with the remote id/url, dead with a reason, retry_after for
+     * a 429, or a plain failure for the backoff ladder.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private function sendCrosspost(array $row): array
+    {
+        $actor = $this->modx->getObject(Actor::class, (int)($row['actor'] ?? 0));
+        if (!$actor instanceof Actor) {
+            return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_CREDENTIAL_MISSING];
+        }
+        $credential = $this->crosspostCredential($actor, false);
+        if ($credential === null) {
+            return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_CREDENTIAL_MISSING];
+        }
+        $meta = $credential->get('meta');
+        if (is_string($meta)) {
+            $meta = json_decode($meta, true);
+        }
+        if (is_array($meta) && !empty($meta['invalid'])) {
+            return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_TOKEN_INVALID];
+        }
+        if (is_array($meta) && empty($meta['enabled'])) {
+            return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_DISABLED];
+        }
+        $host = is_array($meta) ? trim((string)($meta['instance'] ?? '')) : '';
+        if ($host === '') {
+            return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_INVALID_INSTANCE];
+        }
+        $token = $this->getSecretBox()->decrypt($credential->get('secret'));
+        if ($token === null || trim($token) === '') {
+            return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_SECRET_UNREADABLE];
+        }
+
+        $action = (string)($row['action'] ?? CrosspostQueue::ACTION_CREATE);
+        $remoteId = trim((string)($row['remoteid'] ?? ''));
+        if ($action === CrosspostQueue::ACTION_DELETE) {
+            if ($remoteId === '') {
+                return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_NO_REMOTE];
+            }
+            $result = $this->getMastodonClient()->deleteStatus($host, $token, $remoteId);
+            if (!$result['ok'] && ($result['error'] ?? null) === MastodonClient::ERROR_GONE) {
+                // the status is already gone; the delete is satisfied
+                return ['ok' => true, 'status' => $result['status']];
+            }
+
+            return $this->crosspostResult($result, $credential, true);
+        }
+
+        if ($action === CrosspostQueue::ACTION_UPDATE && $remoteId === '') {
+            return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_NO_REMOTE];
+        }
+
+        $payload = $this->crosspostPayload($row);
+        if ($payload === null) {
+            return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_MISSING];
+        }
+        $result = $action === CrosspostQueue::ACTION_UPDATE
+            ? $this->getMastodonClient()->editStatus($host, $token, $remoteId, ['status' => $payload['status']])
+            : $this->getMastodonClient()->postStatus($host, $token, $payload);
+
+        return $this->crosspostResult($result, $credential, false);
+    }
+
+    /**
+     * The Mastodon form fields of a row, composed from the live resource or
+     * status. Null means the local target disappeared, which is permanent.
+     *
+     * @param array<string, mixed> $row
+     * @return array{status: string, visibility: string}|null
+     */
+    private function crosspostPayload(array $row): ?array
+    {
+        $kind = (string)($row['kind'] ?? '');
+        $target = (int)($row['target'] ?? 0);
+        $limit = $this->crosspostLimit();
+
+        if ($kind === CrosspostQueue::KIND_STATUS) {
+            try {
+                $status = $this->modx->getObject(Status::class, [
+                    'id' => $target,
+                    'actor' => (int)($row['actor'] ?? 0),
+                ]);
+            } catch (Throwable) {
+                return null;
+            }
+            if (!$status instanceof Status) {
+                return null;
+            }
+            $audience = (string)$status->get('audience');
+
+            return [
+                'status' => CrosspostContent::forStatus((string)$status->get('content'), $limit),
+                'visibility' => CrosspostContent::visibility($audience),
+            ];
+        }
+
+        if ($kind !== CrosspostQueue::KIND_RESOURCE) {
+            return null;
+        }
+        try {
+            $resource = $this->modx->getObject(modResource::class, $target);
+        } catch (Throwable) {
+            return null;
+        }
+        if (!$resource instanceof modResource) {
+            return null;
+        }
+        $url = '';
+        try {
+            $url = (string)$this->modx->makeUrl($target, (string)$resource->get('context_key'), '', 'full');
+        } catch (Throwable) {
+            $url = '';
+        }
+        $audience = self::AUDIENCE_PUBLIC;
+        $tags = [];
+        try {
+            $data = $this->modx->getObject(ResourceData::class, ['resource' => $target]);
+            if ($data instanceof ResourceData) {
+                $storedAudience = (string)$data->get('audience');
+                if (in_array($storedAudience, self::AUDIENCES, true)) {
+                    $audience = $storedAudience;
+                }
+                $tags = ActivityBuilder::parseHashtags($data->get('hashtags'));
+            }
+        } catch (Throwable) {
+            // no tab row means the defaults: public, no tags
+        }
+
+        return [
+            'status' => CrosspostContent::forResource((string)$resource->get('pagetitle'), $url, $tags, $limit),
+            'visibility' => CrosspostContent::visibility($audience),
+        ];
+    }
+
+    /** Mastodon's own per-instance limit; 500 unless the setting says otherwise. */
+    private function crosspostLimit(): int
+    {
+        $limit = (int)$this->getOption('mastodon_character_limit', [], CrosspostContent::DEFAULT_LIMIT);
+
+        return $limit > 0 ? $limit : CrosspostContent::DEFAULT_LIMIT;
+    }
+
+    /**
+     * Map one MastodonClient result to the queue's sender contract. A 401/403
+     * invalidates the stored credential so no later publish even enqueues.
+     *
+     * @param array{ok: bool, status: ?int, error: ?string, id?: ?string, url?: ?string, retry_after?: ?int} $result
+     * @return array<string, mixed>
+     */
+    private function crosspostResult(array $result, Credential $credential, bool $isDelete): array
+    {
+        if (!empty($result['ok'])) {
+            return [
+                'ok' => true,
+                'status' => $result['status'] ?? null,
+                'remoteid' => isset($result['id']) ? (string)$result['id'] : null,
+                'remoteurl' => isset($result['url']) ? (string)$result['url'] : null,
+            ];
+        }
+
+        $status = isset($result['status']) && is_numeric($result['status']) ? (int)$result['status'] : null;
+        $error = (string)($result['error'] ?? MastodonClient::ERROR_UNREACHABLE);
+        switch ($error) {
+            case MastodonClient::ERROR_UNAUTHORIZED:
+                $this->invalidateCredential($credential, CrosspostQueue::REASON_TOKEN_INVALID);
+                return ['ok' => false, 'status' => $status, 'dead' => true, 'error' => CrosspostQueue::REASON_TOKEN_INVALID];
+            case MastodonClient::ERROR_REJECTED:
+                return ['ok' => false, 'status' => $status, 'dead' => true, 'error' => CrosspostQueue::REASON_REJECTED];
+            case MastodonClient::ERROR_GONE:
+                return $isDelete
+                    ? ['ok' => true, 'status' => $status]
+                    : ['ok' => false, 'status' => $status, 'dead' => true, 'error' => CrosspostQueue::REASON_GONE];
+            case MastodonClient::ERROR_INVALID_INSTANCE:
+                return ['ok' => false, 'status' => $status, 'dead' => true, 'error' => CrosspostQueue::REASON_INVALID_INSTANCE];
+            case MastodonClient::ERROR_RATE_LIMITED:
+                return [
+                    'ok' => false,
+                    'status' => $status,
+                    'error' => MastodonClient::ERROR_RATE_LIMITED,
+                    'retry_after' => isset($result['retry_after']) ? (int)$result['retry_after'] : 60,
+                ];
+            default:
+                return ['ok' => false, 'status' => $status, 'error' => $error];
+        }
+    }
+
+    /**
+     * The token is dead, not the row alone: flag the credential so the page
+     * shows it and later publishes skip enqueueing. The token itself is never
+     * logged; the reason is.
+     */
+    private function invalidateCredential(Credential $credential, string $reason): void
+    {
+        $meta = $credential->get('meta');
+        if (is_string($meta)) {
+            $meta = json_decode($meta, true);
+        }
+        if (!is_array($meta)) {
+            $meta = [];
+        }
+        $meta['invalid'] = true;
+        $meta['invalid_reason'] = $reason;
+        $meta['invalidon'] = time();
+        $credential->set('meta', (string)json_encode($meta, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        try {
+            $credential->save();
+        } catch (Throwable) {
+            // the row is still marked dead; a failed save only costs the flag
+        }
+        $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the linked Mastodon account of actor ' . (int)$credential->get('actor') . ' rejected the token (' . $reason . '); re-link it to resume cross-posting.');
     }
 
     /**
@@ -1774,15 +2452,17 @@ class Service extends BaseService
     }
 
     /**
-     * Suffix a username with -2, -3, ... until no existing actor claims it.
-     * Public so the manager's create processor derives the username the same
-     * way the automatic ensure logic does.
+     * Suffix a username with -2, -3, ... until no actor and no retired alias
+     * claims it. A renamed-away username is reserved forever, so a new actor
+     * can never take it (anti-impersonation). Public so the manager's create
+     * processor derives the username the same way the automatic ensure logic
+     * does.
      */
     public function uniqueUsername(string $username): string
     {
         $unique = $username;
         $suffix = 1;
-        while ($this->modx->getCount(Actor::class, ['username' => $unique])) {
+        while ($this->usernameTaken($unique)) {
             $suffix++;
             $unique = $username . '-' . $suffix;
         }
@@ -1790,5 +2470,15 @@ class Service extends BaseService
             $this->modx->log(modX::LOG_LEVEL_INFO, "ActivityPub: actor username '{$username}' is taken, using '{$unique}'.");
         }
         return $unique;
+    }
+
+    private function getDirectory(): ActorDirectory
+    {
+        return $this->directory ??= new ActorDirectory($this->modx);
+    }
+
+    private function getActorDocument(): ActorDocument
+    {
+        return $this->actorDocument ??= new ActorDocument($this->modx);
     }
 }

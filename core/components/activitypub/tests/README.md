@@ -32,6 +32,15 @@ is absent — not by grepping source strings from PHP.
 The same rule applies to `.tpl`/`.css`: a test asserts a PHP variable the
 controller injects into a template, not the markup around it.
 
+**Fakes mirror the store; the code never compensates for the fake.** When a
+lookup relies on a database property — a MySQL `*_ci` collation, a unique
+index, a cascade — the fake models that property (see
+`FakeModx::CASE_INSENSITIVE` and the fake's `username` matching) instead of the
+production path carrying a PHP fallback that never runs on the real store. A
+fallback kept only for a fake is dead code everywhere else, and the full-table
+scan it once justified was an unauthenticated denial-of-service lever on
+`/users/{name}`.
+
 ## Running
 
 From the component directory `core/components/activitypub/`:
@@ -131,11 +140,168 @@ conversion (equal or higher: a few old checks were split).
 | `ap_phase65b_test.php` | 105 | `Unit/Utils/SiteUrlTest` | 105 |
 | `ap_posts_redirect_test.php` | 32 | `Unit/Api/PostsRedirectTest` | 31 |
 
-The version-literal check (`0.13.0` in `_build/gpm.yaml` matching
+The version-literal check (`0.16.1` in `_build/gpm.yaml` matching
 `Service::VERSION`) stays inline in `Unit/Plugin/ResourceTabTest` and is also
 covered by `Unit/Service/SendOutboundTest`; it is deliberately **not**
 duplicated in the Conformance suite. Lexicon assertions stayed inline where
 they lived (the manager-UI sections of the processors tests).
+
+## The 0.14.0 additions
+
+Actor renames add four classes and one conformance guard:
+`Unit/Service/ActorRenameTest` (the alias resolver and its case-insensitive
+parity with MySQL, the retired-name allocation rule, the rename state machine
+and both half-state failures, the `Update{Person}` fanout with shared-inbox
+dedupe and payload shape, and the purge that keeps the reservation),
+`Unit/Api/ActorRenameRedirectTest` (the 301 matrix per endpoint with path and
+query preserved, the inbox POST that must not redirect, inbound Like and
+mention attribution through the retired name, WebFinger and the pre-upgrade
+404), `Unit/Processors/ActorRenameProcessorTest` (the owner/admin ownership
+matrix and the lexicon/JS wiring) and `Conformance/ActorAliasSchemaTest`
+(schema columns and indexes, map parity, the `Aliases` composite and the GPM
+table registration). `Unit/Install/HotfixTest` now expects the extra alias
+table probe of the allocation path.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Service/ActorRenameTest` | 38 | 131 |
+| `Unit/Api/ActorRenameRedirectTest` | 23 | 65 |
+| `Unit/Processors/ActorRenameProcessorTest` | 23 | 38 |
+| `Conformance/ActorAliasSchemaTest` | 6 | 16 |
+
+Mutation spot-checks were run against the alias insertion order, the
+cross-table uniqueness rule, the redirect helper, the `Update{Person}`
+payload and the purge retention (see the section at the end of this file).
+
+## The 0.14.1 additions
+
+Two fixes to the 0.14.0 actor-rename work.
+
+**Reclaiming an own retired name.** `ActorDirectory::isTaken()` and
+`Service::usernameTaken()` take an optional `$exceptActorId`. The rename passes
+it, so an actor may return to a name it retired itself (`alice → alicia →
+alice`); allocation passes nothing, so every alias stays reserved for new
+actors. The reclaim deletes the actor's own alias row for the target, because
+an alias equal to the live username is redundant and would break the rule that
+a retired name never shadows a live one; the name being left is retired in its
+place. Covered by `test_an_actor_can_reclaim_a_name_it_retired`,
+`test_the_reclaim_exemption_covers_only_that_actors_aliases`,
+`test_another_actor_cannot_take_a_name_after_a_reclaim`,
+`test_a_third_party_alias_is_still_blocked_when_reclaiming` and
+`test_an_own_alias_never_releases_another_actors_live_name` and the two
+reclaim-rollback tests (a failed alias insert and a failed actor save both
+recreate the retired row).
+
+**No scan on a username miss.** `ActorDirectory::current()` and `alias()` are
+one indexed `getObject()` each; the `getIterator(..., [])` fallback is gone.
+A `forUsername()` miss is two point lookups (ap_actor, then ap_actor_alias),
+constant in table size. `FakeModx` folds the `username` columns of
+`Actor`/`ActorAlias` the way their MySQL collation does (a per-class column
+set, not a blanket `strtolower`), and `ConditionQuery` folds the same columns
+for equality comparisons. `test_a_username_miss_is_two_point_lookups_and_no_scan`
+asserts the exact read budget through the fake's `$reads` log.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Service/ActorRenameTest` | 46 | 162 |
+
+Full suite after the fixes: 2424 tests, 4028 assertions.
+
+## The 0.16.0 additions
+
+Cross-posting, part B: the `ap_crosspost` durable queue, the Mastodon
+post/edit/delete client methods, the deterministic content composer, the
+`Service::publishActivity()` hook, the worker drain and the account-page
+warning. No real Mastodon instance is exercised; the client runs against the
+recorded Guzzle handler and the resolver is stubbed.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Utils/CrosspostContentTest` | 9 | 15 |
+| `Unit/Utils/CrosspostQueueTest` | 15 | 59 |
+| `Unit/Utils/XpdoCrosspostStoreTest` | 4 | 15 |
+| `Unit/Utils/MastodonStatusClientTest` | 15 | 54 |
+| `Unit/Service/CrosspostServiceTest` | 15 | 58 |
+| `Conformance/CrosspostSchemaTest` | 7 | 57 |
+
+Full suite: 2589 tests, 4654 assertions (Unit 2479/4406, Conformance
+110/248).
+
+## The 0.16.1 additions
+
+Cross-post queue retention: `CrosspostQueue::prune()` with the bounded
+`XpdoCrosspostStore::pruneSent()` / `pruneDead()` deletes, the
+`activitypub.crosspost_retention_days` (365), `activitypub.crosspost_dead_retention_days`
+(30) and `activitypub.crosspost_prune_batch` (500) settings, and the
+`crosspost_pruned` worker counter. The tests cover both windows, the
+never-pruned `pending`/`failed` states, per-category `0` (keep forever), the
+blank and non-positive fallbacks, the per-category batch bound, the exact
+cutoff, the missing-table and query-error paths, and the documented
+consequence: a pruned `sent` row makes the next local Update go `dead` with
+`no_remote`.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Utils/CrosspostQueueTest` | 28 | 112 |
+| `Unit/Utils/XpdoCrosspostStoreTest` | 10 | 37 |
+| `Unit/Service/ActorSoftDeleteTest` | 38 | 137 |
+
+Full suite: 2608 tests, 4736 assertions (Unit 2498/4488, Conformance
+110/248).
+
+## The 0.15.0 additions
+
+Linked external accounts, part A: the `ap_credential` table, the generated
+`activitypub.secret_key` setting, the authenticated envelope, the Mastodon
+verification client and the four self-service processors. No cross-posting
+yet.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Utils/SecretBoxTest` | 13 | 33 |
+| `Unit/Utils/MastodonClientTest` | 50 | 126 |
+| `Unit/Processors/CredentialProcessorsTest` | 16 | 82 |
+| `Unit/Processors/CredentialExposureTest` | 4 | 89 |
+| `Unit/Install/SecretInstallTest` | 8 | 18 |
+
+`SecretBoxTest` covers the sodium round trip, the versioned envelope shape,
+a fresh nonce per encryption, wrong-key and tampered-ciphertext rejection,
+the missing/blank/wrong-length key (encrypt null plus a WARN, decrypt null),
+garbage and unknown versions, and the AES-GCM fallback format built with
+phpseclib against the same key.
+
+`MastodonClientTest` covers the parsed account document, the exact request
+options (10 s timeout, 3 s connect, no redirects, `http_errors` off), the
+Bearer and Accept headers, the token staying out of the log, every status
+classification (401/403, 404/422, 429 with numeric and HTTP-date
+`Retry-After`, 5xx, unexpected 4xx), transport failures and broken or
+oversized bodies, and the SSRF matrix: non-HTTPS, IP literals, localhost,
+paths/queries/fragments, userinfo, ports, single labels, reserved names and
+suffixes, every private/loopback/link-local/CGNAT/documentation/multicast
+CIDR, a mixed public+private resolution, and an unresolvable host — all
+asserted to make no request.
+
+`CredentialProcessorsTest` covers the stored ciphertext (different from the
+token and decrypting back), the meta document, the no-token responses, the
+in-place re-link that keeps `createdon` and the enabled flag, the Get shape,
+idempotent unlink, invalid-token and missing-key storage refusals, the
+retry-after error, the persistence of the enabled toggle, the foreign-actor
+refusal that changes nothing, the `activitypub_account` gate and the
+no-actor refusal.
+
+`CredentialExposureTest` compiles the actor grid SQL (no `ap_credential`,
+no `secret`), asserts the grid row shape, scans `src/Processors` for any
+credential table reference outside `Processors/Credential`, and pins the
+linked-account summary's exact key set.
+
+`SecretInstallTest` invokes the real `_build/scripts/secret.gpm.php` over
+`InstallModx`: a fresh install creates 32 base64-decoded bytes with the
+right namespace/area/xtype, a re-run and an upgrade preserve the value, an
+empty value is filled, uninstall leaves the row (and creates none when
+absent), and two installs generate different keys.
+
+Full suite after these additions: 2520 tests, 4387 assertions (Unit 2421 /
+4202, Conformance 99 / 185).
 
 ## The 0.12.0 additions
 
@@ -581,3 +747,65 @@ PHPUnit conversion: they printed the real SQL the queries build, tried to
 open a MySQL connection (xPDO does it on construction) and logged the failed
 connection. The query shapes they pinned are asserted by the tests
 themselves; the files were throwaways.
+
+## Mutation spot-checks (0.14.0)
+
+Five mutations were applied to `src/` one at a time and the 0.14.0 tests run
+against each; every mutation was reverted before the final green run.
+
+| Mutation | Killed by |
+| --- | --- |
+| write `ap_actor.username` before inserting the alias row, without the rollback | `ActorRenameTest::test_a_failed_alias_insert_changes_nothing` (the actor is renamed, the alias insert fails, no half-state protection) |
+| `isTaken()` checks only `ap_actor`, not `ap_actor_alias` | 7 failures in `ActorRenameTest` (retired-name allocation, collision refusal, purge reservation) |
+| `canonicalActorRedirect()` returns null | 12 failures in `ActorRenameRedirectTest` (the whole 301 matrix plus the inbox GET and the cache header) |
+| drop `alsoKnownAs` from the actor document | 2 failures (`test_the_update_document_shape`, `test_the_queued_payload_is_the_new_document`) |
+| purge `ap_actor_alias` rows with the actor | `ActorRenameTest::test_the_purge_keeps_the_alias_rows_reserved` |
+
+## Mutation spot-checks (0.14.1)
+
+Three mutations were applied to `src/` and the test fakes one at a time, with
+`Unit/Service/ActorRenameTest` run against each; every mutation was reverted
+before the final green run.
+
+| Mutation | Killed by |
+| --- | --- |
+| `isTaken()` counts an own alias as taken again (blank the `$exceptActorId` exemption) | `test_an_actor_can_reclaim_a_name_it_retired`, `test_the_reclaim_exemption_covers_only_that_actors_aliases` |
+| restore the `getIterator(Actor::class, [])` fallback in `current()` | `test_a_username_miss_is_two_point_lookups_and_no_scan` (the reads list gains a `getIterator`) |
+| empty `FakeModx::CASE_INSENSITIVE` (a case-sensitive fake again) | `test_the_resolver_is_case_insensitive_on_both_sides` |
+
+## Mutation spot-checks (0.16.1)
+
+Four mutations were applied one at a time and the 0.16.1 tests run against
+each; every mutation was reverted before the final green run.
+
+| Mutation | Killed by |
+| --- | --- |
+| the state filter accepts both `sent` and `dead` (and the memory store ignores the state) | `CrosspostQueueTest::test_pending_and_failed_rows_are_never_pruned_whatever_their_age` (7 failures across the two stores) |
+| the dead prune reuses the sent cutoff | `test_each_category_uses_its_own_cutoff`, `test_blank_retention_falls_back_to_the_documented_defaults` |
+| the batch limit is ignored (`PHP_INT_MAX` passed to both deletes) | `test_the_batch_size_bounds_each_category_per_run`, `test_non_positive_batch_falls_back_to_the_default` |
+| `0` is treated as a cutoff instead of "keep forever" (the `<= 0` guards removed) | `test_sent_retention_zero_keeps_sent_rows_while_dead_still_prunes`, `test_dead_retention_zero_keeps_dead_rows_while_sent_still_prunes` |
+
+## Mutation spot-checks (0.16.0)
+
+Five mutations were applied one at a time and the 0.16.0 tests run against
+each; every mutation was reverted before the final green run.
+
+| Mutation | Killed by |
+| --- | --- |
+| a duplicate Create returns the existing row id instead of `null` | `CrosspostQueueTest::test_a_duplicate_create_keeps_one_row` |
+| map `followers` to `public` instead of `private` | `CrosspostContentTest::test_the_audience_map_is_public_unlisted_and_private` and `CrosspostServiceTest::test_a_status_create_posts_its_text_and_maps_the_audience_to_private` |
+| truncate the whole `title + url` blob (clip the permalink) | `CrosspostContentTest::test_truncation_never_cuts_the_permalink` |
+| drop the 401/403 credential invalidation | `CrosspostServiceTest::test_a_401_invalidates_the_credential_and_dead_letters_the_row` |
+| let an Update without a remote id become pending | `CrosspostQueueTest::test_an_update_without_a_remote_id_goes_dead_with_the_reason` |
+
+## Mutation spot-checks (0.15.0)
+
+Four mutations were applied one at a time and the 0.15.0 tests run against
+each; every mutation was reverted before the final green run.
+
+| Mutation | Killed by |
+| --- | --- |
+| store the plaintext token (`set('secret', $token)`) | `CredentialProcessorsTest::test_a_valid_token_is_stored_as_ciphertext` and the re-link decrypt assertion |
+| always `newObject()` on Link (no `(actor, service)` upsert) | `CredentialProcessorsTest::test_re_linking_replaces_the_single_row_and_keeps_the_enabled_flag` (2 rows) |
+| add `secret` to the summary array | `CredentialProcessorsTest::test_get_never_returns_the_token_or_ciphertext`, the link-response assertion, and `CredentialExposureTest::test_the_linked_account_summary_has_no_secret_fields` |
+| drop the resolved-address loop from the SSRF guard | 13 failures in `MastodonClientTest` (every private/CGNAT/loopback/mixed case) |

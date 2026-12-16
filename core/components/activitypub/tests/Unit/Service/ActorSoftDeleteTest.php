@@ -29,12 +29,14 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeUser;
 use MatDave\ActivityPub\Tests\Support\Fakes\QueryApplyingModx;
 use MatDave\ActivityPub\Tests\Support\Http;
 use MatDave\ActivityPub\Tests\Support\Keys;
+use MatDave\ActivityPub\Tests\Support\MemoryCrosspostStore;
 use MatDave\ActivityPub\Tests\Support\MemoryDeliveryQueueStore;
 use MatDave\ActivityPub\Tests\Support\PluginEvent;
 use MatDave\ActivityPub\Tests\Support\RequestLog;
 use MatDave\ActivityPub\Tests\Support\Seeds;
 use MatDave\ActivityPub\Tests\Support\Signature;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\CrosspostQueue;
 use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\DeliveryQueue;
 use MODX\Revolution\modX;
@@ -706,6 +708,8 @@ final class ActorSoftDeleteTest extends TestCase
         self::assertSame(10, parseOptions(['deliver.php', '--purge-only', '--limit=10'])['limit']);
         self::assertFalse(parseOptions(['deliver.php'])['purge-only']);
         self::assertFalse(parseOptions(['deliver.php'])['prune-only']);
+        self::assertSame(20, parseOptions(['deliver.php'])['crosspost-limit']);
+        self::assertSame(5, parseOptions(['deliver.php', '--crosspost-limit=5'])['crosspost-limit']);
     }
 
     public function test_prune_only_parses_as_a_flag_and_cannot_combine_with_purge_only(): void
@@ -724,22 +728,37 @@ final class ActorSoftDeleteTest extends TestCase
     {
         require_once dirname(__DIR__, 3) . '/cli/deliver.php';
 
-        $modx = Seeds::modx(['activitypub.delivery_retention_days' => 1]);
+        $modx = Seeds::modx([
+            'activitypub.delivery_retention_days' => 1,
+            'activitypub.crosspost_retention_days' => 1,
+            'activitypub.crosspost_dead_retention_days' => 1,
+        ]);
         $store = new MemoryDeliveryQueueStore();
         $queue = new DeliveryQueue($modx, $store);
         $oldSent = $store->insert(['status' => 'sent', 'createdon' => 0]);
         $pending = $store->insert(['status' => 'pending', 'createdon' => 0, 'nextattempt' => 0]);
 
-        $summary = pruneQueue($queue);
+        $crosspostStore = new MemoryCrosspostStore();
+        $crossposts = new CrosspostQueue($modx, $crosspostStore);
+        $oldCrosspostSent = $crosspostStore->insert(['state' => 'sent', 'createdon' => 0, 'target' => 1]);
+        $oldCrosspostDead = $crosspostStore->insert(['state' => 'dead', 'createdon' => 0, 'target' => 2]);
+        $crosspostPending = $crosspostStore->insert(['state' => 'pending', 'createdon' => 0, 'target' => 3, 'nextattempt' => 0]);
+
+        $summary = pruneQueue($queue, $crossposts);
 
         self::assertSame(1, $summary['pruned']);
+        self::assertSame(2, $summary['crosspost_pruned']);
         self::assertSame(0, $summary['claimed']);
         self::assertSame(0, $summary['sent']);
         self::assertSame(0, $summary['purged']);
         self::assertStringContainsString('pruned=1', summaryLine($summary));
+        self::assertStringContainsString('crosspost_pruned=2', summaryLine($summary));
         self::assertArrayNotHasKey($oldSent, $store->rows);
         self::assertArrayHasKey($pending, $store->rows);
         self::assertSame([], $store->claims);
+        self::assertArrayNotHasKey($oldCrosspostSent, $crosspostStore->rows);
+        self::assertArrayNotHasKey($oldCrosspostDead, $crosspostStore->rows);
+        self::assertArrayHasKey($crosspostPending, $crosspostStore->rows);
     }
 
     public function test_the_summary_line_reports_the_purged_and_pruned_counts(): void
@@ -747,9 +766,12 @@ final class ActorSoftDeleteTest extends TestCase
         require_once dirname(__DIR__, 3) . '/cli/deliver.php';
 
         $line = summaryLine(['claimed' => 1, 'sent' => 1, 'failed' => 0, 'dead' => 0, 'skipped' => 0, 'released' => 0, 'purged' => 2, 'pruned' => 3]);
-        self::assertSame('ActivityPub deliver: claimed=1 sent=1 failed=0 dead=0 skipped=0 released=0 purged=2 pruned=3', $line);
+        self::assertSame('ActivityPub deliver: claimed=1 sent=1 failed=0 dead=0 skipped=0 released=0 purged=2 pruned=3 crosspost_claimed=0 crosspost_sent=0 crosspost_failed=0 crosspost_dead=0 crosspost_skipped=0 crosspost_released=0 crosspost_pruned=0', $line);
+        $crosspostLine = summaryLine(['crosspost_claimed' => 2, 'crosspost_sent' => 1, 'crosspost_failed' => 1, 'crosspost_dead' => 0, 'crosspost_skipped' => 0, 'crosspost_released' => 3, 'crosspost_pruned' => 4]);
+        self::assertStringContainsString('crosspost_claimed=2 crosspost_sent=1 crosspost_failed=1 crosspost_dead=0 crosspost_skipped=0 crosspost_released=3 crosspost_pruned=4', $crosspostLine);
         self::assertSame(0, emptySummary()['claimed']);
         self::assertSame(0, emptySummary()['pruned']);
+        self::assertSame(0, emptySummary()['crosspost_pruned']);
         self::assertSame(0, emptySummary()['purged']);
     }
 
@@ -759,10 +781,13 @@ final class ActorSoftDeleteTest extends TestCase
 
         $modx = Seeds::modx();
         logPruned($modx, 0);
+        logCrosspostPruned($modx, 0);
         self::assertSame(0, $modx->logCount(modX::LOG_LEVEL_INFO, 'pruned'));
 
         logPruned($modx, 3);
         self::assertSame(1, $modx->logCount(modX::LOG_LEVEL_INFO, 'pruned 3 resolved ap_delivery row(s)'));
+        logCrosspostPruned($modx, 2);
+        self::assertSame(1, $modx->logCount(modX::LOG_LEVEL_INFO, 'pruned 2 resolved ap_crosspost row(s)'));
     }
 
     // --- schema / map -----------------------------------------------------

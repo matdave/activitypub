@@ -185,14 +185,14 @@ final class HotfixTest extends TestCase
         self::assertSame(0, count($modx->logs));
     }
 
-    /** 3d — one probe per service instance: 1 (svc) + 1 (svc2) */
+    /** 3d — one probe per table per service instance: 1 (svc) + 1 actor + 1 alias (allocation) */
     public function test_one_probe_per_fresh_service(): void
     {
         [$modx, $svc] = self::preInstallEnv();
         $svc->ensureSiteActor();
         $modx->existingTables = ['modx_ap_actor', 'modx_ap_activity'];
         self::service($modx)->ensureSiteActor();
-        self::assertSame(2, $modx->pdo->probes);
+        self::assertSame(3, $modx->pdo->probes);
     }
 
     /** 3e */
@@ -204,7 +204,7 @@ final class HotfixTest extends TestCase
         $svc2 = self::service($modx);
         $svc2->ensureSiteActor();
         $svc2->tableExists(Actor::class);
-        self::assertSame(2, $modx->pdo->probes);
+        self::assertSame(3, $modx->pdo->probes);
     }
 
     /** 3f */

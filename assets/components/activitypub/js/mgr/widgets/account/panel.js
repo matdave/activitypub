@@ -130,6 +130,20 @@ activitypub.panel.Account = function (config) {
                     Ext.util.Format.htmlEncode(_('activitypub.account.deleted')) +
                     '</p>'
             });
+        } else {
+            items.push({
+                xtype: 'button',
+                text: _('activitypub.actor.rename'),
+                handler: function () {
+                    activitypub.renameActor(
+                        {id: actor.id, username: actor.username},
+                        null,
+                        function () {
+                            location.reload();
+                        }
+                    );
+                }
+            });
         }
         items.push({
             xtype: 'modx-tabs',
@@ -202,6 +216,16 @@ activitypub.panel.Account = function (config) {
                         {
                             xtype: 'activitypub-account-review',
                             prefs: account.prefs || {}
+                        }
+                    ]
+                },
+                {
+                    title: _('activitypub.credential.tab'),
+                    layout: 'form',
+                    items: [
+                        {
+                            xtype: 'activitypub-account-linked',
+                            summary: account.credential || {}
                         }
                     ]
                 }

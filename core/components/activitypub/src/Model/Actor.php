@@ -20,6 +20,7 @@ use xPDO\xPDO;
  *
  * @property \Activity[] $Activities
  * @property \Follower[] $Followers
+ * @property \ActorAlias[] $Aliases
  *
  * @package MatDave\ActivityPub\Model
  */

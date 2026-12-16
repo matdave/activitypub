@@ -8,6 +8,7 @@ use MODX\Revolution\modAccessContext;
 use MODX\Revolution\modAccessPermission;
 use MODX\Revolution\modAccessPolicy;
 use MODX\Revolution\modAccessPolicyTemplate;
+use MODX\Revolution\modSystemSetting;
 use MODX\Revolution\modUserGroup;
 use MODX\Revolution\modUserGroupMember;
 
@@ -24,6 +25,7 @@ class InstallModx extends FakeModx
     public array $userGroups = [];
     public array $groupMembers = [];
     public array $contextAccess = [];
+    public array $systemSettings = [];
 
     /** every addPackage() call as [package, path] */
     public array $packagesAdded = [];
@@ -72,6 +74,7 @@ class InstallModx extends FakeModx
             is_a($className, modUserGroup::class, true) => 'userGroups',
             is_a($className, modUserGroupMember::class, true) => 'groupMembers',
             is_a($className, modAccessContext::class, true) => 'contextAccess',
+            is_a($className, modSystemSetting::class, true) => 'systemSettings',
             default => null,
         };
     }

@@ -4,6 +4,9 @@ namespace MatDave\ActivityPub\Tests\Support;
 
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
+use MatDave\ActivityPub\Model\ActorAlias;
+use MatDave\ActivityPub\Model\Credential;
+use MatDave\ActivityPub\Model\Crosspost;
 use MatDave\ActivityPub\Model\Delivery;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Inbound;
@@ -12,7 +15,10 @@ use MatDave\ActivityPub\Model\ResourceData;
 use MatDave\ActivityPub\Model\Status;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeActorAlias;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeCountQuery;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeCredential;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeCrosspost;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeDelivery;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
@@ -51,6 +57,9 @@ use MODX\Revolution\modX;
  * Semantics fixed in one place:
  * - getObject/getIterator match rows by loose (==) field comparison over the
  *   criteria map, scalar criteria match the primary key, null matches nothing;
+ * - the username columns of Actor/ActorAlias compare case-insensitively, the
+ *   way their MySQL *_ci collation does (a per-class column set, so every
+ *   other string comparison keeps its exact semantics);
  * - the user store holds plain row arrays: countable, but never returned from
  *   getObject/getIterator (the harnesses only count users);
  * - getTableName() quotes through the backtick shape the real xPDO driver
@@ -61,7 +70,10 @@ class FakeModx extends modX
     /** model class => row store property */
     protected const STORES = [
         Actor::class => 'actors',
+        ActorAlias::class => 'actorAliases',
         Activity::class => 'activities',
+        Credential::class => 'credentials',
+        Crosspost::class => 'crossposts',
         Delivery::class => 'deliveries',
         Follower::class => 'followers',
         Inbound::class => 'inbounds',
@@ -75,7 +87,10 @@ class FakeModx extends modX
     /** model class => xPDO table name (as getTableName reports it) */
     protected const TABLES = [
         Actor::class => 'ap_actor',
+        ActorAlias::class => 'ap_actor_alias',
         Activity::class => 'ap_activity',
+        Credential::class => 'ap_credential',
+        Crosspost::class => 'ap_crosspost',
         Delivery::class => 'ap_delivery',
         Follower::class => 'ap_follower',
         Inbound::class => 'ap_inbound',
@@ -84,8 +99,23 @@ class FakeModx extends modX
         Status::class => 'ap_status',
     ];
 
+    /**
+     * model class => columns whose MySQL collation is case-insensitive. Only
+     * these fold; every other string comparison keeps its exact semantics.
+     * MySQL compares the actor username columns under the database's *_ci
+     * collation, so the fakes fold them too instead of forcing production
+     * code to compensate.
+     */
+    protected const CASE_INSENSITIVE = [
+        Actor::class => ['username'],
+        ActorAlias::class => ['username'],
+    ];
+
     public array $actors = [];
+    public array $actorAliases = [];
     public array $activities = [];
+    public array $credentials = [];
+    public array $crossposts = [];
     public array $deliveries = [];
     public array $followers = [];
     public array $inbounds = [];
@@ -100,18 +130,27 @@ class FakeModx extends modX
     /** @var array<array{int,string}> every log call as [level, message] */
     public array $logs = [];
 
+    /**
+     * Every getObject()/getIterator() call as [method, class], in order. The
+     * lookup-budget tests read it: a username miss must cost point lookups,
+     * never a full-table scan.
+     */
+    public array $reads = [];
+
     /** the hasPermission() answers, defaulting to allowed */
     public array $permissions = [];
 
     /** The tables the fake PDO answers FROM for — [] replays pre-install. */
     public array $existingTables = [
         'modx_ap_actor',
+        'modx_ap_actor_alias',
         'modx_ap_activity',
         'modx_ap_follower',
         'modx_ap_inbound',
         'modx_ap_outbound',
         'modx_ap_resource',
         'modx_ap_status',
+        'modx_ap_crosspost',
     ];
 
     /** Created lazily on the first connect(), like the real modX. @var FakePdo|null */
@@ -204,6 +243,7 @@ class FakeModx extends modX
 
     public function getObject($className, $criteria = null, $cacheFlag = true)
     {
+        $this->reads[] = ['getObject', (string)$className];
         foreach ($this->rowsFor((string)$className) as $row) {
             if (is_object($row) && $this->matchesCriteria($row, $criteria)) {
                 return $row;
@@ -214,6 +254,7 @@ class FakeModx extends modX
 
     public function getIterator($className, $criteria = null, $cacheFlag = true)
     {
+        $this->reads[] = ['getIterator', (string)$className];
         $matched = [];
         foreach ($this->rowsFor((string)$className) as $row) {
             if (is_object($row) && $this->matchesCriteria($row, $criteria)) {
@@ -269,7 +310,10 @@ class FakeModx extends modX
         }
         $row = match (true) {
             is_a($className, Actor::class, true) => new FakeActor($fields),
+            is_a($className, ActorAlias::class, true) => new FakeActorAlias($fields),
             is_a($className, Activity::class, true) => new FakeActivity($fields),
+            is_a($className, Credential::class, true) => new FakeCredential($fields),
+            is_a($className, Crosspost::class, true) => new FakeCrosspost($fields),
             is_a($className, Delivery::class, true) => new FakeDelivery($fields),
             is_a($className, Follower::class, true) => new FakeFollower($fields),
             is_a($className, Inbound::class, true) => new FakeInbound($fields),
@@ -286,18 +330,43 @@ class FakeModx extends modX
         return $row;
     }
 
-    /** The ONE criteria matcher: loose field comparison, scalar => primary key. */
+    /** The ONE criteria matcher: field comparison, scalar => primary key. */
     protected function matchesCriteria(mixed $row, mixed $criteria): bool
     {
         if (!is_array($criteria)) {
             return $criteria !== null && $this->fieldOf($row, 'id') == $criteria;
         }
         foreach ($criteria as $key => $value) {
-            if ($this->fieldOf($row, (string)$key) != $value) {
+            $actual = $this->fieldOf($row, (string)$key);
+            if (self::columnIsCaseInsensitive($row, (string)$key)) {
+                if (strcasecmp((string)$actual, (string)$value) !== 0) {
+                    return false;
+                }
+                continue;
+            }
+            if ($actual != $value) {
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * Does the store compare this column case-insensitively? Modelled per
+     * class and column over the deployed collation, so a fake never lowers
+     * every string comparison to mask a production query.
+     */
+    public static function columnIsCaseInsensitive(mixed $row, string $column): bool
+    {
+        if (!is_object($row)) {
+            return false;
+        }
+        foreach (self::CASE_INSENSITIVE as $class => $columns) {
+            if (is_a($row, $class) && in_array($column, $columns, true)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     protected function fieldOf(mixed $row, string $key): mixed

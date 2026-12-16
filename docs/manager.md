@@ -17,7 +17,7 @@ The extra declares its own permissions on the `AdministratorTemplate` policy tem
 | `activitypub_admin` | the **ActivityPub** manager menu entry and every tab of the manager page |
 | `activitypub_account` | the self-service **My ActivityPub** page and its `Account/*` processors |
 | `activitypub_actor_create` | `Actor/Create` — create an actor |
-| `activitypub_actor_edit` | `Actor/UpdateFromGrid` — edit an actor |
+| `activitypub_actor_edit` | `Actor/UpdateFromGrid` — edit an actor; `Actor/Rename` — rename any actor |
 | `activitypub_actor_delete` | `Actor/Remove` and `Actor/RemoveMultiple` — delete an actor |
 | `activitypub_view_followers` | `Follower/GetList` — read the followers grid |
 | `activitypub_authorize_followers` | `Follower/UpdateFromGrid` — approve or unapprove a follower |
@@ -44,7 +44,7 @@ Uninstall deliberately leaves the permissions, group, policy and memberships in 
 
 The self-service page is a separate manager action: **Extras → My ActivityPub** (`/?a=account&namespace=activitypub`). Its menu entry requires `activitypub_account`, and so does `Controllers\Account`; the two cannot drift. It is deliberately not a tab of the admin page, so an owner never loads the admin tabs (or their processors) at all.
 
-The page is for the logged-in user's **own** actor. The actor is resolved from `ap_actor.user` on every request; no actor id is ever read from the page or accepted from a request. Ownership is strictly one-to-one, so a user owns at most one actor.
+The page is for the logged-in user's **own** actor. The actor is resolved from `ap_actor.user` on every request; no actor id is ever read from the page or accepted from a request. Ownership is strictly one-to-one, so a user owns at most one actor. An actor that is not pending deletion also shows a **Rename Actor** button (the same window the admin grid offers); the [rename consequences](#renaming-an-actor) are identical for both callers.
 
 ### Who sees it
 
@@ -92,6 +92,49 @@ The grid lists only the caller's own statuses, newest first, with an excerpt, th
 
 All calls are short, on-demand requests: no polling. A create, update or delete refreshes the grid and shows a status message; a delete also refreshes the review box. A soft-deleted actor is refused by the service, so a pending-deletion actor publishes nothing new.
 
+### The Linked account tab
+
+The **Linked account** tab links the actor to an external Mastodon account. There is no OAuth redirect: you paste the instance host and an access token.
+
+1. On the Mastodon instance, open **Preferences → Development → New application**, create an application with the `read:accounts` and `write:statuses` scopes, and copy its **access token**.
+2. On this page, enter the instance host (`mastodon.social`, or `https://mastodon.social/`, no path or port) and paste the token.
+3. **Link account** verifies the token by calling the instance's `GET /api/v1/accounts/verify_credentials`. Only a `200` stores anything: the actor id, `acct`, `username`, `display_name` and `avatar` are kept in the credential's `meta` JSON, the token is encrypted at rest, and `verifiedon` is stamped with the server time.
+
+Once linked, the tab shows `@acct@instance`, the display name, the avatar, the verification date, a **Cross-post new posts to this account** checkbox and **Unlink account** (with a confirmation). The checkbox stores the preference in `meta.enabled` (default on when linking); a `401`/`403` from the instance flips `meta.invalid` and the tab shows a red "re-link" warning until a new token is pasted.
+
+**Re-linking** (pasting a new token for the same service) replaces the single `(actor, service)` row in place, keeping the original `createdon` and the enabled flag. A re-link clears an earlier `meta.invalid` flag, because the new token was just verified. **Unlinking** deletes the row — the token and the account metadata are gone — and is idempotent: a second unlink (or a retry after a dropped response) succeeds. Already-cross-posted statuses stay on the Mastodon instance.
+
+The token is never returned to the page and never logged. The read path (`Credential\Get`) and the write paths (`Link`, `Unlink`, `SetEnabled`) return only the public summary:
+
+```json
+{"linked":true,"service":"mastodon","instance":"mastodon.social",
+ "handle":"alice@mastodon.social","acct":"alice","username":"alice",
+ "display_name":"Alice","avatar":"https://…","verifiedon":1690000000,
+ "enabled":true,"invalid":false,"invalid_reason":""}
+```
+
+A failed verification shows the classified error inline and stores nothing: `unauthorized` (the instance rejected the token), `invalid_instance` (not a public HTTPS host, or the instance answered 404/422), `rate_limited` (with the `Retry-After` seconds), `unreachable` (timeout or no DNS answer), `server_error` or `invalid_response`. A missing encryption key (`activitypub.secret_key`) also fails the link instead of storing the token in the clear.
+
+All four processors act on the caller's own actor (resolved from `ap_actor.user`), require `activitypub_account`, and refuse a request that names another actor id. See [Configuration → `activitypub.secret_key`](./configuration.md#activitypubsecret_key) for what the key protects and what it does not.
+
+#### What cross-posting mirrors
+
+With the checkbox on, a publish is mirrored **after** the ActivityPub delivery step. The queue is durable: a publish enqueues one `ap_crosspost` row and drains it inside the same request budget; the cron worker retries whatever is left. A publish with no credential, with the checkbox off, or with an invalidated token writes no row and makes no HTTP call.
+
+- **An article (resource)** becomes the pagetitle, a blank line, the canonical permalink (the object `url`), then the resource's clean hashtags when it has any. The composed example is `Hello world` + a blank line + `https://example.com/article` + a blank line + `#modx`.
+- **An ad-hoc status** becomes its raw plain-text content.
+- **Visibility** maps the ActivityPub audience: `public → public`, `unlisted → unlisted`, `followers → private` (Mastodon's followers-only visibility). The mapping lives in `Utils\CrosspostContent::VISIBILITY`.
+- **Truncation** uses Mastodon's default 500-character limit (`activitypub.mastodon_character_limit` overrides it per site). The title is shortened with one ellipsis character, but the permalink is never cut: it is appended on a new line and only the text is shortened. A permalink longer than the limit is kept whole even though the status then exceeds it.
+- **Edits** reuse the row and its stored Mastodon status id and call the edit endpoint; Mastodon 3.5 or newer is required. An **Update** with no stored id (the post was published before linking, or the create never succeeded) turns the row `dead` with `no_remote` instead of posting a duplicate. If the remote status was deleted out of band, the edit answers `404` and the row goes `dead` with `gone`.
+- **Deletes** issue the API delete for a row that has a status id and settle it as `sent`. A post that was never cross-posted has no row, so a delete writes nothing. A remote status already removed out of band answers `404`, which the delete path treats as success.
+- **No backfill:** posts published before the account was linked are never mirrored. Only new publishes, edits and deletes reach Mastodon.
+
+A row is `sent` once the instance accepted it, `failed` while it waits for the retry ladder (1, 5, 15 and 60 minutes), and `dead` after five failures or after a permanent answer: `rejected` (422, the instance refused the content), `gone` (404 on an edit), `token_invalid` (401/403, which also flags the credential and stops later enqueues), `missing` (the local resource or status disappeared) or `no_remote`. A dead row is never retried automatically; it records why that post has no mirror. Re-linking a token does not resurrect dead rows.
+
+**Editing and deleting old posts has a shelf life.** The worker prunes resolved rows: `sent` rows after `activitypub.crosspost_retention_days` (default **365** days) and `dead` rows after `activitypub.crosspost_dead_retention_days` (default **30** days). A `sent` row is what stores the Mastodon status id, so once it is pruned the mirror can no longer be edited or deleted from here — an **Edit** records a new `dead` row with `no_remote` instead of posting a duplicate, and a **Delete** writes nothing and leaves the status on the instance. Set the sent window to cover how long you expect to edit old posts. See [Configuration → Cross-post queue retention](./configuration.md#cross-post-queue-retention).
+
+What the link still cannot do: it does not read the remote timeline or remote replies into the Interactions tab, it does not import older posts (no backfill), and it cannot revoke the token on the instance — deleting the application on the instance (or unlinking here) is the revocation path.
+
 ### What a non-admin can and cannot do
 
 With only `activitypub_account` the owner can:
@@ -100,6 +143,8 @@ With only `activitypub_account` the owner can:
 - read the followers of their own actor and approve, unapprove or remove them (`Follower/GetList`, `UpdateFromGrid`, `Remove`, `RemoveMultiple`),
 - read inbound interactions on their own posts (`Inbound/GetList` with an `owner` scope),
 - open the payload viewer for their own activity and inbound rows (`Activity/GetPayload`, `Inbound/GetPayload`),
+- rename their own actor (`Actor/Rename` without an id always acts on the caller's own actor),
+- link, re-link, unlink and toggle cross-posting for their own actor's external account (`Credential/Link`, `Unlink`, `Get`, `SetEnabled`),
 - create, edit and delete their own statuses (`Status/Create`, `Status/Update`, `Status/Delete`, `Status/Get`, `Status/GetList`).
 
 They cannot:
@@ -116,7 +161,7 @@ The ownership matrix:
 | Caller | Own activity/followers/inbound | Another actor's rows |
 | --- | --- | --- |
 | Administrator / granular permission | read, write as permitted | read, write as permitted |
-| `activitypub_account` only | read; followers approve/remove; own statuses create/edit/delete | refused (empty on lists, `permission_denied_processor` on a forged id; `status.err_nfs` on a foreign status id) |
+| `activitypub_account` only | read; followers approve/remove; own actor rename; own statuses create/edit/delete | refused (empty on lists, `permission_denied_processor` on a forged id; `status.err_nfs` on a foreign status id) |
 | No `activitypub_account` | `permission_denied_processor` | `permission_denied_processor` |
 
 The status matrix is narrower on purpose: `Status/*` ignores `actor` in the request and always writes as the caller's actor, whatever granular permissions the caller holds.
@@ -137,10 +182,31 @@ The status matrix is narrower on purpose: `Status/*` ignores `actor` in the requ
 The list of `ap_actor` rows with type, username, fullname, profile, icon and the `manuallyApprovesFollowers` flag. From here you can:
 
 - **create an actor** — the create window lists only MODX users that do not have an actor yet (a user can own at most one), an actor type (Person, Application, Group, Organization or Service) and the approval checkbox. The username is derived from the user and slugified, with `-2`, `-3` … suffixes on collision; you cannot type the username yourself,
-- **edit** inline or through the window — type, fullname, profile, icon and `manuallyApprovesFollowers` can change; the username is fixed. The `Actor/UpdateFromGrid` processor also accepts an owner (`user`) reassignment, which moves the self-service group membership to the new owner,
+- **edit** inline or through the window — type, fullname, profile, icon and `manuallyApprovesFollowers` can change; the username is fixed here. The `Actor/UpdateFromGrid` processor also accepts an owner (`user`) reassignment, which moves the self-service group membership to the new owner,
+- **rename** the username (context menu **Rename Actor**, or the same button on the My ActivityPub page) — see [Renaming an actor](#renaming-an-actor),
 - **remove** an actor — see [Removing an actor](#removing-an-actor).
 
 Actor documents carry RSA public keys generated on first use; the keys are never accepted from input and never shown in the grid.
+
+## Renaming an actor
+
+A rename changes the username only. The actor row, its RSA key, its followers and its posts are untouched: **this is not a Move**, no `movedTo` is ever written, and nobody has to follow again.
+
+The confirmation window states the four consequences:
+
+1. **Followers keep following.** The follower rows point at the actor id, which does not change, so no `Follow` is renegotiated.
+2. **Old links keep working.** Every retired username stays resolvable: the actor document, outbox, followers, following, liked, post, activity and collection URIs under the old name answer `301` to the canonical URI. The redirect keeps the rest of the path and the query string, so `…/users/old/outbox?page=2` lands on `…/users/new/outbox?page=2`.
+3. **The old name stays reserved.** It is stored in `ap_actor_alias`; no other actor can take it again, and the reservation survives the actor's deletion and purge. The actor itself may return to a name it retired: a reclaim deletes its own alias row for that name (the live name must not also be an alias) and retires the name it is leaving, so the alias table keeps exactly the names that are not current.
+4. **A signed `Update{Person}` is sent** to every approved follower (one per inbox, shared inboxes collapsed) with the new actor document, including `alsoKnownAs` entries naming the retired URIs.
+
+What a rename does **not** do:
+
+- The old document may keep being served from an HTTP cache for up to an hour (`Cache-Control: max-age=3600`). The `Update` tells every follower to refetch; a peer that never received it (offline at the time, queue row never retried) keeps the cached old document until the cache expires and it fetches the actor again by its old URI, which redirects.
+- Signatures are **not** re-verified retroactively. The keyId of every previously delivered activity was the old owner URI, and a peer that checks a stored activity's signature again after the actor moved fetches the old key document. The key material is the same; only the `#main-key` id moved. Peers that follow the `301` get the same key, peers that refuse redirects cannot verify a pre-rename signature, and peers that cached the old document keep it until their cache expires.
+
+The username must be lowercase `[a-z0-9-]`, at most 90 characters. Uppercase, underscores, dots and `@` are refused with a clear message. A case-only change of a legacy mixed-case name is a no-op; other case variants are refused as an invalid charset.
+
+Failure guarantees: the alias row is written **before** the actor row, so a failed actor save can never lose the old name; the processor then removes the fresh alias row and restores the username, leaving exactly the pre-rename state. A reclaim (returning to an own retired name) deletes that alias row first; a failed alias insert or actor save recreates it, so the former name stays reserved. A rename before the package upgrade has created `ap_actor_alias` is refused (`…run the package upgrade first`) instead of half-renaming. A soft-deleted actor (a pending deletion) cannot be renamed until it is restored.
 
 ## Followers
 

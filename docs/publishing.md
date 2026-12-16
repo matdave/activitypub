@@ -80,7 +80,7 @@ The suppression composes with the per-request dedupe marker: a suppressed form s
 
 The `Note` object carries the rendered resource:
 
-- `id` — the canonical post URI (`{site}{base_path}/users/{username}/posts/{activity id}`),
+- `id` — the canonical post URI (`{site}{base_path}/users/{username}/posts/{activity id}`). The id itself is username-independent (it is the earliest `Create` row of the post). When the actor is renamed the post keeps its id; only the **actor** part of the URI changes, and the pre-rename post URI answers `301` to the new one (see [Federation → Renaming an actor](./federation.md#renaming-an-actor)),
 - `url` — the full MODX URL of the resource,
 - `name` — the pagetitle, `summary` — the description field,
 - `content` — the resource content rendered through the parser (mentions and hashtags rewritten into links and tags; see [Consuming → Mentions and hashtags](./consuming.md#mentions-and-hashtags)), plus a `contentMap` entry for the site's `cultureKey` when set,

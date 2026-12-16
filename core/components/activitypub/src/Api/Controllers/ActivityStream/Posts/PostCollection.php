@@ -45,9 +45,9 @@ abstract class PostCollection extends Restful
         ];
         $params = $this->getParams($request, $defaultParams, $paramsCast, []);
 
-        $actor = $this->modx->getObject(Actor::class, ['username' => $request->getAttribute('alias')]);
-        if (!$actor) {
-            throw RestfulException::notFound();
+        $actor = $this->actorForAlias($request);
+        if (($redirect = $this->canonicalActorRedirect($request, $actor)) !== null) {
+            return $redirect;
         }
         $resolved = $this->getResolver()->resolve(
             ActivityBuilder::postUri($this->ownerUri($actor), (int)$request->getAttribute('id'))

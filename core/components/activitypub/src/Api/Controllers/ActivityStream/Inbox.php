@@ -161,9 +161,9 @@ class Inbox extends Restful
         $actor = null;
         $owner = $apiPath;
         if ($request->getAttribute('alias')) {
-            $actor = $this->modx->getObject(Actor::class, ['username' => $request->getAttribute('alias')]);
-            if (!$actor) {
-                throw RestfulException::notFound();
+            $actor = $this->actorForAlias($request);
+            if (($redirect = $this->canonicalActorRedirect($request, $actor)) !== null) {
+                return $redirect;
             }
             $owner = $apiPath . '/users/' . $actor->get('username');
         }
@@ -423,7 +423,7 @@ class Inbox extends Restful
             $this->modx->log(modX::LOG_LEVEL_WARN, "Follow activity does not reference a local actor: " . ($this->normalizeUri($object) ?? ''));
             return false;
         }
-        $nodeActor = $this->modx->getObject(Actor::class, ['username' => $username]);
+        $nodeActor = $this->getActorDirectory()->forUsername($username);
         if (!$nodeActor) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "Follow activity for unknown local actor: " . $username);
             return false;
@@ -546,7 +546,7 @@ class Inbox extends Restful
             }
             return true;
         }
-        $nodeActor = $this->modx->getObject(Actor::class, ['username' => $localUsername]);
+        $nodeActor = $this->getActorDirectory()->forUsername($localUsername);
         if (!$nodeActor) {
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: undo for unknown local actor: ' . $localUsername);
             return false;
@@ -801,7 +801,7 @@ class Inbox extends Restful
     {
         $username = $request->getAttribute('alias');
         if (is_string($username) && $username !== '') {
-            $actor = $this->modx->getObject(Actor::class, ['username' => $username]);
+            $actor = $this->getActorDirectory()->forUsername($username);
             if ($actor) {
                 return $actor;
             }

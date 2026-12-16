@@ -35,6 +35,7 @@ class FakeInstallRow extends xPDOSimpleObject
             'userGroups' => 3000,
             'groupMembers' => 4000,
             'contextAccess' => 5000,
+            'systemSettings' => 6000,
             default => 9000,
         };
     }
