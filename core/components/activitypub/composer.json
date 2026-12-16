@@ -35,5 +35,8 @@
         "platform": {
             "php": "8.1"
         }
+    },
+    "scripts": {
+        "check-js": "sh tests/tools/check-js.sh"
     }
 }

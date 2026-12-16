@@ -10,7 +10,27 @@ The suite was converted from the plain `check()` harnesses that used to live
 in this directory (`ap_phase*_test.php` and friends): one test method per old
 check, the old label (`1a`, `7m2`, …) named in a comment on the matching
 assertion. Two blocks were pruned deliberately — see [the sanctioned
-prunes](#the-sanctioned-prunes).
+prunes](#the-sanctioned-prunes) — a later sweep removed presentation-level
+assertions — see [the presentation sweep](#the-presentation-sweep) — and the
+JavaScript-content tests are gone for good — see [the testing
+policy](#testing-policy).
+
+## Testing policy
+
+**PHPUnit does not inspect JavaScript.** A test may assert what PHP does — the
+script paths a controller registers and their order, the config blob it hands
+to the page, lexicon keys, processors, permissions, HTTP behaviour, SQL shape.
+It must not open a `.js` file and assert on its contents: not xtypes, not
+FQCN strings, not lexicon literals, not load markers, not the absence of
+polling. Those checks coupled every UI edit to a test rewrite while catching
+little that the browser does not catch immediately. UI wiring is verified by
+running the manager page and by `tests/tools/check-js.sh` — a `node --check`
+pass over the manager assets, run with `composer check-js` or `sh
+tests/tools/check-js.sh` from this directory; it skips with exit `0` when node
+is absent — not by grepping source strings from PHP.
+
+The same rule applies to `.tpl`/`.css`: a test asserts a PHP variable the
+controller injects into a template, not the markup around it.
 
 ## Running
 
@@ -71,6 +91,8 @@ tests/
         Processors/                the manager CRUD processors
         Service/                   the Service helpers
         Utils/                     ActivityBuilder, Delivery, DeliveryQueue, Backfill
+    tools/
+        check-js.sh                node --check over the manager JS assets
 ```
 
 ## The conversions
@@ -92,8 +114,8 @@ conversion (equal or higher: a few old checks were split).
 | `ap_hotfix_manager_test.php` | 11 | `Unit/Install/ControllerResolutionTest` | 11 |
 | `ap_element_naming_test.php` | 22 | `Conformance/GpmYamlElementsTest` | 23 |
 | `ap_template_filter_test.php` | 95 | `Unit/Service/TemplateAllowedTest` | 95 |
-| `ap_resource_tab_test.php` | 121 | `Unit/Plugin/ResourceTabTest` | 121 |
-| `ap_payload_view_test.php` | 122 | `Unit/Processors/PayloadReadersTest` (87) + `Conformance/SchemaRelationsTest` (35) | 122 |
+| `ap_resource_tab_test.php` | 121 | `Unit/Plugin/ResourceTabTest` | 112 |
+| `ap_payload_view_test.php` | 122 | `Unit/Processors/PayloadReadersTest` (82) + `Conformance/SchemaRelationsTest` (35) | 134 |
 | `ap_follower_lifecycle_test.php` | 57 | `Unit/Processors/FollowerLifecycleTest` | 57 |
 | `ap_packing_test.php` | 21 | `Conformance/PackingTest` | 25 |
 | `ap_phase3b_test.php` | 110 | `Unit/Utils/DeliveryTest` (51) + `Unit/Api/InboxFollowTest` (43) + `Unit/Utils/ActivityBuilderTest` (16) | 110 |
@@ -152,16 +174,15 @@ forged actor ignored, no-actor refusal, audience/content errors, the update
 and delete ownership denials, the no-change path, the repeat delete, the
 scoped/excerpted/paged list, the detail read, the status excerpt of the
 activity grid, and an in-process create → update → delete run) and
-`Unit/Install/StatusPageTest` (the Posts tab, the plain `Ext.form.TextArea`,
-the audience select, the config-driven counter, the processor FQCNs, the
-edit/delete handlers and the controller blob). `Unit/Processors/GetListSqlTest`
+`Unit/Install/StatusPageTest` (the controller's script registration order,
+the server-driven config blob and the lexicon). `Unit/Processors/GetListSqlTest`
 now compiles the `Status` join of `Activity/GetList` and the `Status/GetList`
 query.
 
 | Class | Tests | Assertions |
 | --- | --- | --- |
 | `Unit/Processors/StatusProcessorsTest` | 18 | 92 |
-| `Unit/Install/StatusPageTest` | 48 | 94 |
+| `Unit/Install/StatusPageTest` | 33 | 39 |
 
 ## The 0.12.1 additions
 
@@ -180,7 +201,8 @@ The self-service My ActivityPub page adds four classes: `Unit/Utils/AccountState
 (the summary counts, the preference validation and the seen timestamps),
 `Unit/Processors/AccountOwnershipTest` (the ownership matrix of the reused
 processors, including the write mutations) and `Unit/Install/AccountPageTest`
-(the menu entry, the controller bootstrap and gate, and the page JS wiring).
+(the menu entry, the controller bootstrap and gate, and the script
+registration order).
 `PermissionsTest` gained the account-controller gate; `PermissionGateTest`
 turns `activitypub_account` off so its granular-permission denial matrix still
 tests the granular gates.
@@ -190,7 +212,7 @@ tests the granular gates.
 | `Unit/Utils/AccountStateTest` | 11 | 25 |
 | `Unit/Processors/AccountProcessorsTest` | 20 | 46 |
 | `Unit/Processors/AccountOwnershipTest` | 22 | 35 |
-| `Unit/Install/AccountPageTest` | 39 | 74 |
+| `Unit/Install/AccountPageTest` | 27 | 37 |
 
 ## The 0.10.0 additions
 
@@ -238,8 +260,8 @@ settings.
 | `Unit/Utils/QueuedDeliveryTest` | 17 | 59 |
 | `Unit/Utils/XpdoDeliveryQueueStoreTest` | 11 | 21 |
 | `Unit/Service/QueuedServiceTest` | 5 | 23 |
-| `Unit/Processors/QueueStatusTest` | 22 | 50 |
-| `Unit/Service/ActorSoftDeleteTest` | 40 | 133 |
+| `Unit/Processors/QueueStatusTest` | 17 | 36 |
+| `Unit/Service/ActorSoftDeleteTest` | 38 | 127 |
 
 `tests/Support/MemoryDeliveryQueueStore.php` is the in-memory
 `DeliveryQueueStore` double: it mirrors the unique activity/inbox/recipient
@@ -255,9 +277,13 @@ by `XpdoDeliveryQueueStoreTest`, whose `exec()` double asserts the SQL shape.
 The actor soft-delete manager visibility: the ActivityStream grid marks a
 pending-deletion actor (and explains a post-purge orphan), the Actors grid
 exposes the **Show deleted** filter, and the Activity grid query keeps the
-joined `actor_deletedon` column. `Unit/Service/ActorSoftDeleteTest` also locks
-the public-surface decision: the actor document, outbox, posts, collections
-and WebFinger keep serving until the purge.
+joined `actor_deletedon` column. PHPUnit covers the query half and the lexicon
+(`activitypub.actor_pending_deletion`, `activitypub.actor_removed` and the
+three `filter_showdeleted` keys); the grid-side rendering is a UI contract
+verified by hand (see [the testing policy](#testing-policy)).
+`Unit/Service/ActorSoftDeleteTest` also locks the public-surface decision: the
+actor document, outbox, posts, collections and WebFinger keep serving until
+the purge.
 
 ## The sanctioned prunes
 
@@ -349,6 +375,134 @@ pinned as the exact row shape instead.
   `FollowerLifecycleTest` §4 (pending delete → Reject, byte-exact, verified),
   §5 (approved delete → Undo), §6 (remove-multiple in row order), §7b
   (unfetchable remote never blocks the delete).
+
+## The presentation sweep
+
+A test-only sweep (no runtime change, no version bump) removed the assertions
+that pinned UI presentation rather than a contract. The rule then was: an
+assertion stays when breaking it means a user or a remote server observes a
+bug; an assertion goes when it pins a widget choice, markup nesting, quoting
+style, source formatting or an exact sentence. The later [JavaScript
+sweep](#the-javascript-test-removal) removed the surviving source-string
+assertions outright.
+
+**Deleted**
+
+- `Unit/Install/StatusPageTest::test_the_composer_is_a_plain_textarea` — the
+  composer is an `Ext.ComponentMgr.isRegistered('modx-texteditor') ?
+  'modx-texteditor' : 'textarea'` choice; pinning `textarea` and banning
+  `modx-texteditor` forbade a supported editor.
+- `Unit/Plugin/ResourceTabTest::test_the_hashtags_hint_is_a_static_desc_
+  paragraph_above_the_field` — pinned the hint's DOM: a `<p>` desc block before
+  the field. The hint now rides an `ext:qtip` on the field label; the key
+  (`activitypub.resource.hashtags_desc`) is still covered.
+- `Unit/Plugin/ResourceTabTest::test_no_css_is_registered` — "exactly zero
+  CSS" is a UI choice; adding a stylesheet is harmless and no user-visible
+  contract depends on the count. (The gating matrix still asserts no injection
+  for the new/missing/tables-not-ready cases.)
+
+**Loosened, then removed**
+
+The JS-side assertions that this sweep had loosened (the tab/panel/combo
+xtypes and `Ext.reg()` literals, the grid marker renderers, the composer
+counter and handler regexes, the queue-banner hide guard, the payload no-op
+submit, the account section/panel registration) no longer exist — the
+[JavaScript sweep](#the-javascript-test-removal) deleted them rather than
+regex-tolerating them. The lexicon keys they referenced stay covered by the
+lexicon tests.
+
+**Still in place (text, not source files)**
+
+- `Unit/Service/ActorSoftDeleteTest::test_the_remove_confirmations_describe_
+  the_soft_delete` — lexicon *wording*, but it is the only place the
+  destructive confirm explains that posts and deliveries survive.
+- `Unit/Conformance/GpmYamlElementsTest` 6a/6b (the README shows the snippet by
+  its real name and no colon-named element) — docs text, but a copy-pasted
+  colon call would not resolve.
+- `Unit/Utils/SiteUrlTest` CLI help tests — the flags are a usage contract,
+  the help lines are text.
+
+## The JavaScript test removal
+
+Binding rule: **no PHPUnit test reads a `.js` file.** The tests below opened a
+manager asset and asserted on its source; each is deleted, not loosened. What
+remained of a shared test is quoted.
+
+| File | Deleted test(s) | Was asserting |
+| --- | --- | --- |
+| `Unit/Install/AccountPageTest` | `test_the_section_registers_the_page_component` | `Ext.extend(activitypub.page.Account, MODx.Component)` and `Ext.reg('activitypub-page-account')` in `sections/account.js` |
+| | `test_the_panel_renders_the_page_component` | `Ext.reg('activitypub-panel-account')` in `widgets/account/panel.js` |
+| | `test_the_js_calls_the_processor_by_fqcn` (8 provider rows) | each account processor FQCN and `class_exists` in review/panel/grids JS |
+| | `test_the_review_box_checks_once_without_polling` | `afterrender → loadSummary`, no `setInterval`/`Ext.TaskManager` in `review.js` |
+| | `test_the_review_box_encodes_dynamic_values` | `Ext.util.Format.htmlEncode` in `review.js` |
+| `Unit/Install/StatusPageTest` | `test_the_panel_carries_the_posts_section` | the posts tab lexicon label and `activitypub-account-posts` xtype in `panel.js` |
+| | `test_the_composer_has_the_audience_select` | audience combo registration, lexicon label and config reads in `posts.js` |
+| | `test_the_counter_uses_the_config_provided_max_length` | `account.maxLength` / `this.maxLength` counter in `posts.js` |
+| | `test_the_client_mirrors_the_server_validation` | `content.trim()`, length cap and the two error keys in `posts.js` |
+| | `test_the_js_calls_the_processor_by_fqcn` (5 provider rows) | Create/Update/Delete/Get/GetList FQCNs and `class_exists` in `posts.js` |
+| | `test_the_edit_and_delete_handlers_are_wired` | `editStatus`/`deleteStatus`/`loadStatus`, `editingId`, confirm box in `posts.js` |
+| | `test_no_change_is_reported_without_claiming_an_update` | `object.changed === false` + unchanged key in `posts.js` |
+| | `test_the_posts_js_does_not_poll` | no `setInterval`/`setTimeout`/`Ext.TaskManager` in `posts.js` |
+| | `test_the_activity_grid_falls_back_to_the_status_excerpt` (2 provider rows) | `status_excerpt` column/renderer and title key in both activity grids |
+| `Unit/Plugin/ResourceTabTest` | `test_the_tab_asset_defines_the_resource_activity_grid` | `activitypub-grid-resource-activity` in `tab.js` |
+| | `test_the_tab_asset_calls_inbound_getlist` | `Inbound\GetList` FQCN literal in `tab.js` |
+| | `test_the_tab_asset_registers_the_type_filter_combo` | `activitypub-combo-resource-activity-type` registration |
+| | `test_the_tab_asset_handles_no_activity_empty_text` | `activitypub.resource.no_activity` literal |
+| | `test_the_tab_asset_submits_the_exclude_in_a_hidden_input` | `name: 'activitypub_exclude'` in `tab.js` |
+| | `test_the_tab_asset_shows_the_excluded_banner` | `activitypub.resource.excluded` literal |
+| | `test_the_hashtags_field_keeps_its_form_name` | `name: 'activitypub_hashtags'` in `tab.js` |
+| | `test_the_combo_empty_texts_stay_behind_hidden_name_inputs` | `hiddenName` for audience and type filter in `tab.js` |
+| `Unit/Processors/QueueStatusTest` | `test_the_panel_renders_the_banner_above_the_tabs` | banner xtype before `modx-tabs` in `home/panel.js` |
+| | `test_the_banner_calls_the_implemented_processor` | GetStatus FQCN in `home/banner.js` (the PHP half was `GetStatus::class` asserted against itself — a tautology) |
+| | `test_the_banner_stays_hidden_when_the_queue_is_unavailable` | `status.queue`/`status.stale` guard around `hide()` in `banner.js` |
+| | `test_the_banner_encodes_the_dynamic_values` | `htmlEncode` in `banner.js` |
+| | `test_the_banner_is_checked_once_without_polling` | `afterrender` check, no interval/task manager in `banner.js` |
+| `Unit/Processors/PayloadReadersTest` | `test_the_payload_window_exists` | `assertFileExists` on `payload/window.js` |
+| | `test_the_grid_wires_the_menu_item` (3 provider rows) | GetPayload FQCN + `viewPayload` in the three grids |
+| | `test_the_window_encodes_the_payload_text` | `htmlEncode` in `payload/window.js` |
+| | `test_the_window_has_a_no_op_submit` | `submit: function (...) { return false; }` in `window.js` |
+| `Unit/Service/ActorSoftDeleteTest` | `test_the_activity_grid_marks_pending_deletion` | `actor_deletedon` read and the two status keys in `activity/grid.js` |
+| | `test_the_actor_grid_wires_the_show_deleted_filter` | `baseParams.showdeleted`, pager reset, combo registration, marker read in `actor/grid.js` |
+
+**Kept** (they read PHP): `AccountPageTest::test_the_controller_loads_the_widgets_before_the_section`
+(quoted below), `StatusPageTest::test_the_controller_loads_posts_between_grids_and_panel`,
+`QueueStatusTest::test_the_banner_widget_is_loaded_before_the_home_panel`,
+`PayloadReadersTest::test_the_window_loads_after_the_remote_grid` /
+`test_the_window_loads_before_the_home_panel`, and
+`ResourceTabTest::test_two_scripts_registered_with_the_lit_buster`.
+
+```php
+// AccountPageTest — the scripts Account.php registers, in order
+$review  = strpos($source, 'widgets/account/review.js');
+$grids   = strpos($source, 'widgets/account/grids.js');
+$panel   = strpos($source, 'widgets/account/panel.js');
+$section = strpos($source, 'sections/account.js');
+self::assertTrue(
+    $review !== false && $grids !== false && $panel !== false && $section !== false
+    && $review < $grids && $grids < $panel && $panel < $section
+);
+```
+
+**Now unguarded — smoke-test by hand after UI edits**
+
+- every manager xtype/`Ext.reg()` registration (account page, panel, posts
+  composer, status audience combo, resource tab, type filter combo, actor
+  show-deleted combo);
+- processor FQCN strings in `posts.js`, `review.js`, `panel.js`, `grids.js`,
+  the three payload grids and `tab.js` (a typo surfaces as a failing AJAX call
+  in the manager, not in PHPUnit);
+- the payload-view menu wiring (`viewPayload`), the payload window itself and
+  its `htmlEncode` escaping;
+- the composer's client-side validation/counter and the unchanged-status
+  message;
+- the edit/delete handlers and the delete confirmation;
+- the no-polling design of the review box and the queue banner;
+- the queue banner's hide guard and load order inside the panel;
+- the activity grids' `status_excerpt` fallback and soft-delete marker
+  renderers, and the actor grid's show-deleted filter;
+- the `activitypub_hashtags` / `activitypub_exclude` form names and the
+  `hiddenName` combos the resource-tab POST depends on (the PHP side reads
+  these POST keys, so a rename breaks saves without a failing test).
 
 ## The stubbing approach
 

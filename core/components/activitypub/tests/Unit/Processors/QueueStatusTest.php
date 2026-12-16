@@ -10,12 +10,12 @@ use MatDave\ActivityPub\Tests\Support\Seeds;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The delivery queue health probe and its manager banner.
+ * The delivery queue health probe.
  *
  * The probe raises stale only for a live pending/sending row at or beyond the
  * 90-minute threshold; dead is the normal terminal outcome and sent is done,
  * so neither may pin a banner. It degrades to queue:false before the table
- * exists, and the manager banner is wired to this exact processor class.
+ * exists.
  */
 final class QueueStatusTest extends TestCase
 {
@@ -187,11 +187,6 @@ final class QueueStatusTest extends TestCase
         return dirname(__DIR__, 3);
     }
 
-    private static function repoRoot(): string
-    {
-        return dirname(__DIR__, 6);
-    }
-
     private static function read(string $path): string
     {
         $contents = file_get_contents($path);
@@ -205,43 +200,6 @@ final class QueueStatusTest extends TestCase
         $banner = strpos($home, 'mgr/widgets/home/banner.js');
         $panel = strpos($home, 'mgr/widgets/home/panel.js');
         self::assertTrue($banner !== false && $panel !== false && $banner < $panel);
-    }
-
-    public function test_the_panel_renders_the_banner_above_the_tabs(): void
-    {
-        $panel = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/home/panel.js');
-        $banner = strpos($panel, "xtype: 'activitypub-queue-banner'");
-        $tabs = strpos($panel, "xtype: 'modx-tabs'");
-        self::assertTrue($banner !== false && $tabs !== false && $banner < $tabs);
-    }
-
-    public function test_the_banner_calls_the_implemented_processor(): void
-    {
-        self::assertSame('MatDave\\ActivityPub\\Processors\\Queue\\GetStatus', GetStatus::class);
-        self::assertTrue(class_exists(GetStatus::class));
-
-        $banner = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/home/banner.js');
-        self::assertTrue(str_contains($banner, str_replace('\\', '\\\\', GetStatus::class)));
-    }
-
-    public function test_the_banner_stays_hidden_when_the_queue_is_unavailable(): void
-    {
-        $banner = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/home/banner.js');
-        self::assertStringContainsString('if (!status.queue || !status.stale)', $banner);
-    }
-
-    public function test_the_banner_encodes_the_dynamic_values(): void
-    {
-        $banner = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/home/banner.js');
-        self::assertStringContainsString('Ext.util.Format.htmlEncode', $banner);
-    }
-
-    public function test_the_banner_is_checked_once_without_polling(): void
-    {
-        $banner = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/home/banner.js');
-        self::assertStringContainsString("this.on('afterrender', this.check, this);", $banner);
-        self::assertStringNotContainsString('setInterval', $banner);
-        self::assertStringNotContainsString('Ext.TaskManager', $banner);
     }
 
     /** @return array<string, string> the lexicon keys of default.inc.php */

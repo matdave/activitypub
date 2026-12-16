@@ -701,17 +701,6 @@ final class PayloadReadersTest extends TestCase
         self::assertArrayHasKey($key, self::lexicon());
     }
 
-    /** 8 the payload window exists next to the widgets */
-    public function test_the_payload_window_exists(): void
-    {
-        self::assertFileExists($this->repoRoot() . '/assets/components/activitypub/js/mgr/widgets/payload/window.js');
-    }
-
-    private function repoRoot(): string
-    {
-        return dirname(__DIR__, 6);
-    }
-
     private static function homeFile(): string
     {
         return file_get_contents(__DIR__ . '/../../../src/Controllers/Home.php');
@@ -733,37 +722,5 @@ final class PayloadReadersTest extends TestCase
         $windowPos = strpos($home, 'mgr/widgets/payload/window.js');
         $panelPos = strpos($home, 'mgr/widgets/home/panel.js');
         self::assertTrue($windowPos !== false && $panelPos !== false && $windowPos < $panelPos);
-    }
-
-    /** 8 the grids wire the menu item */
-    public static function payloadGridsProvider(): array
-    {
-        $root = dirname(__DIR__, 6) . '/assets/components/activitypub/js/mgr/widgets';
-        return [
-            [$root . '/inbound/grid.js', 'Inbound\\\\GetPayload'],
-            [$root . '/activity/grid.js', 'Activity\\\\GetPayload'],
-            [$root . '/remote/grid.js', 'Outbound\\\\GetPayload'],
-        ];
-    }
-
-    #[\PHPUnit\Framework\Attributes\DataProvider('payloadGridsProvider')]
-    public function test_the_grid_wires_the_menu_item(string $file, string $action): void
-    {
-        $js = file_get_contents($file);
-        self::assertTrue(str_contains($js, $action) && str_contains($js, 'viewPayload'), $file);
-    }
-
-    /** 8 the window encodes the payload text */
-    public function test_the_window_encodes_the_payload_text(): void
-    {
-        $window = file_get_contents($this->repoRoot() . '/assets/components/activitypub/js/mgr/widgets/payload/window.js');
-        self::assertStringContainsString('htmlEncode', $window);
-    }
-
-    /** 8 the window has a no-op submit */
-    public function test_the_window_has_a_no_op_submit(): void
-    {
-        $window = file_get_contents($this->repoRoot() . '/assets/components/activitypub/js/mgr/widgets/payload/window.js');
-        self::assertTrue(str_contains($window, 'submit: function () {') && str_contains($window, 'return false;'));
     }
 }

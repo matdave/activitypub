@@ -62,7 +62,7 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
                 'phptype' => 'integer',
                 'null' => true,
             ),
-            'status' =>
+            'status' => 
             array (
                 'dbtype' => 'int',
                 'attributes' => 'unsigned',
@@ -142,15 +142,15 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
                     ),
                 ),
             ),
-            'status' =>
+            'status' => 
             array (
                 'alias' => 'status',
                 'primary' => false,
                 'unique' => false,
                 'type' => 'BTREE',
-                'columns' =>
+                'columns' => 
                 array (
-                    'status' =>
+                    'status' => 
                     array (
                         'length' => '',
                         'collation' => 'A',
@@ -185,7 +185,7 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
                 'cardinality' => 'one',
                 'owner' => 'foreign',
             ),
-            'Status' =>
+            'Status' => 
             array (
                 'class' => 'MatDave\\ActivityPub\\Model\\Status',
                 'local' => 'status',

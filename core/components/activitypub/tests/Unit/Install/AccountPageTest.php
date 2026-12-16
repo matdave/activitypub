@@ -3,9 +3,6 @@
 namespace MatDave\ActivityPub\Tests\Unit\Install;
 
 use MatDave\ActivityPub\Controllers\Account;
-use MatDave\ActivityPub\Processors\Account\GetSummary;
-use MatDave\ActivityPub\Processors\Account\MarkSeen;
-use MatDave\ActivityPub\Processors\Account\SavePreferences;
 use MatDave\ActivityPub\Tests\Support\ConditionModx;
 use MatDave\ActivityPub\Tests\Support\GpmYaml;
 use MatDave\ActivityPub\Utils\Permissions;
@@ -13,8 +10,9 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The wiring of the separate My ActivityPub page: its menu entry, the
- * controller bootstrap and gate, and the JS files of the page. The admin
- * page's tab order is untouched (QueueStatusTest keeps that assertion).
+ * controller bootstrap and gate, and the script registration of the page.
+ * The admin page's tab order is untouched (QueueStatusTest keeps that
+ * assertion).
  */
 final class AccountPageTest extends TestCase
 {
@@ -111,64 +109,7 @@ final class AccountPageTest extends TestCase
         self::assertStringContainsString('Permissions::ACCOUNT', $source);
     }
 
-    // --- the JS -------------------------------------------------------------
-
-    public function test_the_section_registers_the_page_component(): void
-    {
-        $js = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/sections/account.js');
-
-        self::assertStringContainsString('activitypub.page.Account = function', $js);
-        self::assertStringContainsString('Ext.extend(activitypub.page.Account, MODx.Component)', $js);
-        self::assertStringContainsString("Ext.reg('activitypub-page-account'", $js);
-    }
-
-    public function test_the_panel_renders_the_page_component(): void
-    {
-        $js = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/account/panel.js');
-
-        self::assertStringContainsString("Ext.reg('activitypub-panel-account'", $js);
-        self::assertStringContainsString('activitypub-account-tabs', $js);
-    }
-
-    /** @return array<string, array{0: string, 1: string}> */
-    public static function processorWiringProvider(): array
-    {
-        $root = self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/account/';
-
-        return [
-            'GetSummary' => [GetSummary::class, $root . 'review.js'],
-            'SavePreferences' => [SavePreferences::class, $root . 'review.js'],
-            'MarkSeen' => [MarkSeen::class, $root . 'panel.js'],
-            'Activity/GetList' => [\MatDave\ActivityPub\Processors\Activity\GetList::class, $root . 'grids.js'],
-            'Inbound/GetList' => [\MatDave\ActivityPub\Processors\Inbound\GetList::class, $root . 'grids.js'],
-            'Follower/GetList' => [\MatDave\ActivityPub\Processors\Follower\GetList::class, $root . 'grids.js'],
-            'Follower/UpdateFromGrid' => [\MatDave\ActivityPub\Processors\Follower\UpdateFromGrid::class, $root . 'grids.js'],
-            'Follower/Remove' => [\MatDave\ActivityPub\Processors\Follower\Remove::class, $root . 'grids.js'],
-        ];
-    }
-
-    #[\PHPUnit\Framework\Attributes\DataProvider('processorWiringProvider')]
-    public function test_the_js_calls_the_processor_by_fqcn(string $class, string $file): void
-    {
-        self::assertTrue(class_exists($class), $class);
-        self::assertStringContainsString(str_replace('\\', '\\\\', $class), self::read($file));
-    }
-
-    public function test_the_review_box_checks_once_without_polling(): void
-    {
-        $js = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/account/review.js');
-
-        self::assertStringContainsString("this.on('afterrender', this.loadSummary, this);", $js);
-        self::assertStringNotContainsString('setInterval', $js);
-        self::assertStringNotContainsString('Ext.TaskManager', $js);
-    }
-
-    public function test_the_review_box_encodes_dynamic_values(): void
-    {
-        $js = self::read(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/account/review.js');
-
-        self::assertStringContainsString('Ext.util.Format.htmlEncode', $js);
-    }
+    // --- the script registration --------------------------------------------
 
     public function test_the_controller_loads_the_widgets_before_the_section(): void
     {

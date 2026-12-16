@@ -54,7 +54,7 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
                 'null' => false,
                 'default' => 0,
             ),
-            'status' =>
+            'status' => 
             array (
                 'dbtype' => 'int',
                 'attributes' => 'unsigned',
@@ -157,15 +157,15 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
                     ),
                 ),
             ),
-            'status' =>
+            'status' => 
             array (
                 'alias' => 'status',
                 'primary' => false,
                 'unique' => false,
                 'type' => 'BTREE',
-                'columns' =>
+                'columns' => 
                 array (
-                    'status' =>
+                    'status' => 
                     array (
                         'length' => '',
                         'collation' => 'A',
@@ -216,7 +216,7 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
                 'cardinality' => 'one',
                 'owner' => 'foreign',
             ),
-            'Status' =>
+            'Status' => 
             array (
                 'class' => 'MatDave\\ActivityPub\\Model\\Status',
                 'local' => 'status',

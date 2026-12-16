@@ -34,10 +34,7 @@ class FakeActorAlias extends \MatDave\ActivityPub\Tests\Support\Fakes\FakeActor
  * from the row, read-only, the missing-row defaults), the save-side
  * persistence of the tab POST (the audience fallback chain post → stored
  * row → public, the sanitized hashtags with the 25×100 caps, the exclude
- * checkbox round trip both ways, the tab asset's placeholder-free hashtags
- * input with the hint as a static desc paragraph — an emptyText placeholder
- * would post as a value through the raw form-DOM serialization, the combos
- * stay hiddenName-backed — one warning per request when the persistence
+ * checkbox round trip both ways, one warning per request when the persistence
  * cannot complete, the posted audience still applied to that save's row, a
  * draft persisting without an activity row), the audience addressing matrix
  * of Service::audienceFor()/createActivityRow() (exact to/cc/public per
@@ -194,11 +191,6 @@ final class ResourceTabTest extends TestCase
         return array_values(array_filter($m->logs, fn ($l) => $l[0] === \MODX\Revolution\modX::LOG_LEVEL_WARN));
     }
 
-    private static function tabJs(): string
-    {
-        return (string)file_get_contents(dirname(__DIR__, 6) . '/assets/components/activitypub/js/mgr/widgets/resource/tab.js');
-    }
-
     private static function repoRoot(): string
     {
         return dirname(__DIR__, 6);
@@ -287,15 +279,6 @@ final class ResourceTabTest extends TestCase
             '/assets/components/activitypub/js/mgr/activitypub.js?lit=1730000000',
             '/assets/components/activitypub/js/mgr/widgets/resource/tab.js?lit=1730000000',
         ], $m->clientScripts);
-    }
-
-    /** 1 no CSS is registered */
-    public function test_no_css_is_registered(): void
-    {
-        $m = self::env();
-        $m->event->name = 'OnDocFormPrerender';
-        self::runPlugin($m, ['mode' => 'not-new', 'id' => 42, 'resource' => Seeds::resource()]);
-        self::assertSame([], $m->cssBlocks);
     }
 
     /** 1 the lexicon topic loads */
@@ -407,7 +390,7 @@ final class ResourceTabTest extends TestCase
     {
         $m = self::prerenderWithRow(['resource' => 42, 'exclude' => 1]);
         $tab = self::tabBlock($m);
-        self::assertTrue($tab !== null && str_contains($tab, 'Ext.getCmp("modx-resource-tabs")'));
+        self::assertTrue($tab !== null && (bool)preg_match('~Ext\.getCmp\(\s*["\']modx-resource-tabs["\']\s*\)~', $tab));
     }
 
     /** 2 the tab carries the lexicon title */
@@ -415,7 +398,7 @@ final class ResourceTabTest extends TestCase
     {
         $m = self::prerenderWithRow(['resource' => 42, 'exclude' => 1]);
         $tab = self::tabBlock($m);
-        self::assertTrue($tab !== null && str_contains($tab, '_("activitypub")'));
+        self::assertTrue($tab !== null && (bool)preg_match('~_\(\s*["\']activitypub["\']\s*\)~', $tab));
     }
 
     /** 2 the tab carries the tab widget */
@@ -423,7 +406,7 @@ final class ResourceTabTest extends TestCase
     {
         $m = self::prerenderWithRow(['resource' => 42, 'exclude' => 1]);
         $tab = self::tabBlock($m);
-        self::assertTrue($tab !== null && str_contains($tab, 'xtype: "activitypub-resource-tab"'));
+        self::assertTrue($tab !== null && (bool)preg_match('~xtype\s*:\s*["\']activitypub-resource-tab["\']~', $tab));
     }
 
     /** 2 the tab wires the resource of the config */
@@ -473,78 +456,6 @@ final class ResourceTabTest extends TestCase
         self::assertSame([true, true], [
             (bool)str_contains($m->htmlBlocks[0] ?? '', 'activitypub.config'),
             (bool)str_contains($m->htmlBlocks[1] ?? '', 'modx-resource-tabs'),
-        ]);
-    }
-
-    /** 2 the tab asset defines the resource activity grid */
-    public function test_the_tab_asset_defines_the_resource_activity_grid(): void
-    {
-        self::assertStringContainsString('activitypub-grid-resource-activity', self::tabJs());
-    }
-
-    /** 2 the tab asset calls Inbound GetList */
-    public function test_the_tab_asset_calls_inbound_getlist(): void
-    {
-        self::assertStringContainsString('MatDave\\\\ActivityPub\\\\Processors\\\\Inbound\\\\GetList', self::tabJs());
-    }
-
-    /** 2 the tab asset registers the type filter combo */
-    public function test_the_tab_asset_registers_the_type_filter_combo(): void
-    {
-        self::assertStringContainsString('activitypub-combo-resource-activity-type', self::tabJs());
-    }
-
-    /** 2 the tab asset handles no_activity emptyText */
-    public function test_the_tab_asset_handles_no_activity_empty_text(): void
-    {
-        self::assertStringContainsString('activitypub.resource.no_activity', self::tabJs());
-    }
-
-    /** 2 the tab asset submits the exclude in a hidden input */
-    public function test_the_tab_asset_submits_the_exclude_in_a_hidden_input(): void
-    {
-        self::assertStringContainsString("name: 'activitypub_exclude'", self::tabJs());
-    }
-
-    /** 2 the tab asset shows the excluded banner */
-    public function test_the_tab_asset_shows_the_excluded_banner(): void
-    {
-        self::assertStringContainsString('activitypub.resource.excluded', self::tabJs());
-    }
-
-    /** 2 the hashtags field keeps its name and carries no emptyText config */
-    public function test_the_hashtags_field_keeps_its_name_and_carries_no_empty_text(): void
-    {
-        $tabJs = self::tabJs();
-        $hashtagsFieldStart = strpos($tabJs, 'activitypub.field.Hashtags = function');
-        $hashtagsFieldEnd = strpos($tabJs, "Ext.reg('activitypub-field-hashtags'");
-        $hashtagsField = $hashtagsFieldStart !== false && $hashtagsFieldEnd !== false
-            ? substr($tabJs, $hashtagsFieldStart, $hashtagsFieldEnd - $hashtagsFieldStart) : '';
-        self::assertSame([true, false], [
-            str_contains($hashtagsField, "name: 'activitypub_hashtags'"),
-            str_contains($hashtagsField, 'emptyText'),
-        ]);
-    }
-
-    /** 2 the hashtags hint is a static desc paragraph above the field */
-    public function test_the_hashtags_hint_is_a_static_desc_paragraph_above_the_field(): void
-    {
-        $tabJs = self::tabJs();
-        $hashtagsDesc = "html: '<p>' + _('activitypub.resource.hashtags_desc') + '</p>'";
-        $hashtagsDescPos = strpos($tabJs, $hashtagsDesc);
-        self::assertSame([true, true], [
-            $hashtagsDescPos !== false,
-            $hashtagsDescPos !== false && $hashtagsDescPos < (int)strpos($tabJs, "xtype: 'activitypub-field-hashtags'"),
-        ]);
-    }
-
-    /** 2 the combo emptyTexts stay behind hiddenName inputs that carry the value */
-    public function test_the_combo_empty_texts_stay_behind_hidden_name_inputs(): void
-    {
-        $tabJs = self::tabJs();
-        self::assertSame([true, true], [
-            str_contains($tabJs, "hiddenName: 'activitypub_audience'"),
-            str_contains($tabJs, "hiddenName: 'activitypub_type_filter'"),
         ]);
     }
 

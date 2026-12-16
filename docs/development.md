@@ -64,6 +64,18 @@ subset.
 
 Run it before submitting changes; a change to a builder field is caught byte for byte, since several tests assert exact JSON.
 
+### JavaScript syntax check
+
+The manager assets under `assets/components/activitypub/js/` are not covered by PHPUnit — no test may read a `.js` file (see the testing policy in `core/components/activitypub/tests/README.md`). Instead `tests/tools/check-js.sh` parses every one of them with `node --check`:
+
+```sh
+cd core/components/activitypub
+composer check-js                  # the script through the composer scripts block
+sh tests/tools/check-js.sh         # or run it directly
+```
+
+It walks the JS root in a deterministic order, keeps going after a failing file and exits `1` if any file does not parse, printing the path and node's error. It checks **syntax only** — behaviour, xtypes and manager wiring are verified by running the manager page. When `node` is not on `PATH` the script prints `SKIP: node not installed; JavaScript syntax was not checked` and exits `0`, so a machine without Node never reports a false failure; run it by hand or in CI where Node is available.
+
 ## The GPM build
 
 `_build/gpm.yaml` defines the package: the menu, the plugin with its events, the snippet, the system settings and the database tables. There are **no template variables** since 0.6.0 — the per-resource state lives in the `ap_resource` table and the manager tab; installs upgrading from pre-0.6.0 states are not auto-migrated (see [Installation → Upgrading](./installation.md#upgrading)). `build.scriptsAfter` runs `_build/scripts/lit.gpm.php` (writes the `activitypub.lit` setting on install — a cache-bust marker for the manager assets) and `_build/scripts/clear_compiled.gpm.php` (clears the compiled PHP-DI container cache, so stale compiled wiring never survives an upgrade). The transport packages `_build/`, `core/` and `assets/` — nothing else.

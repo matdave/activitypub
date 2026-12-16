@@ -416,28 +416,6 @@ final class ActorSoftDeleteTest extends TestCase
         })();
     }
 
-    public function test_the_activity_grid_marks_pending_deletion(): void
-    {
-        $js = file_get_contents(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/activity/grid.js');
-
-        self::assertStringContainsString("'actor_deletedon'", $js);
-        self::assertMatchesRegularExpression("~dataIndex: 'actor_username'.*?renderer: function~s", $js);
-        self::assertMatchesRegularExpression("~renderer: function.*?record.get\\('actor_deletedon'\\)~s", $js);
-        self::assertStringContainsString('activitypub.actor_pending_deletion', $js);
-        self::assertStringContainsString('activitypub.actor_removed', $js);
-    }
-
-    public function test_the_actor_grid_wires_the_show_deleted_filter(): void
-    {
-        $js = file_get_contents(self::repoRoot() . '/assets/components/activitypub/js/mgr/widgets/actor/grid.js');
-
-        self::assertStringContainsString("'deletedon'", $js);
-        self::assertStringContainsString('baseParams.showdeleted', $js);
-        self::assertStringContainsString('changePage(1)', $js);
-        self::assertStringContainsString('activitypub-combo-actor-showdeleted', $js);
-        self::assertMatchesRegularExpression("~dataIndex: 'username'.*?record.get\\('deletedon'\\)~s", $js);
-    }
-
     /** @return array<int, array{0: string}> */
     public static function managerSoftDeleteLexiconProvider(): array
     {
