@@ -87,6 +87,8 @@ activitypub.grid.AccountActivity = function (config) {
         autoHeight: true,
         paging: true,
         remoteSort: true,
+        sortBy: 'createdon',
+        sortDir: 'DESC',
         grouping: true,
         groupBy: 'resource',
         groupingConfig: {
@@ -121,7 +123,7 @@ activitypub.grid.AccountActivity = function (config) {
                 sortable: true
             },
             {
-                header: _('activitypub.field.pagetitle'),
+                header: _('activitypub.field.summary'),
                 dataIndex: 'resource_pagetitle',
                 renderer: function (value, metaData, record) {
                     if (value) {
@@ -198,6 +200,8 @@ activitypub.grid.AccountInbound = function (config) {
         autoHeight: true,
         paging: true,
         remoteSort: false,
+        sortBy: 'createdon',
+        sortDir: 'DESC',
         autoExpandColumn: 'target',
         emptyText: _('activitypub.account.empty_inbound'),
         columns: [
@@ -315,6 +319,8 @@ activitypub.grid.AccountFollower = function (config) {
         autoHeight: true,
         paging: true,
         remoteSort: false,
+        sortBy: 'createdon',
+        sortDir: 'DESC',
         autoExpandColumn: 'user',
         emptyText: _('activitypub.account.empty_followers'),
         columns: [

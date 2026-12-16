@@ -70,6 +70,8 @@ activitypub.grid.AccountStatus = function (config) {
         autoHeight: true,
         paging: true,
         remoteSort: true,
+        sortBy: 'createdon',
+        sortDir: 'DESC',
         autoExpandColumn: 'excerpt',
         emptyText: _('activitypub.status.empty'),
         columns: [

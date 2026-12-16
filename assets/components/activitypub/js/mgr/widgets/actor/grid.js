@@ -55,6 +55,8 @@ activitypub.grid.Actor = function (config) {
         autoHeight: true,
         paging: true,
         remoteSort: true,
+        sortBy: 'username',
+        sortDir: 'ASC',
         autoExpandColumn: 'username',
         sm: this.sm,
         columns: [

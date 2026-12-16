@@ -28,6 +28,8 @@ activitypub.grid.Activity = function (config) {
         autoHeight: true,
         paging: true,
         remoteSort: true,
+        sortBy: 'createdon',
+        sortDir: 'DESC',
         autoExpandColumn: 'summary',
         sm: this.sm,
         columns: [

@@ -59,11 +59,12 @@ activitypub.panel.AccountToggles = function (config) {
     var types = prefs.types || {};
     Ext.apply(config, {
         border: false,
-        layout: 'column',
         defaults: {
-            columnWidth: 0.25,
             border: false,
             hideLabel: true
+        },
+        style: {
+            marginTop: '10px'
         },
         items: [
             this.getToggle('like', types.like),
