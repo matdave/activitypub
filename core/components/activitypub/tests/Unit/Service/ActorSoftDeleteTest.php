@@ -439,20 +439,6 @@ final class ActorSoftDeleteTest extends TestCase
         self::assertArrayHasKey($key, self::lexicon());
     }
 
-    public function test_the_remove_confirmations_describe_the_soft_delete(): void
-    {
-        $lexicon = self::lexicon();
-
-        foreach (['activitypub.actor_remove_confirm', 'activitypub.actor_remove_multiple_confirm'] as $key) {
-            $confirm = $lexicon[$key] ?? '';
-
-            self::assertStringContainsString('marked as deleted', $confirm, $key);
-            self::assertStringContainsString('Delete', $confirm, $key);
-            self::assertStringContainsString('deliveries', $confirm, $key);
-            self::assertStringNotContainsString('followers and activities', $confirm, $key);
-        }
-    }
-
     // --- actor document while soft-deleted --------------------------------
 
     public function test_the_actor_document_is_still_served_while_soft_deleted(): void

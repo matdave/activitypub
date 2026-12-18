@@ -140,11 +140,39 @@ conversion (equal or higher: a few old checks were split).
 | `ap_phase65b_test.php` | 105 | `Unit/Utils/SiteUrlTest` | 105 |
 | `ap_posts_redirect_test.php` | 32 | `Unit/Api/PostsRedirectTest` | 31 |
 
-The version-literal check (`0.16.1` in `_build/gpm.yaml` matching
+The version-literal check (`0.18.0` in `_build/gpm.yaml` matching
 `Service::VERSION`) stays inline in `Unit/Plugin/ResourceTabTest` and is also
 covered by `Unit/Service/SendOutboundTest`; it is deliberately **not**
 duplicated in the Conformance suite. Lexicon assertions stayed inline where
 they lived (the manager-UI sections of the processors tests).
+
+## The 0.18.0 additions
+
+The self-service My ActivityPub profile editor adds
+`Unit/Processors/AccountUpdateActorTest` (updates the caller's own actor,
+ignores forged identity and key fields and another actor id, validates the type
+and the approval boolean, clamps long values like `Actor/Create`, refuses
+missing or soft-deleted actors, reports a save failure and enforces the
+login/account gate), `Unit/Processors/ActorProfileFederationTest` (a profile
+edit federates one `Update{Person}` per approved follower inbox through the
+shared update document and queue path; no-op saves, owner-only admin saves,
+ignored usernames, invalid types and soft-deleted actors send nothing; a failed
+delivery keeps the save and logs a warning) and extends
+`Unit/Processors/AccountProcessorsTest` with the
+raw editable actor fields in the summary. `Unit/Install/AccountPageTest` now
+pins the renamed widget load order (`notifications.js`, `grids.js`, `posts.js`,
+`profile.js`, `credential.js`, `panel.js`, `sections/account.js`) and the new
+`activitypub.account.tab_*` / `count_*` / profile lexicon keys;
+`Unit/Install/StatusPageTest` no longer expects the moved `status.tab_posts`.
+
+| Class | Tests | Assertions |
+| --- | --- | --- |
+| `Unit/Processors/AccountUpdateActorTest` | 23 | 94 |
+| `Unit/Processors/ActorProfileFederationTest` | 13 | 46 |
+| `Unit/Processors/AccountProcessorsTest` | 23 | 64 |
+| `Unit/Install/AccountPageTest` | 47 | 57 |
+
+Full suite: 2721 tests, 5097 assertions (Unit 2601/4827, Conformance 120/270).
 
 ## The 0.14.0 additions
 
@@ -579,14 +607,17 @@ lexicon tests.
 
 **Still in place (text, not source files)**
 
-- `Unit/Service/ActorSoftDeleteTest::test_the_remove_confirmations_describe_
-  the_soft_delete` — lexicon *wording*, but it is the only place the
-  destructive confirm explains that posts and deliveries survive.
 - `Unit/Conformance/GpmYamlElementsTest` 6a/6b (the README shows the snippet by
   its real name and no colon-named element) — docs text, but a copy-pasted
   colon call would not resolve.
 - `Unit/Utils/SiteUrlTest` CLI help tests — the flags are a usage contract,
   the help lines are text.
+
+The two lexicon *wording* tests (`ActorRenameProcessorTest::test_the_
+confirmation_states_the_consequences` and
+`ActorSoftDeleteTest::test_the_remove_confirmations_describe_the_soft_delete`)
+were removed along with this sweep: copy is not a contract, so the strings
+stay covered only by the lexicon key-existence tests.
 
 ## The JavaScript test removal
 
@@ -599,8 +630,8 @@ remained of a shared test is quoted.
 | `Unit/Install/AccountPageTest` | `test_the_section_registers_the_page_component` | `Ext.extend(activitypub.page.Account, MODx.Component)` and `Ext.reg('activitypub-page-account')` in `sections/account.js` |
 | | `test_the_panel_renders_the_page_component` | `Ext.reg('activitypub-panel-account')` in `widgets/account/panel.js` |
 | | `test_the_js_calls_the_processor_by_fqcn` (8 provider rows) | each account processor FQCN and `class_exists` in review/panel/grids JS |
-| | `test_the_review_box_checks_once_without_polling` | `afterrender → loadSummary`, no `setInterval`/`Ext.TaskManager` in `review.js` |
-| | `test_the_review_box_encodes_dynamic_values` | `Ext.util.Format.htmlEncode` in `review.js` |
+| | `test_the_review_box_checks_once_without_polling` | `afterrender → loadSummary`, no `setInterval`/`Ext.TaskManager` in `notifications.js` |
+| | `test_the_review_box_encodes_dynamic_values` | `Ext.util.Format.htmlEncode` in `notifications.js` |
 | `Unit/Install/StatusPageTest` | `test_the_panel_carries_the_posts_section` | the posts tab lexicon label and `activitypub-account-posts` xtype in `panel.js` |
 | | `test_the_composer_has_the_audience_select` | audience combo registration, lexicon label and config reads in `posts.js` |
 | | `test_the_counter_uses_the_config_provided_max_length` | `account.maxLength` / `this.maxLength` counter in `posts.js` |
@@ -639,13 +670,18 @@ remained of a shared test is quoted.
 
 ```php
 // AccountPageTest — the scripts Account.php registers, in order
-$review  = strpos($source, 'widgets/account/review.js');
-$grids   = strpos($source, 'widgets/account/grids.js');
-$panel   = strpos($source, 'widgets/account/panel.js');
-$section = strpos($source, 'sections/account.js');
+$notifications = strpos($source, 'widgets/account/notifications.js');
+$grids         = strpos($source, 'widgets/account/grids.js');
+$posts         = strpos($source, 'widgets/account/posts.js');
+$profile       = strpos($source, 'widgets/account/profile.js');
+$credential    = strpos($source, 'widgets/account/credential.js');
+$panel         = strpos($source, 'widgets/account/panel.js');
+$section       = strpos($source, 'sections/account.js');
 self::assertTrue(
-    $review !== false && $grids !== false && $panel !== false && $section !== false
-    && $review < $grids && $grids < $panel && $panel < $section
+    $notifications !== false && $grids !== false && $posts !== false
+    && $profile !== false && $credential !== false && $panel !== false && $section !== false
+    && $notifications < $grids && $grids < $posts && $posts < $profile
+    && $profile < $credential && $credential < $panel && $panel < $section
 );
 ```
 
@@ -654,7 +690,7 @@ self::assertTrue(
 - every manager xtype/`Ext.reg()` registration (account page, panel, posts
   composer, status audience combo, resource tab, type filter combo, actor
   show-deleted combo);
-- processor FQCN strings in `posts.js`, `review.js`, `panel.js`, `grids.js`,
+- processor FQCN strings in `posts.js`, `notifications.js`, `profile.js`, `panel.js`, `grids.js`,
   the three payload grids and `tab.js` (a typo surfaces as a failing AJAX call
   in the manager, not in PHPUnit);
 - the payload-view menu wiring (`viewPayload`), the payload window itself and
@@ -662,7 +698,7 @@ self::assertTrue(
 - the composer's client-side validation/counter and the unchanged-status
   message;
 - the edit/delete handlers and the delete confirmation;
-- the no-polling design of the review box and the queue banner;
+- the no-polling design of the notification box and the queue banner;
 - the queue banner's hide guard and load order inside the panel;
 - the activity grids' `status_excerpt` fallback and soft-delete marker
   renderers, and the actor grid's show-deleted filter;

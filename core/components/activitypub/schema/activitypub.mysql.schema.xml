@@ -32,6 +32,7 @@
         <composite alias="Aliases" class="MatDave\ActivityPub\Model\ActorAlias" local="id" foreign="actor" cardinality="many" owner="local" />
         <composite alias="Credentials" class="MatDave\ActivityPub\Model\Credential" local="id" foreign="actor" cardinality="many" owner="local" />
         <composite alias="Crossposts" class="MatDave\ActivityPub\Model\Crosspost" local="id" foreign="actor" cardinality="many" owner="local" />
+        <composite alias="Notifications" class="MatDave\ActivityPub\Model\Notification" local="id" foreign="actor" cardinality="many" owner="local" />
     </object>
     <object class="ActorAlias" table="ap_actor_alias">
         <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
@@ -150,6 +151,27 @@
 
         <aggregate alias="Resource" class="MODX\Revolution\modResource" local="resource" foreign="id" cardinality="one" owner="foreign" />
         <aggregate alias="Status" class="MatDave\ActivityPub\Model\Status" local="status" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="Notification" table="ap_notification">
+        <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="type" dbtype="varchar" precision="16" phptype="string" null="false" />
+        <field key="source" dbtype="varchar" precision="255" phptype="string" null="false" default="" />
+        <field key="target" dbtype="varchar" precision="255" phptype="string" null="false" default="" />
+        <field key="inbound" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+        </index>
+        <index alias="actor_type" name="actor_type" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+            <column key="type" length="" collation="A" null="false" />
+        </index>
+        <index alias="inbound" name="inbound" primary="false" unique="false" type="BTREE">
+            <column key="inbound" length="" collation="A" null="true" />
+        </index>
+
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
     </object>
     <object class="Outbound" table="ap_outbound">
         <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />

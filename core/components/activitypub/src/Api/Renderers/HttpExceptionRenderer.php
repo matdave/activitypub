@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Api\Renderers;
 
+use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use Slim\Error\AbstractErrorRenderer;
 use Slim\Interfaces\ErrorRendererInterface;
 use Throwable;
@@ -17,36 +18,34 @@ class HttpExceptionRenderer extends AbstractErrorRenderer
      */
     public function __invoke(Throwable $exception, bool $displayErrorDetails, ?ErrorRendererInterface $fallBackRenderer = null): string
     {
-        if ($exception instanceof \MatDave\ActivityPub\Api\Exceptions\RestfulException) {
-            $body = $exception->getBody();
-            $body['instance'] = (isset($body['instance'])) ? $body['instance'] : '';
-            $text = "{$body['status']}; {$body['title']}; {$body['detail']}; {$body['instance']}";
+        if (!$exception instanceof RestfulException) {
+            return (string)json_encode(RestfulException::internalServerError()->getBody());
+        }
 
-            if ($displayErrorDetails) {
-                $text .= '; DETAILS: ' . $this->formatExceptionFragment($exception);
+        $body = $exception->getBody();
+        $body['instance'] = (isset($body['instance'])) ? $body['instance'] : '';
+        $text = "{$body['status']}; {$body['title']}; {$body['detail']}; {$body['instance']}";
 
-                while ($exception = $exception->getPrevious()) {
-                    $text .= "\nPrevious Error:\n";
-                    $text .= $this->formatExceptionFragment($exception);
-                }
+        if ($displayErrorDetails) {
+            $text .= '; DETAILS: ' . $this->formatExceptionFragment($exception);
+
+            $previous = $exception->getPrevious();
+            while ($previous !== null) {
+                $text .= "\nPrevious Error:\n";
+                $text .= $this->formatExceptionFragment($previous);
+                $previous = $previous->getPrevious();
             }
-
-            return $text;
         }
 
-        if (!empty($fallBackRenderer)) {
-            return $fallBackRenderer($exception, $displayErrorDetails);
-        }
-
-        return '';
+        return $text;
     }
 
     /**
-     * @param \MatDave\ActivityPub\Api\Exceptions\RestfulException  $exception
+     * @param Throwable $exception
      *
      * @return string
      */
-    private function formatExceptionFragment(\MatDave\ActivityPub\Api\Exceptions\RestfulException $exception): string
+    private function formatExceptionFragment(Throwable $exception): string
     {
         $text = sprintf("Type: %s\n", get_class($exception));
 

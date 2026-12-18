@@ -3,14 +3,16 @@
 namespace MatDave\ActivityPub\Utils;
 
 use InvalidArgumentException;
+use MatDave\ActivityPub\Model\Actor;
 use MODX\Revolution\modUserSetting;
 use MODX\Revolution\modX;
 
 /**
- * The per-user state of the My ActivityPub page: which notification types are
- * on, and when each type was last seen. One modUserSetting row in the
- * activitypub namespace holds the whole document, so the manager's user
- * settings list stays free of activitypub noise.
+ * The per-user notification preferences of the My ActivityPub page: which
+ * types are on. One modUserSetting row in the activitypub namespace holds the
+ * document; old rows that still carry a `seen` map load without breaking (the
+ * map is ignored: reading now deletes ap_notification rows instead of
+ * stamping timestamps).
  *
  * The row is user input: a malformed value falls back to the defaults instead
  * of breaking the page, and unknown type keys are refused rather than stored.
@@ -31,16 +33,15 @@ final class AccountState
         $this->modx = $modx;
     }
 
-    /** @return array{types: array<string,bool>, seen: array<string,int>} */
+    /** @return array{types: array<string,bool>} */
     public static function defaults(): array
     {
         return [
             'types' => array_fill_keys(self::TYPES, true),
-            'seen' => array_fill_keys(self::TYPES, 0),
         ];
     }
 
-    /** @return array{types: array<string,bool>, seen: array<string,int>} */
+    /** @return array{types: array<string,bool>} */
     public function load(int $userId): array
     {
         if ($userId <= 0) {
@@ -62,9 +63,10 @@ final class AccountState
     /**
      * Coerce a stored value into the fixed shape. Any unusable input (a
      * broken JSON string, a scalar, a missing half) falls back per key, so one
-     * bad field never erases the rest of the user's preferences.
+     * bad field never erases the rest of the user's preferences. Older
+     * `seen` maps are accepted and ignored.
      *
-     * @return array{types: array<string,bool>, seen: array<string,int>}
+     * @return array{types: array<string,bool>}
      */
     public static function normalize(mixed $value): array
     {
@@ -76,14 +78,70 @@ final class AccountState
         }
 
         $types = is_array($value['types'] ?? null) ? $value['types'] : [];
-        $seen = is_array($value['seen'] ?? null) ? $value['seen'] : [];
         $prefs = self::defaults();
         foreach (self::TYPES as $type) {
             if (array_key_exists($type, $types)) {
                 $prefs['types'][$type] = self::asBool($types[$type]);
             }
-            if (array_key_exists($type, $seen)) {
-                $prefs['seen'][$type] = max(0, (int)$seen[$type]);
+        }
+
+        return $prefs;
+    }
+
+    /** @param array<string, mixed> $types */
+    public static function validateTypes(array $types, bool $keysOnly = false): void
+    {
+        $names = $keysOnly ? array_keys($types) : array_values($types);
+        foreach ($names as $type) {
+            if (!is_string($type) && !is_numeric($type)) {
+                throw new InvalidArgumentException('unknown notification type');
+            }
+            if (!in_array((string)$type, self::TYPES, true)) {
+                throw new InvalidArgumentException('unknown notification type: ' . $type);
+            }
+        }
+    }
+
+    /**
+     * Store the on/off flags of the given types. Only known type keys are
+     * accepted; anything else is a refused request, not a silently dropped
+     * field.
+     *
+     * @param array<string, mixed> $types
+     * @return array{types: array<string,bool>}
+     */
+    public function saveTypes(int $userId, array $types): array
+    {
+        self::validateTypes($types, true);
+
+        $prefs = $this->load($userId);
+        foreach (self::TYPES as $type) {
+            if (array_key_exists($type, $types)) {
+                $prefs['types'][$type] = self::asBool($types[$type]);
+            }
+        }
+
+        return $this->store($userId, $prefs);
+    }
+
+    /**
+     * Thin compatibility wrapper: delete the actor's notifications (all when
+     * $types is empty, else only the named types) and return the preferences.
+     * The $now argument is ignored; kept so old callers do not break.
+     *
+     * @param string[] $types
+     * @return array{types: array<string,bool>}
+     */
+    public function markSeen(int $userId, array $types = [], ?int $now = null): array
+    {
+        $types = array_values(array_map('strval', $types));
+        self::validateTypes($types);
+
+        $prefs = $this->load($userId);
+        if ($userId > 0) {
+            $actor = $this->modx->getObject(Actor::class, ['user' => $userId]);
+            if ($actor instanceof Actor) {
+                (new Notifications($this->modx))->deleteForActor((int)$actor->get('id'), $types);
             }
         }
 
@@ -91,56 +149,8 @@ final class AccountState
     }
 
     /**
-     * Store the on/off flags of the given types, keeping the seen timestamps.
-     * Only known type keys are accepted; anything else is a refused request,
-     * not a silently dropped field.
-     *
-     * @param array<string, mixed> $types
-     * @return array{types: array<string,bool>, seen: array<string,int>}
-     */
-    public function saveTypes(int $userId, array $types): array
-    {
-        foreach (array_keys($types) as $type) {
-            if (!in_array((string)$type, self::TYPES, true)) {
-                throw new InvalidArgumentException('unknown notification type: ' . $type);
-            }
-        }
-
-        $prefs = $this->load($userId);
-        foreach (self::TYPES as $type) {
-            if (array_key_exists($type, $types)) {
-                $prefs['types'][$type] = self::asBool($types[$type]);
-            }
-        }
-
-        return $this->store($userId, $prefs);
-    }
-
-    /**
-     * Advance the last-seen timestamp of the given types (all of them when
-     * $types is empty). Idempotent: a repeat stamps the same injection point
-     * the caller passed, or the current second.
-     *
-     * @param string[] $types
-     * @return array{types: array<string,bool>, seen: array<string,int>}
-     */
-    public function markSeen(int $userId, array $types = [], ?int $now = null): array
-    {
-        $prefs = $this->load($userId);
-        $now = $now ?? time();
-        $wanted = $types === [] ? self::TYPES : $types;
-        foreach ($wanted as $type) {
-            if (in_array((string)$type, self::TYPES, true)) {
-                $prefs['seen'][(string)$type] = $now;
-            }
-        }
-
-        return $this->store($userId, $prefs);
-    }
-
-    /**
-     * @param array{types: array<string,bool>, seen: array<string,int>} $prefs
-     * @return array{types: array<string,bool>, seen: array<string,int>}
+     * @param array{types: array<string,bool>} $prefs
+     * @return array{types: array<string,bool>}
      */
     private function store(int $userId, array $prefs): array
     {

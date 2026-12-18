@@ -10,6 +10,7 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeNotification;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeUserSetting;
 use MatDave\ActivityPub\Tests\Support\Seeds;
 use MatDave\ActivityPub\Utils\AccountState;
@@ -19,9 +20,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * The self-service summary and preference processors. The fixture has two
  * actors: alice (id 1, the logged-in user) owns resources 42 and 43, bob
- * (id 2) owns 44. The inbound rows cover the four counting rules, including
- * a like that only names alice's canonical post URI, a reply that names its
- * own target, and rows of bob that must never count.
+ * (id 2) owns 44. Alice has notification rows for all four types, plus
+ * pending follower rows; bob's notifications must never count at alice's
+ * summary. Inbound rows no longer feed the counts.
  */
 final class AccountProcessorsTest extends TestCase
 {
@@ -39,17 +40,17 @@ final class AccountProcessorsTest extends TestCase
         self::addActivity($modx, 11, 1, 43, 'Create');
         self::addActivity($modx, 12, 2, 44, 'Create');
 
-        $post42 = self::OWNER . '/posts/10';
-        $post43 = self::OWNER . '/posts/11';
-        self::addInbound($modx, 1, 'Like', 42, 'https://remote.example/notes/1', 1000);
-        self::addInbound($modx, 2, 'Like', null, $post42, 2000);
-        self::addInbound($modx, 3, 'Like', null, 'https://remote.example/notes/2', 3000);
-        self::addInbound($modx, 4, 'Announce', 43, 'https://remote.example/notes/3', 1000);
-        self::addInbound($modx, 5, 'Create', 42, self::OWNER . '/posts/900', 1000);
-        self::addInbound($modx, 6, 'Create', null, $post42, 2000);
-        self::addInbound($modx, 7, 'Create', 44, 'https://remote.example/notes/4', 500);
-        self::addInbound($modx, 8, 'Like', 44, 'https://remote.example/notes/5', 500);
-        self::addInbound($modx, 9, 'Announce', null, $post43, 3000);
+        // alice's notifications: 2 like, 1 reply, 2 share, 1 follow
+        self::addNotification($modx, 1, 1, 'like', 'https://remote.example/notes/1');
+        self::addNotification($modx, 1, 1, 'like', 'https://remote.example/notes/2');
+        self::addNotification($modx, 1, 1, 'reply', 'https://remote.example/notes/3');
+        self::addNotification($modx, 1, 1, 'share', 'https://remote.example/notes/4');
+        self::addNotification($modx, 1, 1, 'share', 'https://remote.example/notes/5');
+        self::addNotification($modx, 1, 1, 'follow', '');
+
+        // bob's rows must never count for alice
+        self::addNotification($modx, 2, 2, 'like', 'https://remote.example/notes/6');
+        self::addNotification($modx, 2, 2, 'reply', 'https://remote.example/notes/7');
 
         self::addFollower($modx, 1, 1, 0);
         self::addFollower($modx, 2, 1, 1);
@@ -97,6 +98,23 @@ final class AccountProcessorsTest extends TestCase
         $modx->inbounds[] = $inbound;
 
         return $inbound;
+    }
+
+    private static function addNotification(ConditionModx $modx, int $id, int $actorId, string $type, string $target, ?int $inbound = null): FakeNotification
+    {
+        $notification = new FakeNotification([
+            'id' => $id,
+            'actor' => $actorId,
+            'type' => $type,
+            'source' => 'https://remote.example/actor',
+            'target' => $target,
+            'inbound' => $inbound,
+            'createdon' => 1000,
+        ]);
+        $notification->modx = $modx;
+        $modx->notifications[] = $notification;
+
+        return $notification;
     }
 
     private static function addFollower(ConditionModx $modx, int $id, int $actorId, int $approved): FakeFollower
@@ -162,26 +180,19 @@ final class AccountProcessorsTest extends TestCase
         self::assertSame(2, $summary['raw']['like']);
     }
 
-    public function test_a_like_that_only_names_my_post_uri_counts(): void
+    public function test_inbound_rows_do_not_add_to_the_notification_counts(): void
     {
-        self::assertSame(2, self::summary(self::env())['raw']['like']);
+        $modx = self::env();
+        self::addInbound($modx, 1, 'Like', 42, self::OWNER . '/posts/10', 1000);
+        self::addInbound($modx, 2, 'Announce', 43, self::OWNER . '/posts/11', 1000);
+        self::addInbound($modx, 3, 'Create', 42, self::OWNER . '/posts/900', 1000);
+
+        $summary = self::summary($modx);
+        self::assertSame(['like' => 2, 'reply' => 1, 'share' => 2, 'follow' => 1], $summary['raw']);
+        self::assertSame(['like' => 2, 'reply' => 1, 'share' => 2, 'follow' => 1], $summary['counts']);
     }
 
-    public function test_a_like_on_an_external_target_without_my_resource_is_excluded(): void
-    {
-        // row 3 (resource null, external target) is the only like that may
-        // not count; the two counted likes prove the exclusion is specific
-        self::assertSame(2, self::summary(self::env())['raw']['like']);
-    }
-
-    public function test_a_reply_counts_by_resource_not_target(): void
-    {
-        // row 6 targets alice's post URI but carries no resource: counting
-        // replies by target would make this two instead of one
-        self::assertSame(1, self::summary(self::env())['raw']['reply']);
-    }
-
-    public function test_rows_of_another_actors_resources_are_excluded(): void
+    public function test_notifications_of_another_actor_are_excluded(): void
     {
         $summary = self::summary(self::env());
         self::assertSame(2, $summary['raw']['like']);
@@ -196,31 +207,32 @@ final class AccountProcessorsTest extends TestCase
         self::assertSame(1, $summary['raw']['follow']);
     }
 
-    // --- seen and toggles ---------------------------------------------------
+    // --- read state and toggles -------------------------------------------
 
-    public function test_seen_timestamps_reduce_the_counts(): void
+    public function test_a_legacy_seen_timestamp_does_not_hide_notifications(): void
     {
         $modx = self::env();
         $prefs = AccountState::defaults();
-        $prefs['seen']['like'] = 1500;
-        $prefs['seen']['share'] = 2500;
+        $prefs['seen'] = ['like' => 999999, 'reply' => 999999, 'share' => 999999, 'follow' => 999999];
         self::seedPrefs($modx, $prefs);
 
         $summary = self::summary($modx);
-        self::assertSame(1, $summary['counts']['like']);
-        self::assertSame(1, $summary['counts']['share']);
+        self::assertSame(2, $summary['counts']['like']);
         self::assertSame(1, $summary['counts']['reply']);
-        self::assertSame(['like' => 2, 'reply' => 1, 'share' => 2, 'follow' => 1], $summary['raw']);
+        self::assertSame(2, $summary['counts']['share']);
+        self::assertSame(1, $summary['counts']['follow']);
+        self::assertArrayNotHasKey('seen', $summary['prefs']);
     }
 
-    public function test_pending_follows_ignore_the_seen_timestamp(): void
+    public function test_pending_followers_are_separate_from_follow_notifications(): void
     {
         $modx = self::env();
-        $prefs = AccountState::defaults();
-        $prefs['seen']['follow'] = 999999;
-        self::seedPrefs($modx, $prefs);
+        // a second pending follower row with no notification row
+        self::addFollower($modx, 4, 1, 0);
 
-        self::assertSame(1, self::summary($modx)['counts']['follow']);
+        $summary = self::summary($modx);
+        self::assertSame(2, $summary['pending_followers']);
+        self::assertSame(1, $summary['raw']['follow']);
     }
 
     public function test_a_disabled_type_reports_zero_but_keeps_the_raw_count(): void
@@ -247,7 +259,21 @@ final class AccountProcessorsTest extends TestCase
         $summary = self::summary($modx);
         self::assertNull($summary['actor']);
         self::assertSame(['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 0], $summary['counts']);
+        self::assertSame(['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 0], $summary['raw']);
         self::assertFalse($summary['can_create_actor']);
+    }
+
+    public function test_a_missing_notification_table_reads_zero_counts_without_error(): void
+    {
+        $modx = self::env();
+        $modx->existingTables = array_values(array_diff($modx->existingTables, ['modx_ap_notification']));
+
+        $summary = self::summary($modx);
+
+        self::assertSame(['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 0], $summary['raw']);
+        self::assertSame(['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 0], $summary['counts']);
+        // pending follower rows are still read from ap_follower
+        self::assertSame(1, $summary['pending_followers']);
     }
 
     public function test_a_soft_deleted_actor_is_reported(): void
@@ -267,6 +293,33 @@ final class AccountProcessorsTest extends TestCase
         self::assertSame(self::OWNER, self::summary(self::env())['actor']['uri']);
     }
 
+    public function test_the_actor_summary_carries_the_raw_editable_profile_fields(): void
+    {
+        $modx = self::env();
+        $actor = $modx->actors[0];
+        $actor->set('type', 'Service');
+        $actor->set('fullname', 'Alice');
+        $actor->set('profile', '~alice');
+        $actor->set('icon', 'avatar.png');
+        $actor->set('manuallyApprovesFollowers', 1);
+
+        $summary = self::summary($modx);
+
+        self::assertSame([
+            'id' => 1,
+            'username' => 'alice',
+            'uri' => self::OWNER,
+            'deleted' => false,
+            'type' => 'Service',
+            'fullname' => 'Alice',
+            'profile' => '~alice',
+            'icon' => 'avatar.png',
+            'manuallyApprovesFollowers' => true,
+        ], $summary['actor']);
+        self::assertArrayNotHasKey('privatekey', $summary['actor']);
+        self::assertArrayNotHasKey('publickey', $summary['actor']);
+    }
+
     // --- SavePreferences ----------------------------------------------------
 
     public function test_save_preferences_persists_the_types(): void
@@ -279,6 +332,7 @@ final class AccountProcessorsTest extends TestCase
         self::assertTrue($response['success']);
         self::assertFalse($response['object']['types']['like']);
         self::assertTrue($response['object']['types']['follow']);
+        self::assertArrayNotHasKey('seen', $response['object']);
         self::assertFalse((new AccountState($modx))->load(1)['types']['like']);
     }
 
@@ -312,33 +366,75 @@ final class AccountProcessorsTest extends TestCase
 
     // --- MarkSeen -----------------------------------------------------------
 
-    private static function markSeen(ConditionModx $modx, array $props, int $now = 1700000000): array
+    private static function markSeen(ConditionModx $modx, array $props): array
     {
-        $modx->error->reset();
-        $processor = MarkSeen::getInstance($modx, MarkSeen::class, $props);
-        $processor->now = $now;
-        $response = $processor->run()->response;
-
-        return is_array($response) ? $response : (json_decode((string)$response, true) ?? []);
+        return self::runProcessor($modx, MarkSeen::class, $props);
     }
 
-    public function test_mark_seen_stamps_the_named_types(): void
+    public function test_mark_seen_deletes_only_the_named_types(): void
     {
-        $response = self::markSeen(self::env(), ['types' => 'like,share']);
+        $modx = self::env();
+        $response = self::markSeen($modx, ['types' => 'like,share']);
 
         self::assertTrue($response['success']);
-        self::assertSame(1700000000, $response['object']['seen']['like']);
-        self::assertSame(1700000000, $response['object']['seen']['share']);
-        self::assertSame(0, $response['object']['seen']['reply']);
+        self::assertSame(['like', 'reply', 'share', 'follow'], array_keys($response['object']['types']));
+        self::assertSame(
+            ['reply', 'follow'],
+            array_values(array_map(fn ($row) => $row->get('type'), array_filter(
+                $modx->notifications,
+                fn ($row) => (int)$row->get('actor') === 1
+            )))
+        );
+        self::assertCount(2, array_filter($modx->notifications, fn ($row) => (int)$row->get('actor') === 2));
     }
 
-    public function test_mark_seen_stamps_every_type_when_none_is_named(): void
+    public function test_mark_seen_deletes_every_type_when_none_is_named(): void
     {
-        $response = self::markSeen(self::env(), ['types' => 'all']);
+        $modx = self::env();
+        $response = self::markSeen($modx, ['types' => 'all']);
 
-        foreach (AccountState::TYPES as $type) {
-            self::assertSame(1700000000, $response['object']['seen'][$type]);
-        }
+        self::assertTrue($response['success']);
+        self::assertSame(['like', 'reply', 'share', 'follow'], array_keys($response['object']['types']));
+        self::assertSame([], array_values(array_filter($modx->notifications, fn ($row) => (int)$row->get('actor') === 1)));
+        self::assertCount(2, array_values(array_filter($modx->notifications, fn ($row) => (int)$row->get('actor') === 2)));
+        self::assertSame(1, self::summary($modx)['pending_followers']);
+    }
+
+    public function test_mark_seen_returns_the_unmodified_preferences(): void
+    {
+        $modx = self::env();
+        $prefs = AccountState::defaults();
+        $prefs['types']['like'] = false;
+        self::seedPrefs($modx, $prefs);
+
+        $response = self::markSeen($modx, ['types' => 'reply']);
+
+        self::assertTrue($response['success']);
+        self::assertFalse($response['object']['types']['like']);
+        self::assertTrue($response['object']['types']['reply']);
+    }
+
+    public function test_mark_seen_refuses_an_unknown_type(): void
+    {
+        $modx = self::env();
+        $before = count($modx->notifications);
+
+        $response = self::markSeen($modx, ['types' => 'like,mention']);
+
+        self::assertFalse($response['success']);
+        self::assertSame('activitypub.account_err_type', $response['message']);
+        self::assertCount($before, $modx->notifications);
+    }
+
+    public function test_mark_seen_without_the_notification_table_still_returns_the_prefs(): void
+    {
+        $modx = self::env();
+        $modx->existingTables = array_values(array_diff($modx->existingTables, ['modx_ap_notification']));
+
+        $response = self::markSeen($modx, ['types' => 'all']);
+
+        self::assertTrue($response['success']);
+        self::assertSame(['like', 'reply', 'share', 'follow'], array_keys($response['object']['types']));
     }
 
     public function test_mark_seen_is_idempotent(): void
@@ -348,6 +444,6 @@ final class AccountProcessorsTest extends TestCase
         $second = self::markSeen($modx, ['types' => 'like']);
 
         self::assertTrue($second['success']);
-        self::assertSame(1700000000, (new AccountState($modx))->load(1)['seen']['like']);
+        self::assertSame([], array_values(array_filter($modx->notifications, fn ($row) => (int)$row->get('actor') === 1 && $row->get('type') === 'like')));
     }
 }

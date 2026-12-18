@@ -45,9 +45,15 @@ class Activity extends \xPDO\Om\xPDOSimpleObject
 
     public function formatTime(string $date): string
     {
-        $timeZone = new DateTimeZone($this->xpdo->getOption('date_timezone', [], 'UTC'));
+        $timezone = (string)$this->xpdo->getOption('date_timezone', [], 'UTC', true);
+        try {
+            $timeZone = new DateTimeZone($timezone);
+        } catch (\Throwable) {
+            $timeZone = new DateTimeZone('UTC');
+        }
+        $timestamp = strtotime($date);
         $dateTime = new DateTime();
-        $dateTime->setTimestamp(strtotime($date));
+        $dateTime->setTimestamp($timestamp === false ? 0 : $timestamp);
         $dateTime->setTimezone($timeZone);
         return $dateTime->format($dateTime::ATOM);
     }

@@ -1,18 +1,30 @@
-// The review box of the My ActivityPub page: the new-activity counts of the
-// caller's own actor, the per-type notification toggles, and the "mark all
-// read" action. One summary request on render, like the delivery-queue
-// banner: no polling. Counts are display-only; disabling a type hides its
-// count without touching the stored inbound rows.
-activitypub.panel.AccountReviewCounts = function (config) {
+// The notification box and preferences of the My ActivityPub page: the
+// new-activity counts of the caller's own actor, the per-type toggles and the
+// "mark all read" action. One summary request on render, like the
+// delivery-queue banner: no polling. Counts are display-only; disabling a
+// type hides its count without touching the stored inbound rows.
+activitypub.panel.AccountNotificationCounts = function (config) {
     config = config || {};
     Ext.apply(config, {
-        border: false,
+        border: true,
         hidden: true,
-        html: ''
+        closable: true,
+        html: '',
+        cls: 'panel-desc ls-panel-desc',
+        bbar: [
+            {
+                xtype: 'button',
+                text: _('activitypub.account.mark_all_read'),
+                handler: this.markAllRead,
+                scope: this
+            }
+        ]
     });
-    activitypub.panel.AccountReviewCounts.superclass.constructor.call(this, config);
+    activitypub.panel.AccountNotificationCounts.superclass.constructor.call(this, config);
+
+    this.on('afterrender', this.loadSummary, this);
 };
-Ext.extend(activitypub.panel.AccountReviewCounts, MODx.Panel, {
+Ext.extend(activitypub.panel.AccountNotificationCounts, MODx.Panel, {
     renderCounts: function (summary) {
         var types = ['like', 'reply', 'share', 'follow'];
         var total = 0;
@@ -20,7 +32,7 @@ Ext.extend(activitypub.panel.AccountReviewCounts, MODx.Panel, {
         for (var i = 0; i < types.length; i++) {
             var type = types[i];
             var count = Math.max(0, parseInt((summary.counts || {})[type], 10) || 0);
-            if (!(summary.enabled || {})[type]) {
+            if (!(summary.enabled || {})[type] || !count) {
                 continue;
             }
             total += count;
@@ -28,7 +40,7 @@ Ext.extend(activitypub.panel.AccountReviewCounts, MODx.Panel, {
                 '<a href="javascript:;" style="margin-right: 18px; text-decoration: none;" ' +
                     'onclick="activitypub.account.show(\'' + type + '\'); return false;">' +
                     '<strong style="font-size: 18px;">' + count + '</strong> ' +
-                    Ext.util.Format.htmlEncode(_('activitypub.account.' + type)) +
+                    Ext.util.Format.htmlEncode(_('activitypub.account.count_' + type)) +
                 '</a>'
             );
         }
@@ -37,23 +49,56 @@ Ext.extend(activitypub.panel.AccountReviewCounts, MODx.Panel, {
             this.hide();
             return;
         }
-        var mark = '<a href="javascript:;" onclick="activitypub.account.markAllRead(); return false;">' +
-            Ext.util.Format.htmlEncode(_('activitypub.account.mark_all_read')) + '</a>';
         this.update(
-            '<div style="padding: 10px 12px; border: 1px solid #b6d4e8; background: #eef7fc;">' +
+            '<div>' +
                 '<div style="font-weight: bold; margin-bottom: 6px;">' +
                     Ext.util.Format.htmlEncode(_('activitypub.account.new_activity')) +
                 '</div>' +
                 '<div>' + links.join('') + '</div>' +
-                '<div style="margin-top: 6px;">' + mark + '</div>' +
             '</div>'
         );
         this.show();
+    },
+    loadSummary: function () {
+        MODx.Ajax.request({
+            url: activitypub.config.connectorUrl,
+            params: {
+                action: 'MatDave\\ActivityPub\\Processors\\Account\\GetSummary'
+            },
+            listeners: {
+                success: {
+                    fn: function (response) {
+                        this.summary = (response || {}).object || {};
+                        this.renderCounts(this.summary);
+                        activitypub.account.updateActorState(this.summary.actor || null);
+                    },
+                    scope: this
+                }
+            }
+        });
+    },
+    markAllRead: function () {
+        MODx.Ajax.request({
+            url: activitypub.config.connectorUrl,
+            params: {
+                action: 'MatDave\\ActivityPub\\Processors\\Account\\MarkSeen',
+                types: 'all'
+            },
+            listeners: {
+                success: {
+                    fn: function () {
+                        activitypub.account.refresh();
+                        this.hide();
+                    },
+                    scope: this
+                }
+            }
+        });
     }
 });
-Ext.reg('activitypub-account-review-counts', activitypub.panel.AccountReviewCounts);
+Ext.reg('activitypub-account-notification-counts', activitypub.panel.AccountNotificationCounts);
 
-activitypub.panel.AccountToggles = function (config) {
+activitypub.panel.AccountNotificationToggles = function (config) {
     config = config || {};
     var prefs = config.prefs || {};
     var types = prefs.types || {};
@@ -73,13 +118,13 @@ activitypub.panel.AccountToggles = function (config) {
             this.getToggle('follow', types.follow)
         ]
     });
-    activitypub.panel.AccountToggles.superclass.constructor.call(this, config);
+    activitypub.panel.AccountNotificationToggles.superclass.constructor.call(this, config);
 };
-Ext.extend(activitypub.panel.AccountToggles, MODx.Panel, {
+Ext.extend(activitypub.panel.AccountNotificationToggles, MODx.Panel, {
     getToggle: function (type, checked) {
         return {
             xtype: 'checkbox',
-            id: 'activitypub-account-toggle-' + type,
+            id: 'activitypub-account-notification-toggle-' + type,
             boxLabel: _('activitypub.account.toggle_' + type),
             checked: checked !== false,
             listeners: {
@@ -96,7 +141,7 @@ Ext.extend(activitypub.panel.AccountToggles, MODx.Panel, {
     getValues: function () {
         var types = {};
         Ext.each(['like', 'reply', 'share', 'follow'], function (type) {
-            var field = Ext.getCmp('activitypub-account-toggle-' + type);
+            var field = Ext.getCmp('activitypub-account-notification-toggle-' + type);
             types[type] = field ? field.getValue() === true : true;
         });
         return types;
@@ -105,7 +150,7 @@ Ext.extend(activitypub.panel.AccountToggles, MODx.Panel, {
     applyPrefs: function (prefs) {
         var types = (prefs || {}).types || {};
         Ext.each(['like', 'reply', 'share', 'follow'], function (type) {
-            var field = Ext.getCmp('activitypub-account-toggle-' + type);
+            var field = Ext.getCmp('activitypub-account-notification-toggle-' + type);
             if (field) {
                 field.setValue(types[type] !== false);
             }
@@ -137,71 +182,31 @@ Ext.extend(activitypub.panel.AccountToggles, MODx.Panel, {
         });
     }
 });
-Ext.reg('activitypub-account-toggles', activitypub.panel.AccountToggles);
+Ext.reg('activitypub-account-notification-toggles', activitypub.panel.AccountNotificationToggles);
 
-activitypub.panel.AccountReview = function (config) {
+activitypub.panel.AccountNotifications = function (config) {
     config = config || {};
     Ext.apply(config, {
         border: false,
-        id: 'activitypub-account-review',
-        cls: 'activitypub-account-review',
+        id: 'activitypub-account-notifications',
+        cls: 'activitypub-account-notifications',
         items: [
             {
                 xtype: 'form',
                 border: false,
                 layout: 'form',
-                cls: 'main-wrapper',
                 defaults: {anchor: '100%'},
                 items: [
                     {
-                        xtype: 'panel',
-                        border: false,
-                        html: '<p class="panel-desc">' +
-                            Ext.util.Format.htmlEncode(_('activitypub.status.composer_desc')) +
-                            '</p>'
-                    },
-                    {
-                        xtype: 'activitypub-account-review-counts',
-                        id: 'activitypub-account-review-counts'
-                    },
-                    {
-                        xtype: 'activitypub-account-toggles',
-                        id: 'activitypub-account-toggles',
+                        xtype: 'activitypub-account-notification-toggles',
+                        id: 'activitypub-account-notification-toggles',
                         prefs: (config.prefs || {})
                     }
                 ]
             }
         ]
     });
-    activitypub.panel.AccountReview.superclass.constructor.call(this, config);
-
-    this.on('afterrender', this.loadSummary, this);
+    activitypub.panel.AccountNotifications.superclass.constructor.call(this, config);
 };
-Ext.extend(activitypub.panel.AccountReview, MODx.Panel, {
-    loadSummary: function () {
-        MODx.Ajax.request({
-            url: activitypub.config.connectorUrl,
-            params: {
-                action: 'MatDave\\ActivityPub\\Processors\\Account\\GetSummary'
-            },
-            listeners: {
-                success: {
-                    fn: function (response) {
-                        this.summary = (response || {}).object || {};
-                        var counts = Ext.getCmp('activitypub-account-review-counts');
-                        if (counts) {
-                            counts.renderCounts(this.summary);
-                        }
-                        var toggles = Ext.getCmp('activitypub-account-toggles');
-                        if (toggles) {
-                            toggles.applyPrefs(this.summary.prefs || {});
-                        }
-                        activitypub.account.updateActorState(this.summary.actor || null);
-                    },
-                    scope: this
-                }
-            }
-        });
-    }
-});
-Ext.reg('activitypub-account-review', activitypub.panel.AccountReview);
+Ext.extend(activitypub.panel.AccountNotifications, MODx.Panel, {});
+Ext.reg('activitypub-account-notifications', activitypub.panel.AccountNotifications);

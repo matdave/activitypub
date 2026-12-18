@@ -18,6 +18,12 @@ use MODX\Revolution\modX;
  */
 class ActorDocument
 {
+    /**
+     * The actor columns the public document exposes. A save that changes any
+     * of them earns an Update{Person}; owner reassignment and keys do not.
+     */
+    public const DOCUMENT_FIELDS = ['type', 'fullname', 'profile', 'icon', 'manuallyApprovesFollowers'];
+
     private modX $modx;
 
     private ?ActorDirectory $directory = null;
@@ -80,6 +86,21 @@ class ActorDocument
     public function ownerUri(Actor $actor): string
     {
         return Service::ownerUriFor($this->modx, (string)$actor->get('username'));
+    }
+
+    /**
+     * Whether a save changed one of DOCUMENT_FIELDS between the raw before
+     * and after rows; string-compared so int, bool and string forms of the
+     * same value are not a change.
+     */
+    public static function fieldsChanged(array $before, array $after): bool
+    {
+        foreach (self::DOCUMENT_FIELDS as $field) {
+            if ((string)($before[$field] ?? '') !== (string)($after[$field] ?? '')) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

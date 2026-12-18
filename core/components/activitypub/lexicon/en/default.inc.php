@@ -7,7 +7,7 @@ $_lang['activitypub.desc'] = 'Manage your ActivityPub application';
 $_lang['activitypub.field.fullname'] = 'Display Name';
 $_lang['activitypub.field.type'] = 'Type';
 $_lang['activitypub.field.icon'] = 'Avatar';
-$_lang['activitypub.field.profile'] = 'Profile';
+$_lang['activitypub.field.profile'] = 'Profile URL';
 $_lang['activitypub.field.createdon'] = 'Created On';
 $_lang['activitypub.field.summary'] = 'Summary';
 $_lang['activitypub.field.actor'] = 'Actor';
@@ -37,7 +37,7 @@ $_lang['activitypub.manage.remote_desc'] = 'Like and boost (Announce) posts of t
 
 $_lang['activitypub.home.page_title'] = 'ActivityPub Dashboard';
 
-// the self-service page: menu, header, review box, tabs
+// the self-service page: menu, header, notification box, tabs
 $_lang['activitypub.account'] = 'My ActivityPub';
 $_lang['activitypub.account_desc'] = 'Manage your own actor: your activity, followers and the interactions on your posts.';
 $_lang['activitypub.account.page_title'] = 'My ActivityPub';
@@ -48,39 +48,48 @@ $_lang['activitypub.account.create_actor'] = 'Create actor';
 $_lang['activitypub.account.actor_uri'] = 'Actor URI';
 $_lang['activitypub.account.deleted'] = 'This actor is pending deletion. Its activity and followers are read-only until an administrator restores or purges it.';
 $_lang['activitypub.account.new_activity'] = 'New activity';
-$_lang['activitypub.account.none'] = 'No new activity.';
 $_lang['activitypub.account.mark_all_read'] = 'Mark all read';
-$_lang['activitypub.account.like'] = 'Likes';
-$_lang['activitypub.account.reply'] = 'Replies';
-$_lang['activitypub.account.share'] = 'Shares';
-$_lang['activitypub.account.follow'] = 'Followers';
-$_lang['activitypub.account.pending_followers'] = 'Pending follow requests';
+$_lang['activitypub.account.count_like'] = 'Likes';
+$_lang['activitypub.account.count_reply'] = 'Replies';
+$_lang['activitypub.account.count_share'] = 'Shares';
+$_lang['activitypub.account.count_follow'] = 'New followers';
+$_lang['activitypub.account.profile_save'] = 'Save profile';
+$_lang['activitypub.account.profile_saved'] = 'The profile was saved.';
+$_lang['activitypub.account.tab_profile'] = 'Profile';
+$_lang['activitypub.account.tab_profile_desc'] = 'Update the public profile of your actor: display name, profile URL, avatar and follower approval.';
+$_lang['activitypub.account.tab_activity'] = 'Activity';
+$_lang['activitypub.account.tab_activity_desc'] = 'The outbox history of your actor.';
+$_lang['activitypub.account.tab_interactions'] = 'Interactions';
+$_lang['activitypub.account.tab_interactions_desc'] = 'The replies, likes and shares your posts received from the fediverse.';
+$_lang['activitypub.account.tab_posts'] = 'Posts';
+$_lang['activitypub.account.tab_followers'] = 'Followers';
+$_lang['activitypub.account.tab_followers_desc'] = 'The remote followers of your actor. Approve, unapprove or remove them here.';
+$_lang['activitypub.account.tab_config'] = 'Configuration';
+$_lang['activitypub.account.tab_notifications'] = 'Notification Preferences';
+$_lang['activitypub.account.tab_notifications_desc'] = 'Review what interactions you will be notified about.';
+$_lang['activitypub.account.tab_linked'] = 'Linked account';
+$_lang['activitypub.account.tab_linked_desc'] = 'Link a Mastodon account to this actor. On the Mastodon instance open Settings → Development → New application, create an application with the read:accounts and write:statuses scopes, then paste its access token here. The token is verified before it is stored, encrypted at rest, and never shown again.';
 $_lang['activitypub.account.toggle_like'] = 'Notify me about likes';
 $_lang['activitypub.account.toggle_reply'] = 'Notify me about replies';
 $_lang['activitypub.account.toggle_share'] = 'Notify me about shares';
 $_lang['activitypub.account.toggle_follow'] = 'Notify me about new followers';
-$_lang['activitypub.account.tab_activity'] = 'Activity';
-$_lang['activitypub.account.tab_activity_desc'] = 'The outbox history of your actor.';
-$_lang['activitypub.account.tab_followers'] = 'Followers';
-$_lang['activitypub.account.tab_followers_desc'] = 'The remote followers of your actor. Approve, unapprove or remove them here.';
-$_lang['activitypub.account.tab_inbound'] = 'Interactions';
-$_lang['activitypub.account.tab_inbound_desc'] = 'The replies, likes and shares your posts received from the fediverse.';
 $_lang['activitypub.account.empty_activity'] = 'Your actor has not published any activity yet.';
-$_lang['activitypub.account.empty_inbound'] = 'Your posts have not received any fediverse interaction yet.';
+$_lang['activitypub.account.empty_interactions'] = 'Your posts have not received any fediverse interaction yet.';
 $_lang['activitypub.account.empty_followers'] = 'Your actor has no followers yet.';
 $_lang['activitypub.account.view_payload'] = 'View payload';
 $_lang['activitypub.account.filter_pending'] = 'Pending only';
 $_lang['activitypub.account.all_followers'] = 'All followers';
+$_lang['activitypub.account.err_no_actor'] = 'You do not have an ActivityPub actor yet.';
+$_lang['activitypub.account.err_deleted'] = 'This actor is pending deletion; its profile cannot be edited.';
 $_lang['activitypub.account.err_prefs'] = 'The notification preferences could not be read.';
 $_lang['activitypub.account.err_type'] = 'One of the notification types is not supported.';
 $_lang['activitypub.account.err_save'] = 'The notification preferences could not be saved.';
 
 // the Linked account tab: the pasted Mastodon token, its encrypted storage and
 // the (not yet implemented) cross-post toggle
-$_lang['activitypub.credential.tab'] = 'Linked account';
-$_lang['activitypub.credential.help'] = 'Link a Mastodon account to this actor. On the Mastodon instance open Preferences → Development → New application, create an application with the read:accounts and write:statuses scopes, then paste its access token here. The token is verified before it is stored, encrypted at rest, and never shown again.';
 $_lang['activitypub.credential.instance'] = 'Instance';
 $_lang['activitypub.credential.instance_desc'] = 'The public HTTPS host of the instance, for example mastodon.social. A path or a port is not accepted.';
+$_lang['activitypub.credential.instance_new_app'] = 'Create a new application on this instance';
 $_lang['activitypub.credential.token'] = 'Access token';
 $_lang['activitypub.credential.token_desc'] = 'Paste the access token of your application.';
 $_lang['activitypub.credential.link'] = 'Link account';
@@ -107,7 +116,6 @@ $_lang['activitypub.credential.err_not_linked'] = 'No Mastodon account is linked
 // the Posts section of the self-service page: the plain-text composer and the
 // caller's own statuses. A status has no page on the site; its canonical
 // object URI is {actor}/posts/{activity id}
-$_lang['activitypub.status.tab_posts'] = 'Posts';
 $_lang['activitypub.status.title'] = 'Post';
 $_lang['activitypub.status.composer_desc'] = 'Write plain text. Your post has no page on this site; it is delivered to your followers and appears in their timelines according to the audience you choose.';
 $_lang['activitypub.status.content'] = 'Post';
@@ -160,7 +168,7 @@ $_lang['activitypub.actor.update'] = 'Edit Actor';
 $_lang['activitypub.actor.remove'] = 'Remove Actor';
 $_lang['activitypub.actor.rename'] = 'Rename Actor';
 $_lang['activitypub.actor.rename_username'] = 'New username';
-$_lang['activitypub.actor.rename_confirm'] = 'Rename the actor [[+name]]? Its followers keep following it, old links keep working (they redirect to the new address), the old name is permanently reserved, and a signed Update is sent to its followers. Public keys and cached documents are refetched under the new address; up to one hour of HTTP caching may still show the old name.';
+$_lang['activitypub.actor.rename_confirm'] = 'Rename the actor [[+name]]? Renaming can cause problems with existing links and followers. The followers and links will attempt to be redirected to the new address.';
 $_lang['activitypub.actor_rename_msg'] = 'The actor was renamed from [[+old]] to [[+username]]; a signed Update was sent to its followers.';
 $_lang['activitypub.actor_rename_err_ns'] = 'Please enter a new username.';
 $_lang['activitypub.actor_rename_err_nfs'] = 'The actor was not found, or you may not rename it.';

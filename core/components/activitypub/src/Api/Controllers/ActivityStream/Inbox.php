@@ -10,11 +10,13 @@ use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Inbound;
+use MatDave\ActivityPub\Model\Status;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Audience;
 use MatDave\ActivityPub\Utils\Blocklist;
 use MatDave\ActivityPub\Utils\Delivery;
+use MatDave\ActivityPub\Utils\Notifications;
 use MatDave\ActivityPub\Utils\Signatures\MessageVerifier;
 use MatDave\ActivityPub\Utils\TargetResolver;
 use MODX\Revolution\modX;
@@ -35,6 +37,7 @@ class Inbox extends Restful
     private ?Delivery $delivery = null;
     private ?TargetResolver $resolver = null;
     private ?Blocklist $blocklist = null;
+    private ?Notifications $notifications = null;
     public function __construct(
         modX $modx,
         \DI\FactoryInterface $factoryInterface,
@@ -274,7 +277,89 @@ class Inbox extends Restful
             $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: failed to store the inbound {$type} from {$actorUri}.");
             return false;
         }
+        $this->recordInboundNotification($type, $inbound, $actorUri);
         return true;
+    }
+
+    /**
+     * Record the review-box notification of a freshly stored inbound row.
+     * Only a resolved local post owned by a local actor is notified; an
+     * external target or an unresolved owner writes nothing.
+     */
+    private function recordInboundNotification(string $inboundType, Inbound $inbound, string $source): void
+    {
+        $notifType = Notifications::typeForInbound($inboundType);
+        if ($notifType === null) {
+            return;
+        }
+        $resource = $inbound->get('resource');
+        $status = $inbound->get('status');
+        $owner = $this->notificationOwner(
+            $resource === null ? 0 : (int)$resource,
+            $status === null ? 0 : (int)$status
+        );
+        if ($owner === null) {
+            return;
+        }
+        $target = $inbound->get('target');
+        $this->getNotifications()->record(
+            (int)$owner->get('id'),
+            $notifType,
+            $source,
+            is_string($target) ? $target : '',
+            (int)$inbound->get('id')
+        );
+    }
+
+    /**
+     * The local actor that owns the resolved post: the status row's actor for
+     * a status, the actor of the earliest Create row for a resource. Null
+     * when the owner is not a local actor row.
+     */
+    private function notificationOwner(int $resourceId, int $statusId): ?Actor
+    {
+        if ($statusId > 0) {
+            $status = $this->modx->getObject(Status::class, ['id' => $statusId]);
+            if (!$status instanceof Status) {
+                return null;
+            }
+            $actorId = (int)$status->get('actor');
+            $actor = $actorId > 0 ? $this->modx->getObject(Actor::class, ['id' => $actorId]) : null;
+            return $actor instanceof Actor ? $actor : null;
+        }
+        if ($resourceId <= 0) {
+            return null;
+        }
+        $canonical = null;
+        try {
+            foreach ($this->modx->getIterator(Activity::class, [
+                'resource' => $resourceId,
+                'action' => ActivityBuilder::ACTION_CREATE,
+            ]) as $row) {
+                if (!$row instanceof Activity) {
+                    continue;
+                }
+                if ($canonical === null) {
+                    $canonical = $row;
+                    continue;
+                }
+                $created = (int)$row->get('createdon');
+                $bestCreated = (int)$canonical->get('createdon');
+                if ($created < $bestCreated
+                    || ($created === $bestCreated && (int)$row->get('id') < (int)$canonical->get('id'))) {
+                    $canonical = $row;
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to resolve the owner of resource ' . $resourceId . ': ' . $e->getMessage());
+            return null;
+        }
+        if ($canonical === null) {
+            return null;
+        }
+        $actorId = (int)$canonical->get('actor');
+        $actor = $actorId > 0 ? $this->modx->getObject(Actor::class, ['id' => $actorId]) : null;
+        return $actor instanceof Actor ? $actor : null;
     }
 
     /**
@@ -393,7 +478,9 @@ class Inbox extends Restful
         if ($row === null) {
             return false;
         }
+        $inboundId = (int)$row->get('id');
         $row->remove();
+        $this->getNotifications()->deleteByInbound($inboundId);
         return true;
     }
 
@@ -458,6 +545,7 @@ class Inbox extends Restful
                 $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to store the follow of ' . $followerUri . ' on ' . $username . '.');
                 return false;
             }
+            $this->getNotifications()->record((int)$nodeActor->get('id'), 'follow', $followerUri, '', null);
         }
 
         // with manual approval the Accept is deferred: it goes out when the
@@ -557,6 +645,7 @@ class Inbox extends Restful
             return true;
         }
         $follower->remove();
+        $this->getNotifications()->deleteByFollowSource($followerUri, (int)$nodeActor->get('id'));
         return true;
     }
 
@@ -604,6 +693,7 @@ class Inbox extends Restful
         foreach ($this->modx->getIterator(Inbound::class, ['actor' => $removedUri]) as $inbound) {
             $inbound->remove();
         }
+        $this->getNotifications()->deleteBySource($removedUri);
         return true;
     }
 
@@ -621,7 +711,9 @@ class Inbox extends Restful
             }
         }
         foreach ($stale as $inbound) {
+            $inboundId = (int)$inbound->get('id');
             $inbound->remove();
+            $this->getNotifications()->deleteByInbound($inboundId);
         }
         return true;
     }
@@ -823,5 +915,10 @@ class Inbox extends Restful
     private function getDelivery(): Delivery
     {
         return $this->delivery ??= new Delivery($this->modx, $this->client);
+    }
+
+    private function getNotifications(): Notifications
+    {
+        return $this->notifications ??= new Notifications($this->modx);
     }
 }

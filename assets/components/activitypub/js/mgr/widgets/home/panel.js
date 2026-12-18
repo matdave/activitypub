@@ -40,15 +40,15 @@ activitypub.panel.Home = function (config) {
                         ]
                     },
                     {
-                        title: _('activitypub.manage.follower'),
+                        title: _('activitypub.manage.activity'),
                         layout: 'form',
                         items: [
                             {
-                                html: _('activitypub.manage.follower_desc'),
+                                html: _('activitypub.manage.activity_desc'),
                                 cls: 'panel-desc'
                             },
                             {
-                                xtype: 'activitypub-grid-follower',
+                                xtype: 'activitypub-grid-activity',
                                 cls: 'main-wrapper activitypub-manager-grid',
                                 preventRender: true
                             }
@@ -70,15 +70,15 @@ activitypub.panel.Home = function (config) {
                         ]
                     },
                     {
-                        title: _('activitypub.manage.activity'),
+                        title: _('activitypub.manage.follower'),
                         layout: 'form',
                         items: [
                             {
-                                html: _('activitypub.manage.activity_desc'),
+                                html: _('activitypub.manage.follower_desc'),
                                 cls: 'panel-desc'
                             },
                             {
-                                xtype: 'activitypub-grid-activity',
+                                xtype: 'activitypub-grid-follower',
                                 cls: 'main-wrapper activitypub-manager-grid',
                                 preventRender: true
                             }

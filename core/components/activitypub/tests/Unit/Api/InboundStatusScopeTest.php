@@ -12,6 +12,7 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeCacheManager;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFactory;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeNotification;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeStatus;
 use MatDave\ActivityPub\Tests\Support\Fakes\QueryApplyingModx;
 use MatDave\ActivityPub\Tests\Support\Http;
@@ -168,13 +169,29 @@ final class InboundStatusScopeTest extends TestCase
         self::assertTrue(AccountPosts::ownsInbound($reply, [], $targets, $statuses));
     }
 
-    public function test_the_account_summary_counts_interactions_on_own_statuses_only(): void
+    private static function addNotification(FakeModx $modx, int $actorId, string $type, string $target): FakeNotification
+    {
+        $row = new FakeNotification([
+            'actor' => $actorId,
+            'type' => $type,
+            'source' => self::BOB,
+            'target' => $target,
+            'createdon' => 100,
+        ]);
+        $row->modx = $modx;
+        $modx->notifications[] = $row;
+        return $row;
+    }
+
+    public function test_the_account_summary_counts_notifications_on_own_statuses_only(): void
     {
         $modx = self::accountEnv();
+        self::addNotification($modx, 1, 'like', self::POST7);
+        self::addNotification($modx, 1, 'reply', self::BOB . '/statuses/9');
+        // notifications of another actor must not be counted
+        self::addNotification($modx, 2, 'like', self::POST8);
+        // inbound rows without notifications do not count either
         self::addInbound($modx, ['actor' => self::BOB, 'type' => 'Like', 'target' => self::POST7, 'status' => 5, 'createdon' => 100]);
-        self::addInbound($modx, ['actor' => self::BOB, 'type' => 'Create', 'target' => self::BOB . '/statuses/9', 'status' => 5, 'createdon' => 100]);
-        // a Like on somebody else's status must not be counted
-        self::addInbound($modx, ['actor' => self::BOB, 'type' => 'Like', 'target' => self::POST8, 'status' => 6, 'createdon' => 100]);
 
         $summary = GetSummary::build($modx, $modx->actors[0], 1);
 

@@ -305,7 +305,7 @@ class ActivityBuilder
      */
     public function buildObject(Activity $activity, string $owner): array
     {
-        $status = $activity->getOne('Status');
+        $status = $this->statusOf($activity);
         if ($status instanceof Status) {
             return $this->buildStatusObject($activity, $status, $owner);
         }
@@ -383,6 +383,24 @@ class ActivityBuilder
         }
 
         return $object;
+    }
+
+    /**
+     * The related status row, or null when the activity has none or the
+     * status model/table is unavailable (pre-upgrade or a partial deploy):
+     * a resource post must still render.
+     */
+    private function statusOf(Activity $activity): ?Status
+    {
+        if ((int)$activity->get('status') <= 0) {
+            return null;
+        }
+        try {
+            $status = $activity->getOne('Status');
+        } catch (Throwable) {
+            return null;
+        }
+        return $status instanceof Status ? $status : null;
     }
 
     /**

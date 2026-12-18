@@ -1,7 +1,8 @@
-// The My ActivityPub page: the actor header, the review box and the three
-// self-service grids. The actor and preferences arrive in
+// The My ActivityPub page shell: actor header, notification counts box and
+// the five main tabs (Activity, Interactions, Posts, Followers,
+// Configuration). The actor and preferences arrive in
 // activitypub.config.account (set by Controllers\Account); the counts are
-// fetched by the review box on render.
+// fetched by the notification box on render.
 activitypub.account = activitypub.account || {};
 
 activitypub.account.buildActorHtml = function (account) {
@@ -31,43 +32,26 @@ activitypub.account.show = function (type) {
         return;
     }
     if (type === 'follow') {
-        tabs.setActiveTab(1);
-        var followers = Ext.getCmp('activitypub-account-follower-grid');
+        tabs.setActiveTab('activitypub-account-tab-followers');
+        var followers = Ext.getCmp('activitypub-account-followers-grid');
         if (followers) {
             followers.getStore().baseParams.approved = '0';
             followers.getBottomToolbar().changePage(1);
         }
         return;
     }
-    tabs.setActiveTab(2);
-    var inbound = Ext.getCmp('activitypub-account-inbound-grid');
-    if (inbound) {
-        inbound.setTypeFilter(type);
+    tabs.setActiveTab('activitypub-account-tab-interactions');
+    var interactions = Ext.getCmp('activitypub-account-interactions-grid');
+    if (interactions) {
+        interactions.setTypeFilter(type);
     }
 };
 
 activitypub.account.refresh = function () {
-    var review = Ext.getCmp('activitypub-account-review');
-    if (review) {
-        review.loadSummary();
+    var counts = Ext.getCmp('activitypub-account-notification-counts');
+    if (counts) {
+        counts.loadSummary();
     }
-};
-
-activitypub.account.markAllRead = function () {
-    MODx.Ajax.request({
-        url: activitypub.config.connectorUrl,
-        params: {
-            action: 'MatDave\\ActivityPub\\Processors\\Account\\MarkSeen',
-            types: 'all'
-        },
-        listeners: {
-            success: {
-                fn: function () {
-                    activitypub.account.refresh();
-                }
-            }
-        }
-    });
 };
 
 activitypub.account.updateActorState = function (actor) {
@@ -95,6 +79,10 @@ activitypub.panel.Account = function (config) {
                 activitypub.account.buildActorHtml(account),
             border: false,
             cls: 'modx-page-header'
+        },
+        {
+            xtype: 'activitypub-account-notification-counts',
+            id: 'activitypub-account-notification-counts'
         }
     ];
 
@@ -130,23 +118,12 @@ activitypub.panel.Account = function (config) {
                     Ext.util.Format.htmlEncode(_('activitypub.account.deleted')) +
                     '</p>'
             });
-        } else {
-            items.push({
-                xtype: 'button',
-                text: _('activitypub.actor.rename'),
-                handler: function () {
-                    activitypub.renameActor(
-                        {id: actor.id, username: actor.username},
-                        null,
-                        function () {
-                            location.reload();
-                        }
-                    );
-                }
-            });
         }
         items.push({
             xtype: 'modx-tabs',
+            style: {
+                marginTop: "10px"
+            },
             id: 'activitypub-account-tabs',
             cls: 'activitypub-manager-tabs',
             defaults: {
@@ -158,6 +135,7 @@ activitypub.panel.Account = function (config) {
             hideMode: 'offsets',
             items: [
                 {
+                    id: 'activitypub-account-tab-activity',
                     title: _('activitypub.account.tab_activity'),
                     layout: 'form',
                     items: [
@@ -172,36 +150,23 @@ activitypub.panel.Account = function (config) {
                     ]
                 },
                 {
-                    title: _('activitypub.account.tab_followers'),
+                    id: 'activitypub-account-tab-interactions',
+                    title: _('activitypub.account.tab_interactions'),
                     layout: 'form',
                     items: [
                         {
-                            html: _('activitypub.account.tab_followers_desc'),
+                            html: _('activitypub.account.tab_interactions_desc'),
                             cls: 'panel-desc'
                         },
                         {
-                            xtype: 'activitypub-account-follower-grid',
-                            cls: 'main-wrapper activitypub-manager-grid',
-                            readOnly: actor.deleted === true
-                        }
-                    ]
-                },
-                {
-                    title: _('activitypub.account.tab_inbound'),
-                    layout: 'form',
-                    items: [
-                        {
-                            html: _('activitypub.account.tab_inbound_desc'),
-                            cls: 'panel-desc'
-                        },
-                        {
-                            xtype: 'activitypub-account-inbound-grid',
+                            xtype: 'activitypub-account-interactions-grid',
                             cls: 'main-wrapper activitypub-manager-grid'
                         }
                     ]
                 },
                 {
-                    title: _('activitypub.status.tab_posts'),
+                    id: 'activitypub-account-tab-posts',
+                    title: _('activitypub.account.tab_posts'),
                     layout: 'form',
                     items: [
                         {
@@ -210,22 +175,77 @@ activitypub.panel.Account = function (config) {
                     ]
                 },
                 {
-                    title: 'Notification Preferences',
+                    id: 'activitypub-account-tab-followers',
+                    title: _('activitypub.account.tab_followers'),
                     layout: 'form',
                     items: [
                         {
-                            xtype: 'activitypub-account-review',
-                            prefs: account.prefs || {}
+                            html: _('activitypub.account.tab_followers_desc'),
+                            cls: 'panel-desc'
+                        },
+                        {
+                            xtype: 'activitypub-account-followers-grid',
+                            cls: 'main-wrapper activitypub-manager-grid',
+                            readOnly: actor.deleted === true
                         }
                     ]
                 },
                 {
-                    title: _('activitypub.credential.tab'),
+                    id: 'activitypub-account-tab-config',
+                    title: '<div ext:qtip="' + _('activitypub.account.tab_config') + '" class="icon icon-cog"></div>',
                     layout: 'form',
                     items: [
                         {
-                            xtype: 'activitypub-account-linked',
-                            summary: account.credential || {}
+                            xtype: 'modx-vtabs',
+                            items: [
+                                (!actor.deleted) ? {
+                                    title: _('activitypub.account.tab_profile'),
+                                    items: [
+                                        {
+                                            xtype: 'activitypub-account-profile',
+                                            actor: actor
+                                        }
+                                    ]
+                                } : {},
+                                {
+                                    title: _('activitypub.account.tab_notifications'),
+                                    items: [
+                                        {
+                                            html: _('activitypub.account.tab_notifications_desc'),
+                                            cls: 'panel-desc'
+                                        },
+                                        {
+                                            layout: 'form',
+                                            cls: 'main-wrapper',
+                                            items: [
+                                                {
+                                                    xtype: 'activitypub-account-notifications',
+                                                    prefs: account.prefs || {}
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                },
+                                {
+                                    title: _('activitypub.account.tab_linked'),
+                                    items: [
+                                        {
+                                            html: _('activitypub.account.tab_linked_desc'),
+                                            cls: 'panel-desc'
+                                        },
+                                        {
+                                            layout: 'form',
+                                            cls: 'main-wrapper',
+                                            items: [
+                                                {
+                                                    xtype: 'activitypub-account-credential',
+                                                    summary: account.credential || {}
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
                         }
                     ]
                 }

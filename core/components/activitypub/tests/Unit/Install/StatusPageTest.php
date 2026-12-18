@@ -54,7 +54,6 @@ final class StatusPageTest extends TestCase
     public static function lexiconProvider(): array
     {
         return array_map(fn (string $key) => [$key], [
-            'activitypub.status.tab_posts',
             'activitypub.status.title',
             'activitypub.status.composer_desc',
             'activitypub.status.content',

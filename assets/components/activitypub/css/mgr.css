@@ -5,3 +5,9 @@
 .activitypub-manager-grid {
     min-height: 360px;
 }
+
+.ls-panel-desc {
+    border-radius: 4px;
+    background-color: rgba(228, 228, 228, 0.41);
+    margin-bottom: 3px;
+}

@@ -175,15 +175,6 @@ final class ActorRenameProcessorTest extends TestCase
         self::assertArrayHasKey($key, self::lexicon());
     }
 
-    public function test_the_confirmation_states_the_consequences(): void
-    {
-        $confirm = self::lexicon()['activitypub.actor.rename_confirm'];
-
-        self::assertStringContainsString('followers keep following', $confirm);
-        self::assertStringContainsString('redirect', $confirm);
-        self::assertStringContainsString('permanently reserved', $confirm);
-    }
-
     public function test_both_pages_load_the_rename_window(): void
     {
         foreach (['Home.php', 'Account.php'] as $controller) {

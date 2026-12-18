@@ -42,9 +42,9 @@ Uninstall deliberately leaves the permissions, group, policy and memberships in 
 
 ## The My ActivityPub page
 
-The self-service page is a separate manager action: **Extras → My ActivityPub** (`/?a=account&namespace=activitypub`). Its menu entry requires `activitypub_account`, and so does `Controllers\Account`; the two cannot drift. It is deliberately not a tab of the admin page, so an owner never loads the admin tabs (or their processors) at all.
+The self-service page is a separate manager action: **User → My ActivityPub** (`/?a=account&namespace=activitypub`). Its menu entry requires `activitypub_account`, and so does `Controllers\Account`; the two cannot drift. It is deliberately not a tab of the admin page, so an owner never loads the admin tabs (or their processors) at all.
 
-The page is for the logged-in user's **own** actor. The actor is resolved from `ap_actor.user` on every request; no actor id is ever read from the page or accepted from a request. Ownership is strictly one-to-one, so a user owns at most one actor. An actor that is not pending deletion also shows a **Rename Actor** button (the same window the admin grid offers); the [rename consequences](#renaming-an-actor) are identical for both callers.
+The page is for the logged-in user's **own** actor. The actor is resolved from `ap_actor.user` on every request; no actor id is ever read from the page or accepted from a request. Ownership is strictly one-to-one, so a user owns at most one actor. An actor that is not pending deletion has a **Profile** tab under the configuration cog and a **Rename Actor** button (the same window the admin grid offers); the [rename consequences](#renaming-an-actor) are identical for both callers.
 
 ### Who sees it
 
@@ -54,28 +54,35 @@ The page is for the logged-in user's **own** actor. The actor is resolved from `
 
 A user without `activitypub_account` does not see the menu entry and gets `permission_denied_processor` from every `Account/*` processor. A user with the permission but no actor sees the "no actor yet" message; if they also hold `activitypub_actor_create`, a **Create actor** button opens the actor create window.
 
-An actor that is **pending deletion** (`ap_actor.deletedon` set) still renders, with a warning: its activity and interactions stay readable, while the follower approve/unapprove/remove actions are disabled until an administrator restores or purges the actor.
+An actor that is **pending deletion** (`ap_actor.deletedon` set) still renders, with a warning: its activity and interactions stay readable, while the follower approve/unapprove/remove actions are disabled and the Profile tab is omitted until an administrator restores or purges the actor.
 
-### The review box
+### The Profile tab
 
-Above the grids, the review box shows the **new activity** of the actor, split by type:
+The Profile tab under the configuration cog edits the actor's own public details: **Type** (the selector is limited to `Service::ACTOR_TYPES`), **Display Name** (`fullname`, at most 100 characters), **Profile** (the profile URL, at most 255 characters), **Avatar** (`icon`, at most 255 characters) and **Manually Approves Followers**. Values are trimmed and clamped to those bounds, matching actor creation. The username is not edited here: use **Rename Actor**, which keeps the alias and federation rules described in [Renaming an actor](#renaming-an-actor).
 
-- **Likes** and **Shares** — inbound `Like` / `Announce` rows whose `resource` is one of the actor's resources or whose `target` is one of its canonical post URIs (`{owner}/posts/{create id}`),
-- **Replies** — inbound `Create` rows counted by the `resource` they resolved to. The reply's `target` is the reply's own URI, so it is never used as the post identity,
-- **Followers** — pending follow requests (`ap_follower.approved = 0`) of the actor. A pending request stays in the count until it is handled; last-seen does not age it out.
+Saving posts the five fields to `Account\UpdateActor`, which resolves the caller's own actor from `ap_actor.user` and never reads an actor id, owner, username, soft-delete state or key from the request. The updated fields are stored on the actor row and the response returns the refreshed actor summary. When at least one of the five document fields changed, the save also federates one signed `Update{Person}` to the approved followers through the delivery queue (the same document and queue path a rename uses; failed rows are retried by `cli/deliver.php`). A save that changes nothing sends nothing; an administrator's actor save follows the same rule, and an owner reassignment alone does not federate. A soft-deleted actor is refused.
 
-Each type links to the matching list: follows open **My Followers** filtered to pending, likes/replies/shares open **Interactions on my posts** with the type filter applied. **Mark all read** stamps the last-seen time of every type. The counts are "new since last seen"; the page also reports the raw totals to the UI. The box hides its counts when every enabled type is at zero.
+### The notification box
+
+Above the tabs, the notification box shows the **unread notifications** of the actor, split by type. They live in `ap_notification`: a row is inserted when a like, reply, share or follow arrives for one of the actor's posts (or for the actor itself, for a follow), and deleted when the owner marks all as read (or clears a type) or when the triggering inbound/follower row is removed.
+
+- **Likes** and **Shares** — notifications recorded from an inbound `Like` / `Announce` that resolved to one of the actor's local posts (a resource or a status),
+- **Replies** — notifications recorded from an inbound `Create` that resolved to a reply on one of the actor's local posts,
+- **Followers** — notifications recorded when a new follower row is created. The separately reported `pending_followers` count still comes from pending follow requests (`ap_follower.approved = 0`) of the actor and is not affected by marking notifications read.
+
+Each notification stores the remote actor URI as its `source`, the canonical target post URI as its `target` (empty for a follow), and the triggering inbound id when there is one. No notification is recorded when the target is external/unresolved or the owner is not a local actor. There is **no backfill**: inbound/follower rows that existed before the 0.17.0 upgrade are not converted into notifications, so the notification box starts empty after the upgrade and only records arrivals from then on.
+
+Each type links to the matching list: follows open **My Followers** filtered to pending, likes/replies/shares open **Interactions on my posts** with the type filter applied. **Mark all read** deletes every notification of the actor; the `Account\MarkSeen` processor also accepts a `types` list and, when given, deletes only those types. The page also reports the raw totals to the UI. The box hides its counts when every enabled type is at zero.
 
 ### Notification toggles
 
 The checkboxes (likes, replies, shares, new followers) are stored per user in a `modUserSetting` row with `namespace = activitypub` and key `notifications`, holding JSON of the form:
 
 ```json
-{"types":{"like":true,"reply":true,"share":true,"follow":true},
- "seen":{"like":1690000000,"reply":0,"share":0,"follow":0}}
+{"types":{"like":true,"reply":true,"share":true,"follow":true}}
 ```
 
-Disabling a type hides its count and badge; it never deletes inbound rows. A missing row means every type on and nothing seen; a malformed value falls back to the same defaults instead of breaking the page. Unknown type keys are refused by `Account\SavePreferences`.
+Preference rows written by older versions that still carry a `seen` map load fine: the map is ignored and rewritten away on the next save. Disabling a type hides its count and badge but does **not** stop notifications from being recorded — toggling the type back on shows the pending items that arrived while it was off. A missing row means every type on; a malformed value falls back to the same defaults instead of breaking the page. Unknown type keys are refused by `Account\SavePreferences` and `Account\MarkSeen`.
 
 ### The Posts section
 
@@ -90,14 +97,14 @@ The grid lists only the caller's own statuses, newest first, with an excerpt, th
 - **Edit** — reads the full content through `Status\Get` into the composer in update mode. Saving with the same content and audience writes no row and delivers nothing; the page says "nothing changed" instead of claiming an update. An audience-only edit federates exactly one `Update`.
 - **Delete** — confirms first, then `Status\Delete` writes one `Delete`/`Tombstone` row and delivers it federatedly. A second delete returns a clear "already deleted" success and writes nothing more. The status row survives so the canonical Create id still resolves to the tombstone; the post disappears from the list.
 
-All calls are short, on-demand requests: no polling. A create, update or delete refreshes the grid and shows a status message; a delete also refreshes the review box. A soft-deleted actor is refused by the service, so a pending-deletion actor publishes nothing new.
+All calls are short, on-demand requests: no polling. A create, update or delete refreshes the grid and shows a status message; a delete also refreshes the notification box. A soft-deleted actor is refused by the service, so a pending-deletion actor publishes nothing new.
 
 ### The Linked account tab
 
 The **Linked account** tab links the actor to an external Mastodon account. There is no OAuth redirect: you paste the instance host and an access token.
 
 1. On the Mastodon instance, open **Preferences → Development → New application**, create an application with the `read:accounts` and `write:statuses` scopes, and copy its **access token**.
-2. On this page, enter the instance host (`mastodon.social`, or `https://mastodon.social/`, no path or port) and paste the token.
+2. On this page, enter the instance host (`mastodon.social`, or `https://mastodon.social/`, no path or port) and paste the token. Once the typed host looks like a public instance, a helper link under the **Instance** field opens `{instance}/settings/applications/new` on the instance in a new tab — that is the same page as **Preferences → Development → New application**.
 3. **Link account** verifies the token by calling the instance's `GET /api/v1/accounts/verify_credentials`. Only a `200` stores anything: the actor id, `acct`, `username`, `display_name` and `avatar` are kept in the credential's `meta` JSON, the token is encrypted at rest, and `verifiedon` is stamped with the server time.
 
 Once linked, the tab shows `@acct@instance`, the display name, the avatar, the verification date, a **Cross-post new posts to this account** checkbox and **Unlink account** (with a confirmation). The checkbox stores the preference in `meta.enabled` (default on when linking); a `401`/`403` from the instance flips `meta.invalid` and the tab shows a red "re-link" warning until a new token is pasted.
@@ -143,6 +150,7 @@ With only `activitypub_account` the owner can:
 - read the followers of their own actor and approve, unapprove or remove them (`Follower/GetList`, `UpdateFromGrid`, `Remove`, `RemoveMultiple`),
 - read inbound interactions on their own posts (`Inbound/GetList` with an `owner` scope),
 - open the payload viewer for their own activity and inbound rows (`Activity/GetPayload`, `Inbound/GetPayload`),
+- edit their own actor's profile fields (`Account/UpdateActor`, see [The Profile tab](#the-profile-tab)),
 - rename their own actor (`Actor/Rename` without an id always acts on the caller's own actor),
 - link, re-link, unlink and toggle cross-posting for their own actor's external account (`Credential/Link`, `Unlink`, `Get`, `SetEnabled`),
 - create, edit and delete their own statuses (`Status/Create`, `Status/Update`, `Status/Delete`, `Status/Get`, `Status/GetList`).
@@ -182,7 +190,7 @@ The status matrix is narrower on purpose: `Status/*` ignores `actor` in the requ
 The list of `ap_actor` rows with type, username, fullname, profile, icon and the `manuallyApprovesFollowers` flag. From here you can:
 
 - **create an actor** — the create window lists only MODX users that do not have an actor yet (a user can own at most one), an actor type (Person, Application, Group, Organization or Service) and the approval checkbox. The username is derived from the user and slugified, with `-2`, `-3` … suffixes on collision; you cannot type the username yourself,
-- **edit** inline or through the window — type, fullname, profile, icon and `manuallyApprovesFollowers` can change; the username is fixed here. The `Actor/UpdateFromGrid` processor also accepts an owner (`user`) reassignment, which moves the self-service group membership to the new owner,
+- **edit** inline or through the window — type, fullname, profile, icon and `manuallyApprovesFollowers` can change; the username is fixed here. A save that changes one of those document fields federates an `Update{Person}` to the approved followers (see [Federation → Editing the actor profile](./federation.md#editing-the-actor-profile)). The `Actor/UpdateFromGrid` processor also accepts an owner (`user`) reassignment, which moves the self-service group membership to the new owner and does not federate on its own,
 - **rename** the username (context menu **Rename Actor**, or the same button on the My ActivityPub page) — see [Renaming an actor](#renaming-an-actor),
 - **remove** an actor — see [Removing an actor](#removing-an-actor).
 
@@ -217,7 +225,7 @@ The list of remote followers, filterable by actor and searchable. From here you 
 
 ## Inbound
 
-The received activities (from `ap_inbound`): time, type, actor, target and the local resource title. The raw payload is deliberately **not** shown (a payload viewer is on the [roadmap](./roadmap.md#not-yet-implemented)); rows can be removed single or in bulk — removing a row retracts it from the reply/like/share collections and counts.
+The received activities (from `ap_inbound`): time, type, actor, target and the local resource title. The raw payload is deliberately **not** shown (a payload viewer is on the [roadmap](./roadmap.md#not-yet-implemented)); rows can be removed single or in bulk — removing a row retracts it from the reply/like/share collections and deletes the notification that references it.
 
 ## Activities
 

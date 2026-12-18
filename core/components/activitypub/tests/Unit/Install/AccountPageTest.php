@@ -61,13 +61,11 @@ final class AccountPageTest extends TestCase
         self::assertSame(Permissions::ACCOUNT, self::accountMenu()['permission'] ?? null);
     }
 
-    public function test_the_account_menu_entry_sits_under_extras(): void
+    public function test_the_account_menu_entry_sits_under_the_user_menu(): void
     {
-        // core's Extras container is gated by the `components` permission, so
-        // the ActivityPub User policy carries it next to frames; the core
-        // User container needs menu_user, which the policy does not grant
-        self::assertSame('components', self::accountMenu()['parent'] ?? null);
+        self::assertSame('user', self::accountMenu()['parent'] ?? null);
 
+        // the ActivityPub User policy keeps the manager shell permissions
         $script = self::read(self::repoRoot() . '/_build/scripts/permissions.gpm.php');
         self::assertStringContainsString("'components' => true", $script);
         self::assertStringContainsString("'frames' => true", $script);
@@ -114,14 +112,19 @@ final class AccountPageTest extends TestCase
     public function test_the_controller_loads_the_widgets_before_the_section(): void
     {
         $source = self::read(self::componentRoot() . '/src/Controllers/Account.php');
-        $review = strpos($source, 'widgets/account/review.js');
+        $notifications = strpos($source, 'widgets/account/notifications.js');
         $grids = strpos($source, 'widgets/account/grids.js');
+        $posts = strpos($source, 'widgets/account/posts.js');
+        $profile = strpos($source, 'widgets/account/profile.js');
+        $credential = strpos($source, 'widgets/account/credential.js');
         $panel = strpos($source, 'widgets/account/panel.js');
         $section = strpos($source, 'sections/account.js');
 
         self::assertTrue(
-            $review !== false && $grids !== false && $panel !== false && $section !== false
-            && $review < $grids && $grids < $panel && $panel < $section
+            $notifications !== false && $grids !== false && $posts !== false
+            && $profile !== false && $credential !== false && $panel !== false && $section !== false
+            && $notifications < $grids && $grids < $posts && $posts < $profile
+            && $profile < $credential && $credential < $panel && $panel < $section
         );
     }
 
@@ -145,14 +148,34 @@ final class AccountPageTest extends TestCase
             'activitypub.account.deleted',
             'activitypub.account.new_activity',
             'activitypub.account.mark_all_read',
+            'activitypub.account.count_like',
+            'activitypub.account.count_reply',
+            'activitypub.account.count_share',
+            'activitypub.account.count_follow',
             'activitypub.account.toggle_like',
             'activitypub.account.toggle_reply',
             'activitypub.account.toggle_share',
             'activitypub.account.toggle_follow',
+            'activitypub.account.profile_save',
+            'activitypub.account.profile_saved',
+            'activitypub.account.tab_profile',
+            'activitypub.account.tab_profile_desc',
             'activitypub.account.tab_activity',
+            'activitypub.account.tab_activity_desc',
+            'activitypub.account.tab_interactions',
+            'activitypub.account.tab_interactions_desc',
+            'activitypub.account.tab_posts',
             'activitypub.account.tab_followers',
-            'activitypub.account.tab_inbound',
+            'activitypub.account.tab_followers_desc',
+            'activitypub.account.tab_config',
+            'activitypub.account.tab_notifications',
+            'activitypub.account.tab_notifications_desc',
+            'activitypub.account.tab_linked',
+            'activitypub.account.tab_linked_desc',
+            'activitypub.account.empty_interactions',
             'activitypub.account.view_payload',
+            'activitypub.account.err_no_actor',
+            'activitypub.account.err_deleted',
             'activitypub.account.err_type',
             'activitypub.account.err_prefs',
             'activitypub.account.err_save',

@@ -5,6 +5,7 @@ namespace MatDave\ActivityPub\Processors\Follower;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\Notifications;
 use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\Processors\Model\RemoveProcessor;
 use MODX\Revolution\modX;
@@ -53,6 +54,15 @@ class Remove extends RemoveProcessor
         // logged where they happen and never block the local delete.
         $this->notifyRemote((int)$this->object->get('approved') === 1);
         return parent::beforeRemove();
+    }
+
+    public function afterRemove()
+    {
+        (new Notifications($this->modx))->deleteByFollowSource(
+            (string)$this->object->get('user'),
+            (int)$this->object->get('actor')
+        );
+        return parent::afterRemove();
     }
 
     private function notifyRemote(bool $approved): void

@@ -3,15 +3,18 @@
 namespace MatDave\ActivityPub\Tests\Unit\Utils;
 
 use InvalidArgumentException;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeNotification;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeUserSetting;
 use MatDave\ActivityPub\Tests\Support\Seeds;
 use MatDave\ActivityPub\Utils\AccountState;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The per-user notification state: one modUserSetting row in the activitypub
- * namespace. Missing rows have defaults, a malformed value falls back, and
- * unknown type keys are refused.
+ * The per-user notification preferences: one modUserSetting row in the
+ * activitypub namespace holding only the type toggles. Missing rows have
+ * defaults, a malformed value falls back, old `seen` documents still load
+ * (ignored), and unknown type keys are refused.
  */
 final class AccountStateTest extends TestCase
 {
@@ -20,21 +23,40 @@ final class AccountStateTest extends TestCase
         return new AccountState(Seeds::modx());
     }
 
-    public static function defaultsProvider(): array
+    private static function addActor($modx, int $id, int $userId): FakeActor
+    {
+        $actor = new FakeActor(['id' => $id, 'user' => $userId, 'username' => 'user' . $userId]);
+        $actor->modx = $modx;
+        $modx->actors[] = $actor;
+        return $actor;
+    }
+
+    private static function addNotification($modx, int $actorId, string $type): FakeNotification
+    {
+        $row = new FakeNotification(['actor' => $actorId, 'type' => $type, 'source' => 'https://remote.example/bob']);
+        $row->modx = $modx;
+        $modx->notifications[] = $row;
+        return $row;
+    }
+
+    public static function defaultTypesProvider(): array
     {
         return [
-            'every type on' => ['types', 'like', true],
-            'no type seen yet' => ['seen', 'follow', 0],
+            'like' => ['like'],
+            'reply' => ['reply'],
+            'share' => ['share'],
+            'follow' => ['follow'],
         ];
     }
 
-    #[\PHPUnit\Framework\Attributes\DataProvider('defaultsProvider')]
-    public function test_missing_row_reads_the_defaults(string $half, string $type, mixed $expected): void
+    #[\PHPUnit\Framework\Attributes\DataProvider('defaultTypesProvider')]
+    public function test_missing_row_reads_the_defaults(string $type): void
     {
         $prefs = self::state()->load(1);
 
-        self::assertSame($expected, $prefs[$half][$type]);
+        self::assertTrue($prefs['types'][$type]);
         self::assertSame(['like', 'reply', 'share', 'follow'], array_keys($prefs['types']));
+        self::assertSame(['types'], array_keys($prefs));
     }
 
     public function test_store_and_reload_round_trips_the_types(): void
@@ -64,32 +86,33 @@ final class AccountStateTest extends TestCase
         self::assertSame('activitypub', $row->get('namespace'));
     }
 
-    public function test_mark_seen_advances_the_timestamp(): void
+    public function test_mark_seen_deletes_the_actors_notifications_and_returns_the_prefs(): void
     {
-        $state = self::state();
-        $state->markSeen(7, ['like'], 1700000000);
+        $modx = Seeds::modx();
+        self::addActor($modx, 10, 7);
+        self::addNotification($modx, 10, 'like');
+        self::addNotification($modx, 10, 'reply');
+        $state = new AccountState($modx);
 
-        self::assertSame(1700000000, $state->load(7)['seen']['like']);
-        self::assertSame(0, $state->load(7)['seen']['reply']);
+        $prefs = $state->markSeen(7, ['like']);
+
+        self::assertSame(['types' => array_fill_keys(AccountState::TYPES, true)], $prefs);
+        $left = array_values($modx->notifications);
+        self::assertCount(1, $left);
+        self::assertSame('reply', $left[0]->get('type'));
     }
 
     public function test_mark_seen_defaults_to_every_type(): void
     {
-        $state = self::state();
-        $prefs = $state->markSeen(7, [], 1700000000);
-
+        $modx = Seeds::modx();
+        self::addActor($modx, 10, 7);
         foreach (AccountState::TYPES as $type) {
-            self::assertSame(1700000000, $prefs['seen'][$type]);
+            self::addNotification($modx, 10, $type);
         }
-    }
 
-    public function test_mark_seen_is_idempotent(): void
-    {
-        $state = self::state();
-        $state->markSeen(7, ['reply'], 1700000000);
-        $second = $state->markSeen(7, ['reply'], 1700000000);
+        (new AccountState($modx))->markSeen(7, []);
 
-        self::assertSame(1700000000, $second['seen']['reply']);
+        self::assertSame([], $modx->notifications);
     }
 
     public function test_a_malformed_value_falls_back_to_the_defaults(): void
@@ -102,14 +125,35 @@ final class AccountStateTest extends TestCase
         self::assertSame(AccountState::defaults(), (new AccountState($modx))->load(7));
     }
 
-    public function test_a_partial_document_keeps_the_other_defaults(): void
+    public function test_a_partial_document_keeps_the_other_defaults_and_ignores_seen(): void
     {
         $prefs = AccountState::normalize('{"types":{"like":false},"seen":{"reply":"1700000000"}}');
 
         self::assertFalse($prefs['types']['like']);
         self::assertTrue($prefs['types']['follow']);
-        self::assertSame(1700000000, $prefs['seen']['reply']);
-        self::assertSame(0, $prefs['seen']['share']);
+        self::assertSame(['types'], array_keys($prefs));
+    }
+
+    public function test_an_old_stored_document_with_seen_loads_without_breaking(): void
+    {
+        $modx = Seeds::modx();
+        $row = new FakeUserSetting([
+            'user' => 7,
+            'key' => AccountState::KEY,
+            'namespace' => 'activitypub',
+            'value' => json_encode([
+                'types' => ['like' => false, 'reply' => true, 'share' => false, 'follow' => true],
+                'seen' => ['like' => 1700000000, 'reply' => 1, 'share' => 2, 'follow' => 3],
+            ]),
+        ]);
+        $row->modx = $modx;
+        $modx->userSettings[] = $row;
+
+        $prefs = (new AccountState($modx))->load(7);
+
+        self::assertFalse($prefs['types']['like']);
+        self::assertTrue($prefs['types']['follow']);
+        self::assertArrayNotHasKey('seen', $prefs);
     }
 
     public function test_unknown_type_keys_are_rejected(): void
@@ -118,13 +162,22 @@ final class AccountStateTest extends TestCase
         self::state()->saveTypes(7, ['mention' => true]);
     }
 
-    public function test_saving_types_keeps_the_seen_timestamps(): void
+    public function test_saving_types_drops_a_legacy_seen_map(): void
     {
-        $state = self::state();
-        $state->markSeen(7, ['like'], 1700000000);
-        $prefs = $state->saveTypes(7, ['reply' => false]);
+        $modx = Seeds::modx();
+        $row = new FakeUserSetting([
+            'user' => 7,
+            'key' => AccountState::KEY,
+            'namespace' => 'activitypub',
+            'value' => '{"types":{"like":true,"reply":true,"share":true,"follow":true},"seen":{"like":1700000000}}',
+        ]);
+        $row->modx = $modx;
+        $modx->userSettings[] = $row;
 
-        self::assertSame(1700000000, $prefs['seen']['like']);
+        $prefs = (new AccountState($modx))->saveTypes(7, ['reply' => false]);
+
         self::assertFalse($prefs['types']['reply']);
+        self::assertArrayNotHasKey('seen', $prefs);
+        self::assertSame(['types' => $prefs['types']], json_decode((string)$row->get('value'), true));
     }
 }

@@ -34,9 +34,8 @@ class ErrorHandler extends SlimErrorHandler
      */
     public function __construct(CallableResolverInterface $callableResolver, ResponseFactoryInterface $responseFactory, LoggerInterface $logger, array $settings)
     {
-        $this->logger = $logger;
         $this->settings = $settings;
-        parent::__construct($callableResolver, $responseFactory);
+        parent::__construct($callableResolver, $responseFactory, $logger);
     }
 
     /**
@@ -83,7 +82,7 @@ class ErrorHandler extends SlimErrorHandler
         }
 
         if (!$this->exception instanceof RestfulException) {
-            $this->exception = RestfulException::internalServerError(['detail' => $this->exception->getMessage()], [], $this->exception);
+            $this->exception = RestfulException::internalServerError([], [], $this->exception);
         }
 
         $this->method = $request->getMethod();

@@ -211,6 +211,14 @@ class Actor extends \MatDave\ActivityPub\Model\Actor
                 'cardinality' => 'many',
                 'owner' => 'local',
             ),
+            'Notifications' => 
+            array (
+                'class' => 'MatDave\\ActivityPub\\Model\\Notification',
+                'local' => 'id',
+                'foreign' => 'actor',
+                'cardinality' => 'many',
+                'owner' => 'local',
+            ),
         ),
         'aggregates' => 
         array (

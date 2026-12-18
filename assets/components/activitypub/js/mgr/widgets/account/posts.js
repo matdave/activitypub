@@ -5,7 +5,7 @@
 // remains the authority on validation and ownership.
 activitypub.account = activitypub.account || {};
 
-activitypub.combo.StatusAudience = function (config) {
+activitypub.combo.AccountPostAudience = function (config) {
     config = config || {};
     var audiences = (activitypub.config.account || {}).audiences || [];
     var data = [];
@@ -13,8 +13,8 @@ activitypub.combo.StatusAudience = function (config) {
         data.push([audiences[i].label, audiences[i].value]);
     }
     Ext.applyIf(config, {
-        name: 'activitypub_status_audience',
-        hiddenName: 'activitypub_status_audience',
+        name: 'activitypub_account_post_audience',
+        hiddenName: 'activitypub_account_post_audience',
         displayField: 'label',
         valueField: 'value',
         store: new Ext.data.SimpleStore({
@@ -33,12 +33,12 @@ activitypub.combo.StatusAudience = function (config) {
         value: config.value || 'public',
         emptyText: _('activitypub.combo.empty.directive')
     });
-    activitypub.combo.StatusAudience.superclass.constructor.call(this, config);
+    activitypub.combo.AccountPostAudience.superclass.constructor.call(this, config);
 };
-Ext.extend(activitypub.combo.StatusAudience, MODx.combo.ComboBox);
-Ext.reg('activitypub-combo-status-audience', activitypub.combo.StatusAudience);
+Ext.extend(activitypub.combo.AccountPostAudience, MODx.combo.ComboBox);
+Ext.reg('activitypub-combo-account-post-audience', activitypub.combo.AccountPostAudience);
 
-activitypub.account.audienceLabel = function (value) {
+activitypub.account.postAudienceLabel = function (value) {
     var audiences = (activitypub.config.account || {}).audiences || [];
     for (var i = 0; i < audiences.length; i++) {
         if (audiences[i].value === value) {
@@ -48,12 +48,12 @@ activitypub.account.audienceLabel = function (value) {
     return Ext.util.Format.htmlEncode(value || '');
 };
 
-activitypub.grid.AccountStatus = function (config) {
+activitypub.grid.AccountPosts = function (config) {
     config = config || {};
 
     Ext.applyIf(config, {
         url: activitypub.config.connectorUrl,
-        id: 'activitypub-status-grid',
+        id: 'activitypub-account-posts-grid',
         baseParams: {
             action: 'MatDave\\ActivityPub\\Processors\\Status\\GetList',
             sort: 'createdon',
@@ -88,7 +88,7 @@ activitypub.grid.AccountStatus = function (config) {
                 header: _('activitypub.resource.audience'),
                 dataIndex: 'audience',
                 width: 120,
-                renderer: activitypub.account.audienceLabel
+                renderer: activitypub.account.postAudienceLabel
             },
             {
                 header: _('activitypub.field.createdon'),
@@ -104,32 +104,32 @@ activitypub.grid.AccountStatus = function (config) {
         ]
     });
 
-    activitypub.grid.AccountStatus.superclass.constructor.call(this, config);
+    activitypub.grid.AccountPosts.superclass.constructor.call(this, config);
 };
-Ext.extend(activitypub.grid.AccountStatus, MODx.grid.Grid, {
+Ext.extend(activitypub.grid.AccountPosts, MODx.grid.Grid, {
     getMenu: function () {
         return [
             {
                 text: _('activitypub.status.edit'),
-                handler: this.editStatus
+                handler: this.editPost
             },
             '-',
             {
                 text: _('activitypub.status.delete'),
-                handler: this.deleteStatus
+                handler: this.deletePost
             }
         ];
     },
 
-    editStatus: function () {
+    editPost: function () {
         var posts = Ext.getCmp('activitypub-account-posts');
         if (posts) {
-            posts.loadStatus(this.menu.record.id);
+            posts.loadPost(this.menu.record.id);
         }
         return true;
     },
 
-    deleteStatus: function () {
+    deletePost: function () {
         var record = this.menu.record;
         MODx.msg.confirm({
             title: _('activitypub.status.delete'),
@@ -157,7 +157,7 @@ Ext.extend(activitypub.grid.AccountStatus, MODx.grid.Grid, {
         return true;
     }
 });
-Ext.reg('activitypub-grid-account-status', activitypub.grid.AccountStatus);
+Ext.reg('activitypub-account-posts-grid', activitypub.grid.AccountPosts);
 
 activitypub.panel.AccountPosts = function (config) {
     config = config || {};
@@ -170,11 +170,8 @@ activitypub.panel.AccountPosts = function (config) {
         border: false,
         items: [{
             xtype: 'form',
-            id: 'activitypub-account-status-composer',
+            id: 'activitypub-account-post-composer',
             border: false,
-            layout: 'form',
-            cls: 'main-wrapper',
-            defaults: {anchor: '100%'},
             items: [
                 {
                     xtype: 'panel',
@@ -184,51 +181,66 @@ activitypub.panel.AccountPosts = function (config) {
                         '</p>'
                 },
                 {
-                    xtype: Ext.ComponentMgr.isRegistered('modx-texteditor') ? 'modx-texteditor' : 'textarea',
-                    mimeType: 'text/plain',
-                    id: 'activitypub-status-content',
-                    fieldLabel: _('activitypub.status.content'),
-                    grow: true,
-                    growMin: 80,
-                    growMax: 240,
-                    enableKeyEvents: true,
-                    allowBlank: true,
-                    selectOnFocus: false,
-                    listeners: {
-                        keyup: {fn: this.updateCounter, scope: this},
-                        change: {fn: this.updateCounter, scope: this}
-                    }
+                    layout: 'form',
+                    cls: 'main-wrapper',
+                    defaults: {anchor: '100%'},
+                    items: [
+                        {
+                            xtype: Ext.ComponentMgr.isRegistered('modx-texteditor') ? 'modx-texteditor' : 'textarea',
+                            mimeType: 'text/plain',
+                            id: 'activitypub-account-post-content',
+                            fieldLabel: _('activitypub.status.content'),
+                            grow: true,
+                            growMin: 80,
+                            growMax: 240,
+                            enableKeyEvents: true,
+                            allowBlank: true,
+                            selectOnFocus: false,
+                            listeners: {
+                                keyup: {fn: this.updateCounter, scope: this},
+                                change: {fn: this.updateCounter, scope: this}
+                            }
+                        },
+                        {
+                            xtype: 'activitypub-combo-account-post-audience',
+                            id: 'activitypub-account-post-audience'
+                        },
+                        {
+                            xtype: 'panel',
+                            border: false,
+                            html: '<div id="activitypub-account-post-counter" class="panel-desc"></div>'
+                        }
+                    ],
+                    bbar: [
+                        {
+                            xtype: 'button',
+                            cls: 'primary-button',
+                            id: 'activitypub-account-post-submit',
+                            text: _('activitypub.status.post'),
+                            handler: this.submit,
+                            scope: this
+                        },
+                        {
+                            xtype: 'button',
+                            id: 'activitypub-account-post-cancel',
+                            text: _('activitypub.status.cancel'),
+                            hidden: true,
+                            handler: this.cancel,
+                            scope: this
+                        }
+                    ]
                 },
                 {
-                    xtype: 'activitypub-combo-status-audience',
-                    id: 'activitypub-status-audience'
-                },
-                {
-                    xtype: 'panel',
-                    border: false,
-                    html: '<div id="activitypub-status-counter" class="panel-desc"></div>'
+                    layout: "form",
+                    cls: "main-wrapper",
+                    items: [
+                        {
+                            xtype: 'activitypub-account-posts-grid',
+                        }
+                    ]
                 }
-            ],
-            bbar: [
-                {
-                    xtype: 'button',
-                    id: 'activitypub-status-submit',
-                    text: _('activitypub.status.post'),
-                    handler: this.submit,
-                    scope: this
-                },
-                {
-                    xtype: 'button',
-                    id: 'activitypub-status-cancel',
-                    text: _('activitypub.status.cancel'),
-                    hidden: true,
-                    handler: this.cancel,
-                    scope: this
-                }
+
             ]
-        }, {
-            xtype: 'activitypub-grid-account-status',
-            cls: "main-wrapper"
         }]
     });
 
@@ -237,15 +249,15 @@ activitypub.panel.AccountPosts = function (config) {
 };
 Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
     getContentField: function () {
-        return Ext.getCmp('activitypub-status-content');
+        return Ext.getCmp('activitypub-account-post-content');
     },
 
     getAudienceField: function () {
-        return Ext.getCmp('activitypub-status-audience');
+        return Ext.getCmp('activitypub-account-post-audience');
     },
 
     updateCounter: function () {
-        var counter = Ext.get('activitypub-status-counter');
+        var counter = Ext.get('activitypub-account-post-counter');
         if (!counter) {
             return;
         }
@@ -317,18 +329,18 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
             delay: 3
         });
         this.cancel();
-        var form = Ext.getCmp('activitypub-status-content');
+        var form = Ext.getCmp('activitypub-account-post-content');
         if (form) {
             form.reset();
         }
-        var grid = Ext.getCmp('activitypub-status-grid');
+        var grid = Ext.getCmp('activitypub-account-posts-grid');
         if (grid) {
             grid.refresh();
         }
         MODx.fireEvent('ready');
     },
 
-    loadStatus: function (id) {
+    loadPost: function (id) {
         MODx.Ajax.request({
             url: activitypub.config.connectorUrl,
             params: {
@@ -348,11 +360,11 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
                         if (audience) {
                             audience.setValue(object.audience || 'public');
                         }
-                        var submit = Ext.getCmp('activitypub-status-submit');
+                        var submit = Ext.getCmp('activitypub-account-post-submit');
                         if (submit) {
                             submit.setText(_('activitypub.status.update'));
                         }
-                        var cancel = Ext.getCmp('activitypub-status-cancel');
+                        var cancel = Ext.getCmp('activitypub-account-post-cancel');
                         if (cancel) {
                             cancel.show();
                         }
@@ -384,11 +396,11 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
         if (audience) {
             audience.setValue('public');
         }
-        var submit = Ext.getCmp('activitypub-status-submit');
+        var submit = Ext.getCmp('activitypub-account-post-submit');
         if (submit) {
             submit.setText(_('activitypub.status.post'));
         }
-        var cancel = Ext.getCmp('activitypub-status-cancel');
+        var cancel = Ext.getCmp('activitypub-account-post-cancel');
         if (cancel) {
             cancel.hide();
         }

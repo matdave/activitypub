@@ -134,12 +134,12 @@ return new class() {
     private function corePath(): string
     {
         $core = (string)$this->modx->getOption(
-            'core_path',
+            'activitypub.core_path',
             null,
-            defined('MODX_CORE_PATH') ? MODX_CORE_PATH : ''
+            $this->modx->getOption('core_path', null, '') . 'components/activitypub/'
         );
 
-        return $core === '' ? '' : $core . 'components/activitypub/';
+        return $core === '' ? '' : $core;
     }
 
     private function templateId(): int

@@ -36,6 +36,7 @@ class QueryApplyingModx extends FakeModx
         return match (true) {
             is_a((string)$className, Inbound::class, true) => 'inbound',
             is_a((string)$className, \MatDave\ActivityPub\Model\Follower::class, true) => 'follower',
+            is_a((string)$className, \MatDave\ActivityPub\Model\Notification::class, true) => 'notification',
             is_a((string)$className, \MatDave\ActivityPub\Model\Activity::class, true) => 'activity',
             is_a((string)$className, \MatDave\ActivityPub\Model\ResourceData::class, true) => 'resourceData',
             is_a((string)$className, \MODX\Revolution\modResource::class, true) => 'resource',

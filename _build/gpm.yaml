@@ -1,5 +1,5 @@
 name: ActivityPub
-version: 0.16.1
+version: 0.18.0
 lowCaseName: activitypub
 namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'
@@ -13,7 +13,7 @@ menus:
     description: activitypub.account_desc
     action: account
     permission: activitypub_account
-    parent: components
+    parent: user
 plugins:
     -
         name: ActivityPub
@@ -147,6 +147,7 @@ database:
         - MatDave\ActivityPub\Model\Activity
         - MatDave\ActivityPub\Model\Follower
         - MatDave\ActivityPub\Model\Inbound
+        - MatDave\ActivityPub\Model\Notification
         - MatDave\ActivityPub\Model\Outbound
         - MatDave\ActivityPub\Model\ResourceData
         - MatDave\ActivityPub\Model\Status

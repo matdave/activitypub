@@ -393,7 +393,11 @@ final class Audience
         if ($newest !== null && (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE) {
             return null;
         }
-        $row = $this->modx->getObject(Status::class, ['id' => $status]);
+        try {
+            $row = $this->modx->getObject(Status::class, ['id' => $status]);
+        } catch (\Throwable) {
+            return null;
+        }
         return $row instanceof Status ? $this->audienceFromStatusRow($row) : null;
     }
 

@@ -4,6 +4,7 @@ namespace MatDave\ActivityPub\Processors\Actor;
 
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Utils\ActorDocument;
 use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\modX;
 use MODX\Revolution\Processors\Model\UpdateProcessor;
@@ -19,6 +20,9 @@ class UpdateFromGrid extends UpdateProcessor
 
     private ?int $originalUser = null;
 
+    /** @var array<string, mixed>|null the raw profile fields before the save */
+    private ?array $beforeProfile = null;
+
     public function checkPermissions(): bool
     {
         return parent::checkPermissions()
@@ -29,6 +33,7 @@ class UpdateFromGrid extends UpdateProcessor
     public function beforeSet(): bool
     {
         $this->originalUser = (int)$this->object->get('user');
+        $this->beforeProfile = $this->object->toArray('', true);
 
         // the username is the actor's identity, changes are ignored
         $incoming = $this->getProperty('username');
@@ -72,7 +77,32 @@ class UpdateFromGrid extends UpdateProcessor
         if ($this->originalUser !== null && $newUser !== $this->originalUser) {
             $this->syncOwnerChange($this->originalUser, $newUser);
         }
+        $this->federateProfileChange();
         return $this->success('', $this->prepareActorRow($this->object));
+    }
+
+    /**
+     * An admin grid/window save that changed a document field federates the
+     * same Update{Person} as a profile edit; an owner reassignment alone does
+     * not. A soft-deleted actor publishes nothing new.
+     */
+    private function federateProfileChange(): void
+    {
+        if ($this->beforeProfile === null || $this->object->isDeleted()) {
+            return;
+        }
+        $service = $this->modx->services->get('activitypub');
+        if ($service instanceof Service) {
+            $service->federateProfileChange($this->object, $this->beforeProfile);
+            return;
+        }
+        if (!ActorDocument::fieldsChanged($this->beforeProfile, $this->object->toArray('', true))) {
+            return;
+        }
+        $this->modx->log(
+            modX::LOG_LEVEL_WARN,
+            'ActivityPub: the activitypub service is unavailable, the profile update of actor ' . $this->object->get('id') . ' is not federated.'
+        );
     }
 
     private function syncOwnerChange(int $oldUser, int $newUser): void

@@ -4,19 +4,19 @@ namespace MatDave\ActivityPub\Processors\Account;
 
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Follower;
-use MatDave\ActivityPub\Model\Inbound;
 use MatDave\ActivityPub\Service;
-use MatDave\ActivityPub\Utils\AccountPosts;
 use MatDave\ActivityPub\Utils\AccountState;
+use MatDave\ActivityPub\Utils\Notifications;
 use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\modX;
 
 /**
- * The counts behind the review box. Like, share and reply rows are stored in
- * ap_inbound and scoped by the actor's posts (AccountPosts). Replies are
- * counted by resource only: target is the reply's own URI, never the post it
- * answers. Pending follows are the reviewable set and never age out by
- * last-seen.
+ * The counts behind the notification box, read from ap_notification grouped
+ * by type. Disabled types still have their rows recorded; the summary zeroes
+ * only the visible count while keeping the raw total. Pending follows stay a
+ * separate follower-row count and are not affected by marking notifications
+ * read. The actor block carries the raw editable profile fields so the page
+ * can render the profile form without URL rewriting or private data.
  */
 class GetSummary extends Base
 {
@@ -49,82 +49,42 @@ class GetSummary extends Base
         }
 
         $actorId = (int)$actor->get('id');
-        $username = (string)$actor->get('username');
-        $summary['actor'] = [
-            'id' => $actorId,
-            'username' => $username,
-            'uri' => Service::ownerUriFor($modx, $username),
-            'deleted' => $actor->isDeleted(),
-        ];
+        $summary['actor'] = self::actorSummary($modx, $actor);
 
-        [$resourceIds, $targetUris, $statusIds] = (new AccountPosts($modx))->scopes($actorId, $username);
-        [$raw, $new] = self::inboundCounts($modx, $resourceIds, $targetUris, $statusIds, $prefs['seen']);
-
+        $raw = (new Notifications($modx))->counts($actorId);
         $pending = (int)$modx->getCount(Follower::class, ['actor' => $actorId, 'approved' => 0]);
-        $raw['follow'] = $pending;
-        $new['follow'] = $pending;
         $summary['raw'] = $raw;
         $summary['pending_followers'] = $pending;
 
         foreach (AccountState::TYPES as $type) {
-            $summary['counts'][$type] = $prefs['types'][$type] ? $new[$type] : 0;
+            $summary['counts'][$type] = $prefs['types'][$type] ? $raw[$type] : 0;
         }
 
         return $summary;
     }
 
     /**
-     * One pass over the inbound rows of the actor's posts: the raw totals and
-     * the totals newer than each type's last-seen timestamp.
+     * The public actor summary shared by the page config and the profile save
+     * response. Only the whitelisted fields are returned, from the raw row so
+     * profile and icon stay in their stored form for editing.
      *
-     * @param int[] $resourceIds
-     * @param string[] $targetUris
-     * @param int[] $statusIds
-     * @param array<string, int> $seen
-     * @return array{0: array<string,int>, 1: array<string,int>}
+     * @return array{id: int, username: string, uri: string, deleted: bool, type: string, fullname: string, profile: string, icon: string, manuallyApprovesFollowers: bool}
      */
-    private static function inboundCounts(modX $modx, array $resourceIds, array $targetUris, array $statusIds, array $seen): array
+    public static function actorSummary(modX $modx, Actor $actor): array
     {
-        $raw = ['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 0];
-        $new = ['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 0];
-        if ($resourceIds === [] && $targetUris === [] && $statusIds === []) {
-            return [$raw, $new];
-        }
+        $raw = $actor->toArray('', true);
+        $username = (string)$actor->get('username');
 
-        $conditions = ['type:IN' => ['Create', 'Like', 'Announce']];
-        $target = [];
-        if ($resourceIds !== []) {
-            $target['resource:IN'] = $resourceIds;
-        }
-        if ($statusIds !== []) {
-            $target[array_key_exists('resource:IN', $target) ? 'OR:status:IN' : 'status:IN'] = $statusIds;
-        }
-        if ($targetUris !== []) {
-            $target[array_key_exists('resource:IN', $target) || array_key_exists('status:IN', $target) ? 'OR:target:IN' : 'target:IN'] = $targetUris;
-        }
-        if ($target !== []) {
-            $conditions[] = $target;
-        }
-
-        $c = $modx->newQuery(Inbound::class);
-        $c->where($conditions, 'AND');
-        foreach ($modx->getCollection(Inbound::class, $c) as $row) {
-            if (!AccountPosts::ownsInbound($row, $resourceIds, $targetUris, $statusIds)) {
-                continue;
-            }
-            $key = match ((string)$row->get('type')) {
-                'Create' => 'reply',
-                'Like' => 'like',
-                'Announce' => 'share',
-            };
-            $raw[$key]++;
-            // a zero last-seen means "never seen": the whole history is new
-            $lastSeen = (int)($seen[$key] ?? 0);
-            if ($lastSeen <= 0 || (int)$row->get('createdon') > $lastSeen) {
-                $new[$key]++;
-            }
-        }
-
-        return [$raw, $new];
+        return [
+            'id' => (int)$actor->get('id'),
+            'username' => $username,
+            'uri' => Service::ownerUriFor($modx, $username),
+            'deleted' => $actor->isDeleted(),
+            'type' => (string)($raw['type'] ?? ''),
+            'fullname' => (string)($raw['fullname'] ?? ''),
+            'profile' => (string)($raw['profile'] ?? ''),
+            'icon' => (string)($raw['icon'] ?? ''),
+            'manuallyApprovesFollowers' => (bool)($raw['manuallyApprovesFollowers'] ?? false),
+        ];
     }
 }

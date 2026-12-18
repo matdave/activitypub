@@ -73,10 +73,11 @@ class Account extends Base
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/payload/window.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/window.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/rename.js');
-        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/review.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/notifications.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/grids.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/posts.js');
-        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/linked.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/profile.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/credential.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/panel.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/sections/account.js');
 

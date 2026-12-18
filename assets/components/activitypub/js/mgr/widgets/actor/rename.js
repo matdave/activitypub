@@ -17,6 +17,17 @@ activitypub.window.ActorRename = function (config) {
         closeAction: 'close',
         width: 560,
         fields: [{
+            xtype: 'panel',
+            border: false,
+            hideLabel: true,
+            cls: 'panel-desc',
+            style: {
+                marginTop: '10px'
+            },
+            html: Ext.util.Format.htmlEncode(_('activitypub.actor.rename_confirm', {
+                name: record.username || ''
+            }))
+        }, {
             xtype: 'hidden',
             name: 'id'
         }, {
@@ -32,15 +43,6 @@ activitypub.window.ActorRename = function (config) {
             maxLength: 90,
             regex: /^[a-z0-9-]+$/,
             regexText: _('activitypub.actor_rename_err_invalid_username', {max: 90})
-        }, {
-            xtype: 'panel',
-            border: false,
-            hideLabel: true,
-            html: '<p style="color: #6a1b1b; background: #fdecea; border: 1px solid #e0b4b4; padding: 8px;">' +
-                Ext.util.Format.htmlEncode(_('activitypub.actor.rename_confirm', {
-                    name: record.username || ''
-                })) +
-                '</p>'
         }]
     });
 

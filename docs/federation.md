@@ -297,6 +297,10 @@ The redirects are `Cache-Control: public, max-age=3600`. A POST is deliberately 
 
 **HTTP cache staleness.** The actor document, outbox, followers, following and post responses keep `Cache-Control: public, max-age=3600`, so a shared cache may serve the old document for up to an hour after a rename. The `301` is the safety net for link followers; the `Update` is the safety net for the documents already in remote stores.
 
+### Editing the actor profile
+
+A profile edit from the My ActivityPub page (`Account\UpdateActor`) or the admin actor grid/window (`Actor\UpdateFromGrid`) federates the same **`Update{Person}`** as a rename (same document shape, pinned id, approved followers only, shared inboxes collapsed, delivery queue with the direct-send fallback) when the save changed one of the document fields: `type`, `fullname` (`name`), `profile` (`url`), `icon` or `manuallyApprovesFollowers`. A save that changes nothing sends nothing, an owner reassignment alone sends nothing, and a soft-deleted actor publishes nothing new. A failed delivery is logged and the saved row is kept; the queued row is retried by `cli/deliver.php`. Peers that missed the Update keep their stale cached document until it is delivered or their cache expires.
+
 ### Detecting a worker that is not running
 
 The manager page shows a standing **"Delivery queue is not draining"** banner when the queue is not draining: at least one `pending` or `sending` row is older than 90 minutes. Every retry is scheduled within that window — the fifth failed attempt turns a row `dead` after about 81 minutes of backoff — so a live row that old proves the worker never ran or cannot claim. A missing crontab entry and a worker that crashes before it can claim look the same here: both leave rows untouched. The banner shows the backlog size and the exact cron line to add, and it is checked once per manager page load (refresh to re-check).

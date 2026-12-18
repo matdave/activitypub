@@ -21,6 +21,7 @@ use MatDave\ActivityPub\Utils\CrosspostQueue;
 use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\DeliveryQueue;
 use MatDave\ActivityPub\Utils\MastodonClient;
+use MatDave\ActivityPub\Utils\Notifications;
 use MatDave\ActivityPub\Utils\Permissions;
 use MatDave\ActivityPub\Utils\RemoteObject;
 use MatDave\ActivityPub\Utils\SecretBox;
@@ -34,7 +35,7 @@ use xPDO\xPDO;
 
 class Service extends BaseService
 {
-    public const VERSION = '0.16.1';
+    public const VERSION = '0.18.0';
 
     /** Fallback for the activitypub.base_path setting when it is unset or unusable */
     public const DEFAULT_BASE_PATH = '/activitypub';
@@ -306,6 +307,16 @@ class Service extends BaseService
     public function statusTableReady(): bool
     {
         return $this->tableExists(Status::class);
+    }
+
+    /**
+     * Is the ap_notification table installed? The review-box notifications
+     * ship with the 0.17.0 package upgrade; before it the writers, deletes
+     * and counts no-op quietly instead of querying a missing table.
+     */
+    public function notificationsReady(): bool
+    {
+        return $this->tableExists(\MatDave\ActivityPub\Model\Notification::class);
     }
 
     /**
@@ -687,11 +698,10 @@ class Service extends BaseService
     }
 
     /**
-     * The one Update{Person} document of a rename: actor and object are the
-     * NEW owner URI and the new actor document (with alsoKnownAs carrying the
-     * retired URIs). No movedTo — the identity, the followers and the key
-     * stay; only the name changed. The id is pinned to the new owner so a
-     * retried send keeps the same id.
+     * The one Update{Person} document of an actor document change (a rename
+     * or a profile edit): actor and object are the owner URI and the actor
+     * document (with alsoKnownAs carrying any retired URIs). The id is pinned
+     * to the owner so a retried send keeps the same id.
      */
     public function actorUpdateActivity(Actor $actor): array
     {
@@ -708,15 +718,37 @@ class Service extends BaseService
     }
 
     /**
-     * Federate the Update{Person} of a rename to the approved followers: the
-     * same queue-then-drain path as the deletion (and the same direct-send
-     * fallback), because a peer must learn the new document and keyId.
+     * Federate the Update{Person} of a rename or a profile edit to the
+     * approved followers: the same queue-then-drain path as the deletion (and
+     * the same direct-send fallback), because a peer must learn the new
+     * document and keyId.
      *
      * @return array{ok: bool, queued: int, sent: int, failed: int, error: string|null}
      */
     public function federateActorUpdate(Actor $actor): array
     {
         return $this->federateToApprovedFollowers($actor, $this->actorUpdateActivity($actor), 'the actor update');
+    }
+
+    /**
+     * Federate the Update{Person} of an ordinary profile edit when the save
+     * changed one of the document fields; a no-op save sends nothing. A
+     * failed delivery keeps the saved row and is logged — the queued rows are
+     * retried by cli/deliver.php.
+     */
+    public function federateProfileChange(Actor $actor, array $before): void
+    {
+        if (!ActorDocument::fieldsChanged($before, $actor->toArray('', true))) {
+            return;
+        }
+        $federation = $this->federateActorUpdate($actor);
+        if (!empty($federation['failed'])) {
+            $this->modx->log(
+                modX::LOG_LEVEL_WARN,
+                'ActivityPub: ' . (int)$federation['failed'] . ' Update(s) of the edited actor ' . $actor->get('id')
+                . ' failed; the queued rows are retried by cli/deliver.php.'
+            );
+        }
     }
 
     /**
@@ -1011,6 +1043,7 @@ class Service extends BaseService
                 $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: unable to purge soft-deleted actor {$id}.");
                 continue;
             }
+            (new Notifications($this->modx))->deleteForActor($id);
             Permissions::syncActorMembership($this->modx, $userId, false);
             $purged++;
         }
