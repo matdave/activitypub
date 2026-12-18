@@ -49,6 +49,10 @@ vendor/bin/phpunit --testsuite Conformance
 The bare command runs both suites; `--testsuite Unit` is the fast-iteration
 subset.
 
+Every pull request runs the same thing in CI (`.github/workflows/tests.yml`):
+PHP 8.1 (the composer platform pin), `composer install`, the bare
+`vendor/bin/phpunit`, then `composer check-js` for the JavaScript syntax.
+
 | Suite / class | Covers |
 | --- | --- |
 | `Unit/Api/*` (`ProfileTest`, `SignatureUriTest`, `ParamsTest`, `InboxStorageTest`, `InboxFollowTest`, `CollectionsTest`, `CanonicalIdsTest`, `MentionsTest`, `BlocklistTest`, `StatusPostsTest`, `InboundStatusScopeTest`) | The actor document and WebFinger JSON, the signed request target, the parameter resolution, the inbox storage matrix, the follow/Accept pipeline, the post collections and their per-page query budget, the stable canonical ids, mention/hashtag parsing, the blocklist, the status object/activity/collection endpoints with their audience gate, and the inbound attribution of interactions on a status. |

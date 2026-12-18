@@ -11,8 +11,8 @@ const config = {
   favicon: 'img/favicon.svg',
 
   // Adjust to the deployment target before running `docusaurus deploy`.
-  url: 'https://example.com',
-  baseUrl: '/',
+  url: 'https://matdave.github.io',
+  baseUrl: '/activitypub/',
 
   onBrokenLinks: 'throw',
   onDuplicateRoutes: 'throw',

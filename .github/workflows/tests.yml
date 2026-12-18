@@ -1,0 +1,31 @@
+# The component test suite: no database, no MODX install and no network —
+# the fakes in tests/Support stand in for all three (see
+# core/components/activitypub/tests/README.md). PHPUnit must not read .js;
+# the JavaScript syntax is checked by the project's own tool.
+name: tests
+
+on:
+  pull_request:
+
+jobs:
+  tests:
+    name: PHPUnit and JS syntax
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core/components/activitypub
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress --no-dev
+
+      - name: Run the test suite
+        run: vendor/bin/phpunit
+
+      - name: Check the manager JavaScript syntax
+        run: composer check-js
