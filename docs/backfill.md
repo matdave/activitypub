@@ -6,15 +6,15 @@ sidebar_position: 5
 
 # Backfilling existing posts
 
-The plugin is event driven: it records a post when a resource is saved, published, unpublished or deleted. Resources that were published **before** the extra was installed have no `ap_activity` row, so they never show up in the outbox. The backfill reads those resources and creates the missing rows.
+A resource save, publish, unpublish or delete records a post and federates it. Resources that were published **before** the extra was installed have no activity row, so they never show up in the outbox. The backfill reads those resources and creates the missing rows.
 
-The rows are written by the same code the plugin uses (`Service::createActivityRow()`), so a backfilled post is identical to a published one — same `Create`/`Note` row, same audience, same owner URI.
+The rows are written the same way published rows are written, so a backfilled post is identical to a published one — same `Create`/`Note` row, same audience, same owner URI.
 
-Two entry points share one engine (`MatDave\ActivityPub\Utils\Backfill`):
+Two entry points share one engine:
 
 ## The snippet
 
-`activitypubBackfill` returns a one-line summary, so it can be run from the snippet editor, from a template or from a cron job:
+It returns a one-line summary, so it can be run from a template or from a cron job:
 
 ```html
 [[!activitypubBackfill?
@@ -40,7 +40,7 @@ A cron job (manager → Dashboard → Cron) can run the same snippet; the summar
 
 The dry run is the default: the snippet reports first, and the real run is the same call with `dry_run` off.
 
-The snippet is named `activitypubBackfill`, without a colon: a colon in an element name breaks MODX's element-call parsing, so a snippet called `activitypub:backfill` would never run. See [Development → Element naming convention](./development.md#element-naming-convention).
+The snippet is named `activitypubBackfill`, without a colon. See [Development → Element naming convention](./development.md#element-naming-convention).
 
 ## The CLI
 
@@ -68,13 +68,13 @@ php core/components/activitypub/cli/backfill.php --context=web --deliver
 
 Unlike the snippet, the CLI **writes** by default: without `--dry-run` it creates the rows. It exits `0` on success and `1` on a fatal error (including a refused run).
 
-## Idempotency, resume and delivery
+## Repeating, resuming and delivery
 
-- **The run is idempotent.** A resource that already has an `ap_activity` row is skipped and counted as `skipped_existing`, so a run can be repeated safely and a re-run never duplicates a post.
-- **The run is resumable.** The summary ends with the cursor (`next cursor`), the id of the last resource that was read. Pass it as `start_id` (or `--start-id=`) to continue where the run stopped.
+- **A resource that already has a row is skipped.** It is counted as `skipped_existing`, so a run can be repeated without making duplicates.
+- **The run can be resumed.** The summary ends with the cursor (`next cursor`), the id of the last resource that was read. Pass it as `start_id` (or `--start-id=`) to continue where the run stopped.
 - **The delivery is opt-in.** A fresh install has no followers, and a backfill burst of deliveries is rarely wanted, so neither the snippet nor the CLI federates anything unless `deliver`/`--deliver` is set. The delivery budget is per post; an exhausted budget is logged and the run continues.
-- **The opt-out is honoured.** A resource excluded on its [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) (the `exclude` flag of its `ap_resource` row) is skipped, exactly like the plugin does. A resource with no row is not excluded. `include_excluded`/`--include-excluded` ignores the opt-out.
-- **The template filter applies.** The `activitypub.templates` setting gates a backfill exactly like it gates the plugin: resources of a filtered-out template are counted as `skipped_template` and get no row (see [Configuration](./configuration.md#activitypubtemplates)). The filter always applies — there is no `include`-style escape for it, `include_excluded`/`--include-excluded` governs the per-resource opt-out only.
+- **The opt-out is honoured.** A resource excluded on its [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form) (the exclude flag of its row) is skipped, exactly like a published row. A resource with no row is not excluded. `include_excluded`/`--include-excluded` ignores the opt-out.
+- **The template filter applies.** The `activitypub.templates` setting gates a backfill the same way: resources of a filtered-out template are counted as `skipped_template` and get no row (see [Configuration](./configuration.md#activitypubtemplates)). The filter always applies — there is no `include`-style escape for it, `include_excluded`/`--include-excluded` governs the per-resource opt-out only.
 - **A failing resource never aborts the run.** It is counted as `failed`, listed in the errors of the summary (capped at 50 entries), and the run continues with the next resource.
 
 The counters of the summary: `scanned` (resources read), `created` (rows written), `skipped_existing`, `skipped_excluded`, `skipped_template` (resources whose template the `activitypub.templates` filter filters out), `skipped_no_actor` (no actor to attribute the post to), `failed` and the cursor `last_id`. The snippet returns something like:
@@ -96,7 +96,7 @@ Rules:
   ```
 
 - A **placeholder** is: no host at all, `localhost`, a bare IP address, or a reserved example domain (`example.com`/`example.org`/`example.net`, `.local`, `.test`, `.invalid`).
-- `--site-url=` (or `&site_url=` on the snippet) is an **in-memory override for the run only**; the `site_url` system setting in the database is never touched.
+- `--site_url=` (or `&site_url=` on the snippet) is an **in-memory override for the run only**; the `site_url` system setting in the database is never touched.
 - With `--allow-placeholder`, the rows are written but the followers `cc` is left **empty** and nothing is federated.
 
 ### `--repair-cc`

@@ -1,6 +1,6 @@
 ---
 title: Publishing
-description: How a MODX resource becomes an ActivityPub post — events, attribution, the opt-out, the template filter, the no-op suppression, and the caveats.
+description: How a MODX resource becomes an ActivityPub post — events, attribution, the opt-out, the template filter, the suppression, and the caveats.
 sidebar_position: 4
 ---
 
@@ -8,13 +8,13 @@ sidebar_position: 4
 
 ## From resource to post
 
-The shipped ActivityPub plugin listens to four document events: `OnDocFormSave`, `OnDocFormDelete`, `OnDocPublished` and `OnDocUnPublished`. On each, it records an `ap_activity` row and federates it:
+Four document events each record an activity row and federate it: `OnDocFormSave`, `OnDocFormDelete`, `OnDocPublished` and `OnDocUnPublished`:
 
 | Event on a resource | Recorded activity |
 | --- | --- |
 | A live (published, not deleted) resource without a prior activity row | `Create` with a `Note` object |
 | A re-save of a published resource that changed the federated content | `Update` with the same `Note` shape |
-| A re-save of a published resource that changed **nothing relevant** | nothing — the no-op [suppression](#the-no-op-suppression) skips the row |
+| A re-save of a published resource that changed **nothing relevant** | nothing — the [suppression](#the-suppression) skips the row |
 | Unpublish or delete of a resource that has activity rows | `Delete` with a `Tombstone` object; the prior rows stay in the outbox history |
 | A resource that was never published goes non-live | nothing (there is nothing to announce or retract) |
 
@@ -38,7 +38,7 @@ Ownership follows the resource **creator** (`createdby`), not the last editor.
 
 ## The opt-out
 
-A resource opts out of federation through the **Exclude from ActivityPub checkbox on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form)** — stored in the resource's `ap_resource` row since 0.6.0.
+A resource opts out of federation through the **Exclude from ActivityPub checkbox on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form)**.
 
 An excluded resource records no activity rows: no `Create`, no `Update`, and no retraction either — an unpublish of an excluded resource sends no `Delete`. Exclusion is reversible from the tab: the tab shows for excluded resources (with an "excluded" banner) and unchecking the box re-includes the resource; the next save federates its `Create` again.
 
@@ -46,29 +46,29 @@ An excluded resource records no activity rows: no `Create`, no `Update`, and no 
 
 The `activitypub.templates` setting filters publication by resource template (the [semantics and examples](./configuration.md#activitypubtemplates) live in Configuration): empty publishes every template, a positive list (`1, 3, 4`) publishes only those templates, and any negative entry (`-0, -2, -5`) publishes every template except the negated ones.
 
-On a document event the plugin walks these gates in order:
+On a document event the publication checks these gates in order:
 
-1. the resource is a `modResource`,
-2. **the tab state** — what the tab posted (audience, hashtags, exclude) is persisted to the resource's `ap_resource` row; a tree event (no tab POST) reads the stored row, a missing row being the default state,
-3. the exclude gate — an excluded resource skips silently (a missing row means not excluded),
-4. `tablesReady()` — before the package install has created the tables, everything skips quietly,
+1. the saved item is a resource,
+2. **the tab state** — what the tab posted (audience, hashtags, exclude) is stored; a tree event (no tab POST) reads the stored values, and a missing value means the default,
+3. the exclude gate — an excluded resource skips silently (a missing value means not excluded),
+4. tables ready — before the package install has created the tables, everything skips quietly,
 5. **the template filter** — a live resource whose template is filtered out skips silently (no row, no log line),
-6. **the audience** — the audience level of the stored row (or a valid posted one) drives the addressing,
+6. **the audience** — the audience level of the stored value (or a valid posted one) drives the addressing,
 7. attribution (`activitypub.attribution`),
 8. the action decision (Create / Update / Delete / nothing),
 9. the per-request dedupe marker,
-10. the [no-op suppression](#the-no-op-suppression),
+10. the [suppression](#the-suppression),
 11. the row and its delivery.
 
 Only **publication** is gated: a resource whose template is filtered out gets no `Create` or `Update` row, but a retraction is never gated. A resource that was published before the filter was configured still records — and delivers — its `Delete`/`Tombstone` when it is unpublished or deleted, so remote servers retract the stale post instead of serving it forever.
 
-The same gate runs in the [backfill](./backfill.md#idempotency-resume-and-delivery), so a backfilled post follows the filter exactly like a published one.
+The same gate runs in the [backfill](./backfill.md#repeating-resuming-and-delivery), so a backfilled post follows the filter exactly like a published one.
 
-## The no-op suppression
+## The suppression
 
-Since 0.6.0 a manager save that changes none of the federated content writes **no row and delivers nothing**. Before saving the `Update` row the plugin computes the **content signature** of the save — a hash over exactly the inputs that change the federated object: the title, the rendered note content, the permalink URL (so an alias change counts), the audience level, the stored hashtags and the sensitive flag — and compares it with the content hash stored on the newest `Create`/`Update` row of the resource.
+Since 0.6.0 a manager save that changes none of the federated content writes **no row and delivers nothing**. Before saving the `Update` row the check computes the **content signature** of the save — a hash over exactly the inputs that change the federated object: the title, the rendered note content, the permalink URL (so an alias change counts), the audience level, the stored hashtags and the sensitive flag — and compares it with the content hash stored on the newest `Create`/`Update` row of the resource.
 
-- The signature derives from the inputs, never from the built JSON, so volatile timestamps (`editedon`, the `updated` of the built object) and activity ids never leak into the hash — a save that only touches `editedon` is a no-op.
+- The signature derives from the inputs, never from the built document, so volatile timestamps (`editedon`, the `updated` of the built object) and activity ids never leak into the hash — a save that only touches `editedon` changes nothing.
 - An audience change, a hashtag change and an alias change all change the hash and federate.
 - **A `Create` is never suppressed** — the first publish always federates, and its row stores the hash the next save compares against.
 - **A `Delete` is never suppressed** and carries no hash.
@@ -87,11 +87,11 @@ The `Note` object carries the rendered resource:
 - `published` — `publishedon` for a `Create`, `editedon` for an `Update`,
 - `sensitive` — always `0` today,
 - `replies` / `likes` / `shares` — the per-post collections with their `totalItems` counts,
-- `tag` — the Mention/Hashtag tags found in the content, plus the hashtags stored on the resource's `ap_resource` row (see [Audience → The hashtags of a post](#the-hashtags-of-a-post)).
+- `tag` — the Mention/Hashtag tags found in the content, plus the hashtags stored for the resource (see [Audience → The hashtags of a post](#the-hashtags-of-a-post)).
 
 ## Audience
 
-Every post carries an **audience level**. A resource post stores it on the resource's `ap_resource` row, chosen through [the ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form); a standalone [status](#ad-hoc-statuses) stores it on its `ap_status` row. The addressing of a row is built in one place (`Service::audienceFor()` writes it, `Audience::addressingFor()` renders it through the same mapping), so no writer and no served document can disagree:
+Every post carries an **audience level**. A resource post stores it on the resource, chosen through [the ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form); a standalone [status](#ad-hoc-statuses) stores it on its row. The addressing of a row is built in one place, so no writer and no served document can disagree:
 
 | Level | `to` | `cc` | `public` flag | In the public outbox | Delivered to |
 | --- | --- | --- | --- | --- | --- |
@@ -110,41 +110,41 @@ Rules:
 
 ### The hashtags of a post
 
-The hashtags stored on the resource's `ap_resource` row (comma-separated, set through the tab) merge into the `tag` array of the object at read time, next to the hashtags parsed from the content — deduplicated case-insensitively against the parsed ones. The sanitize happens at write time (`#` prefixes stripped, trimmed, whitespace-free, capped at 25 tags of 100 characters); the read side only decodes the stored list. Row hashtags add **no** `cc` entries; only mentions address extra actors.
+The hashtags stored for the resource (comma-separated, set through the tab) merge into the `tag` array of the object at read time, next to the hashtags parsed from the content — deduplicated case-insensitively against the parsed ones. The sanitize happens at write time (`#` prefixes stripped, trimmed, whitespace-free, capped at 25 tags of 100 characters); the read side only decodes the stored list. Row hashtags add **no** `cc` entries; only mentions address extra actors.
 
 ### Post interactions viewer
 
-Once a resource is published and begins federating, inbound activities from across the fediverse (replies, likes, and announces/shares) targeting the post or its canonical URI are recorded in `ap_inbound`. Editors can review these directly inside the resource edit form on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form), complete with interaction counts, type filtering, actor search, and links to remote actors.
+Once a resource is published and begins federating, inbound activities from across the fediverse (replies, likes, and announces/shares) targeting the post or its canonical URI are recorded. Editors can review these directly inside the resource edit form on the [ActivityPub tab](./manager.md#the-activitypub-tab-of-the-resource-form), with interaction counts, type filtering, actor search, and links to remote actors.
 
 ## Ad-hoc statuses
 
-A **status** is a standalone post that is not backed by a MODX resource: raw plain text composed for the actor, stored in the `ap_status` table (actor, content, audience, `createdon`, `editedon`). It federates as an ordinary `Note` — the same `ap_activity` rows, outbox, collections, delivery queue and access control as a resource post.
+A **status** is a standalone post that is not backed by a MODX resource: raw plain text composed for the actor, stored on the status (actor, content, audience, `createdon`, `editedon`). It federates as an ordinary `Note` — the same activity rows, outbox, collections, delivery queue and access control as a resource post.
 
-The lifecycle lives in `Service::createStatus()`, `updateStatus()` and `deleteStatus()`:
+A status follows the same lifecycle as a resource post: create, update and delete.
 
-| Action | `ap_status` row | `ap_activity` row | Delivery |
+| Action | Status row | Activity row | Delivery |
 | --- | --- | --- | --- |
 | Create | new row | one `Create` / `Note` | enqueued |
-| Update, identical content and audience | `editedon` updated | **none** — content+audience hash dedupe | **none** |
-| Update, audience-only change | audience/`editedon` updated | one `Update` / `Note` with the new addressing | enqueued |
-| Update, changed content | content/audience/`editedon` updated | one `Update` / `Note` | enqueued |
+| Update, identical content and audience | status updated (`editedon`) | **none** — dedupe | **none** |
+| Update, audience-only change | audience / `editedon` updated | one `Update` / `Note` with the new addressing | enqueued |
+| Update, changed content | content / audience / `editedon` updated | one `Update` / `Note` | enqueued |
 | Delete | row kept (the canonical id still resolves) | one `Delete` / `Tombstone` in the public form | enqueued |
 | Delete again | untouched | **none** — the newest row is already the `Delete` | **none** |
 
 Rules:
 
-- **Exactly one target per activity row.** `ap_activity.resource` stays the non-null resource id (0 for a status); `ap_activity.status` carries the status id. `Service::singleTarget()` defines the invariant (*exactly one of resource > 0 or status > 0*) and `Service::createActivityRow()` refuses a row with both or neither. `ap_inbound.status` mirrors it for received interactions.
-- **The content hash is `md5(raw text|audience)`.** The raw plain text exactly as stored and the audience level are hashed (the same 32-character md5 format as the resource `contenthash`), so a re-save with identical bytes and the same audience writes no `Update` row and delivers nothing, while an audience-only edit writes one `Update` row and delivers it. The live `ap_status` row stays authoritative for the effective audience, so every served row of the status — including an older `Create` — renders the current `to`/`cc`; an audience-only change therefore cannot leave a `#Public` address on a post that is now followers-only.
-- **Plain text only.** The stored content is never parsed as HTML. Rendering escapes every HTML character first (`htmlspecialchars`), turns blank-line separated blocks into `<p>` paragraphs and single line breaks into `<br>`, and only then runs the shared [Mentions and hashtags](./consuming.md#mentions-and-hashtags) pass. `#hashtags` and resolved `@mentions` become links/tags/`cc` entries; an unresolved handle stays plain text. `StatusContent::MAX_LENGTH` is 5000 characters and `StatusContent::validate()` refuses empty or oversized content.
-- **No HTML page.** A status has no MODX resource and no `url` in its Note; a browser request for `/posts/{id}` therefore receives the JSON document instead of the resource redirect (a resource post still redirects).
+- **Exactly one target per activity row.** An activity row points at one target: the resource or the status, never both, never neither.
+- **The hash covers the raw text and the audience level.** The raw plain text exactly as stored and the audience level are hashed (the same 32-character hash format as the resource content hash), so a re-save with identical bytes and the same audience writes no `Update` row and delivers nothing, while an audience-only edit writes one `Update` row and delivers it. The live status row is authoritative for the effective audience, so every served row of the status — including an older `Create` — renders the current `to`/`cc`; an audience-only change therefore cannot leave a `#Public` address on a post that is now followers-only.
+- **Plain text only.** The stored content is never parsed as HTML. Rendering turns blank-line separated blocks into paragraphs and single line breaks into breaks within a paragraph, and only then runs the shared [Mentions and hashtags](./consuming.md#mentions-and-hashtags) pass. `#hashtags` and resolved `@mentions` become links/tags/`cc` entries; an unresolved handle stays plain text. Status content must not be empty and can be at most 5000 characters.
+- **No HTML page.** A status has no MODX resource and no `url` in its Note; a browser request for `/posts/{id}` therefore receives the plain document instead of the resource redirect (a resource post still redirects).
 - **Delete keeps the row.** The status row survives (unlike a resource, which MODX deletes); the newest activity row is the `Delete`, so the canonical `Create` URI renders a tombstone and the post leaves the outbox.
 - **Canonical object id.** The object keeps the id of the `Create` row of the status and actor, exactly like a resource post, so remote likes and replies stay attached across edits.
 
-The composer UI ships in the self-service **My ActivityPub** page: **My Posts** creates, edits and deletes the caller's own statuses as plain text. See [Manager → The Posts section](./manager.md#the-posts-section).
+The composer UI ships in the self-service **My ActivityPub** page: **My Posts** creates, edits and deletes the caller's own statuses as plain text. See [Manager → The Posts tab](./manager.md#the-posts-tab).
 
 ## Access control of followers-only posts
 
-The ActivityPub content endpoints enforce the **effective audience** of a post. For a resource post it is the audience of the newest `Create`/`Update` row of that resource and actor — every row id of the post is gated the same way, so fetching an older, once-public `Create` row cannot bypass a later followers-only `Update`. For a standalone status it is `ap_status.audience` (the live status row is authoritative, whether or not the audience-only edit also wrote an `Update` row). The served documents render that same live audience: `to`/`cc` come from the effective level, never from the historical columns of the row being fetched. A `Delete` is never restricted: a tombstone carries no content. A followers-only row is recognised by its `public = 0` flag, not by a `/followers` string in `to`: on a placeholder-base install its `to` is empty.
+The ActivityPub content endpoints enforce the **effective audience** of a post. For a resource post it is the audience of the newest `Create`/`Update` row of that resource and actor — every row id of the post is gated the same way, so fetching an older, once-public `Create` row cannot bypass a later followers-only `Update`. For a standalone status it is the status audience (the live status row is authoritative, whether or not the audience-only edit also wrote an `Update` row). The served documents render that same live audience: `to`/`cc` come from the effective level, never from the historical columns of the row being fetched. A `Delete` is never restricted: a tombstone carries no content. A followers-only row is recognised by its `public = 0` flag, not by a `/followers` string in `to`: on a placeholder-base install its `to` is empty.
 
 | Endpoint | Anonymous | Signed, not entitled | Entitled |
 | --- | --- | --- | --- |
@@ -162,7 +162,7 @@ Public and unlisted posts stay anonymously readable — anything addressed `#Pub
 
 The `activitypub.require_signed_requests` setting (default off) gates **every** content endpoint, including public posts and the `followers`/`liked` collections. Unsigned or unverifiable requests get `401`; a valid signature from any actor is enough. WebFinger, host-meta, NodeInfo and the actor document stay anonymous, because remote servers fetch the actor's public key without a signature.
 
-The 401 challenge cannot be answered by an ordinary browser. A browser request (HTML `Accept`) for a **followers-only** post therefore gets the `404` of an unauthorized fetcher — never the 302 that would advertise the page — unless the browser carries an entitled signature or the visitor is a logged-in manager. A browser request for a **public** resource post still redirects to the HTML permalink, even in secure mode: the HTML page is not protected. A standalone status has no HTML page: its browser request receives the JSON document (or the same `404` when restricted) instead of a redirect.
+The 401 challenge cannot be answered by an ordinary browser. A browser request (HTML `Accept`) for a **followers-only** post therefore gets the `404` of an unauthorized fetcher — never the `302` that would advertise the page — unless the browser carries an entitled signature or the visitor is a logged-in manager. A browser request for a **public** resource post still redirects to the HTML permalink, even in secure mode: the HTML page is not protected. A standalone status has no HTML page: its browser request receives the plain document (or the same `404` when restricted) instead of a redirect.
 
 ### The HTML permalink is not protected
 
@@ -170,7 +170,7 @@ The 401 challenge cannot be answered by an ordinary browser. A browser request (
 
 ## The every-page-federates caveat
 
-The plugin is opt-out, not opt-in: **every published page in every context federates** unless something filters it. That includes pages you may not consider "posts" — system pages, landing pages, search results templates.
+Federation is opt-out, not opt-in: **every published page in every context federates** unless something filters it. That includes pages you may not consider "posts" — system pages, landing pages, search results templates.
 
 What to do about it:
 
@@ -179,6 +179,6 @@ What to do about it:
 
 ## The event-driven-only caveat
 
-Federation is event driven: it happens when the four document events fire. A resource changed programmatically — e.g. `$resource->save()` in a snippet that never fires the document events, or a mass `save()` from an import script — does **not** federate and does not record an activity row.
+Federation is event driven: it happens when the four document events fire. A resource changed programmatically — e.g. a snippet save that never fires the document events, or a mass save from an import script — does **not** federate and does not record an activity row.
 
-For resources that missed their event (published before installation, or written programmatically), run the [backfill](./backfill.md) — it writes exactly the row the plugin would have written.
+For resources that missed their event (published before installation, or written programmatically), run the [backfill](./backfill.md) — it writes exactly the row the published path would have written.

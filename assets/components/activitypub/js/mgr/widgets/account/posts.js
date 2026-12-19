@@ -162,7 +162,7 @@ Ext.reg('activitypub-account-posts-grid', activitypub.grid.AccountPosts);
 activitypub.panel.AccountPosts = function (config) {
     config = config || {};
     var account = activitypub.config.account || {};
-    this.maxLength = parseInt(account.maxLength, 10) || 5000;
+    this.maxLength = parseInt(account.maxLength, 10) || 500;
     this.editingId = 0;
 
     Ext.apply(config, {

@@ -8,11 +8,11 @@ sidebar_position: 10
 
 ## Not yet implemented
 
-- **Moderation beyond the blocklist.** No approval queues, no per-actor mutes, no report handling, no content filtering — see [Consuming → The moderation stance](./consuming.md#the-moderation-stance).
-- **Tag landing pages.** Hashtags link to a plain `?tag=` query on the site root; a tag archive page is a deliberate future nicety.
-- **Outbound follows and a remote feed.** A manager can follow a remote actor (`@user@domain` or an actor URL) from the manager's remote-interactions tab — the same surface as the outbound `Like`/`Announce` feature. The `Follow` is delivered signed, an inbound `Accept`/`Reject` resolves the pending state, `Undo/Follow` unfollows, and the `following` collection stops reporting a hardcoded `totalItems: 0`. Posts that followed actors deliver to the inbox (today they are dropped — only activities targeting a local post are stored) are kept in a new remote-post table, and a cached, chunk-based `activitypubFeed` snippet (`&limit`/`&actor`/`&tpl`) renders the latest posts anywhere on the site — so a site can surface, say, its own Mastodon account's timeline. Push-only: the timeline draws from inbox deliveries, not from polling public outboxes.
-- **MODX 2.x compatibility layer.** Deliberately deferred to a post wrap-up phase in the project plan — it starts only after every feature works on 3.x. Legacy namespaces vs MODX 3's `MODX\Revolution`, `modx->services` registration differences in the bootstrap.
+- **No moderation beyond the blocklist.** There are no approval steps, per-actor mutes, reports or content filtering — see [Consuming → The moderation stance](./consuming.md#the-moderation-stance).
+- **Tag landing pages.** Hashtags link to a plain `?tag=` query on the site root. A tag archive page may be added later.
+- **Outbound follows and a remote feed.** You will be able to follow a remote actor from the manager's remote-interactions tab, the same surface as the outbound `Like`/`Announce` feature. The follow is sent with a valid signature, and an Accept or Reject from the remote side settles it. You can undo or unfollow a follow later. The following list stops showing a wrong total count. Posts from followed actors currently are not delivered to your inbox (only activities that target a local post are stored), but they will be kept in a new list of remote posts, and a cached feed snippet will show the latest posts anywhere on the site — so a site can show, for example, its own Mastodon account's timeline. The feed is fed by inbox deliveries only; it does not poll public outboxes.
+- **MODX 2.x compatibility layer.** It is deferred until the project wraps up: it will start only after every feature works on MODX 3, and it covers the differences between the old MODX 2 setup and MODX 3.
 
 ## Known technical debt
 
-- **Actor username naming.** Usernames are auto-derived (slugified, `-2`/`-3` … on collision) and immutable afterwards: the manager's update processor ignores user and username changes. Renaming an actor would break remote servers' cached URIs and needs a deliberate design.
+- **Actor username naming.** Usernames are set once (auto-derived, with `-2`/`-3` … added on collision). Editing an actor never changes its username; renaming exists and keeps the old name reserved (see [Manager → Renaming an actor](./manager.md#renaming-an-actor)).

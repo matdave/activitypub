@@ -17,7 +17,7 @@ use MODX\Revolution\modX;
 final class StatusContent
 {
     /** The longest plain-text status accepted, in characters */
-    public const MAX_LENGTH = 5000;
+    public const MAX_LENGTH = 500;
 
     /** Validation keys, mapped to lexicon strings by the caller */
     public const ERROR_EMPTY = 'empty';

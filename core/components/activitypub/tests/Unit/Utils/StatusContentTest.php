@@ -120,6 +120,6 @@ final class StatusContentTest extends TestCase
     {
         self::assertNull(StatusContent::validate(str_repeat('a', StatusContent::MAX_LENGTH)));
         self::assertNull(StatusContent::validate('hello'));
-        self::assertSame(5000, StatusContent::MAX_LENGTH);
+        self::assertSame(500, StatusContent::MAX_LENGTH);
     }
 }
