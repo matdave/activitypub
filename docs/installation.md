@@ -39,6 +39,17 @@ curl -s -H 'Accept: application/activity+json' 'https://example.com/activitypub/
 curl -s 'https://example.com/activitypub/users/admin/inbox'
 ```
 
+## Enable Delivery Cron
+
+To ensure post delivery, it is recommended to enable the delivery cron:
+
+```sh
+# every five minutes
+*/5 * * * * php /path/to/site/core/components/activitypub/cli/deliver.php
+```
+
+A warning will be shown if you have a growing delivery queue and the cron hasn't run. You can lean more about delivery on the [federation page](./federation.md#delivery).
+
 ## Upgrading
 
 See [Development](./development.md) for the upgrade steps for each version.
