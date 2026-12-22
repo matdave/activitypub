@@ -56,11 +56,20 @@ Ext.extend(activitypub.window.Actor, MODx.Window, {
             anchor: '100%',
             maxLength: 255
         }, {
-            xtype: 'textfield',
+            xtype: 'modx-combo-browser',
             fieldLabel: _('activitypub.field.icon'),
             name: 'icon',
             anchor: '100%',
-            maxLength: 255
+            editable: true,
+            maxLength: 255,
+            source: MODx.config['photo_profile_source'] || MODx.config.default_media_source,
+            listeners: {
+                select: {
+                    fn: function (data) {
+                        this.setValue(data.fullRelativeUrl);
+                    }
+                }
+            }
         }, {
             xtype: 'checkbox',
             fieldLabel: _('activitypub.field.manuallyApprovesFollowers'),

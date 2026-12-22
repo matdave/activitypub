@@ -18,6 +18,7 @@ class Status extends \MatDave\ActivityPub\Model\Status
         array (
             'actor' => 0,
             'content' => '',
+            'attachments' => NULL,
             'audience' => 'public',
             'createdon' => 0,
             'editedon' => NULL,
@@ -39,6 +40,12 @@ class Status extends \MatDave\ActivityPub\Model\Status
                 'phptype' => 'string',
                 'null' => false,
                 'default' => '',
+            ),
+            'attachments' =>
+            array (
+                'dbtype' => 'mediumtext',
+                'phptype' => 'string',
+                'null' => true,
             ),
             'audience' => 
             array (

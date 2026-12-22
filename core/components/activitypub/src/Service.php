@@ -25,6 +25,7 @@ use MatDave\ActivityPub\Utils\Notifications;
 use MatDave\ActivityPub\Utils\Permissions;
 use MatDave\ActivityPub\Utils\RemoteObject;
 use MatDave\ActivityPub\Utils\SecretBox;
+use MatDave\ActivityPub\Utils\StatusAttachments;
 use MatDave\ActivityPub\Utils\StatusContent;
 use MatDave\MODXPackage\Service as BaseService;
 use MODX\Revolution\modResource;
@@ -35,7 +36,7 @@ use xPDO\xPDO;
 
 class Service extends BaseService
 {
-    public const VERSION = '0.18.0';
+    public const VERSION = '0.19.0';
 
     /** Fallback for the activitypub.base_path setting when it is unset or unusable */
     public const DEFAULT_BASE_PATH = '/activitypub';
@@ -1765,13 +1766,18 @@ class Service extends BaseService
      * actor id). Validation and the pre-upgrade table pre-flight refuse
      * without writing anything.
      */
-    public function createStatus(int $actorId, string $ownerUri, string $content, string $audience): ?Status
+    public function createStatus(int $actorId, string $ownerUri, string $content, string $audience, array $attachments = []): ?Status
     {
         if (!$this->statusTableReady()) {
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the ap_status table does not exist yet, the status is not created.');
             return null;
         }
-        if (($error = StatusContent::validate($content)) !== null) {
+        $attachments = StatusAttachments::normalize($attachments);
+        if ($attachments === false) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the new status of actor {$actorId}: invalid attachments.");
+            return null;
+        }
+        if (($error = StatusContent::validate($content, $attachments)) !== null) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the new status of actor {$actorId}: {$error}.");
             return null;
         }
@@ -1787,6 +1793,7 @@ class Service extends BaseService
         $status = $this->modx->newObject(Status::class);
         $status->set('actor', $actorId);
         $status->set('content', $content);
+        $status->set('attachments', StatusAttachments::encode($attachments));
         $status->set('audience', $audience);
         $status->set('createdon', time());
         if (!$status->save()) {
@@ -1801,7 +1808,7 @@ class Service extends BaseService
             ActivityBuilder::ACTION_CREATE,
             ActivityBuilder::OBJECT_TYPE,
             $audience,
-            StatusContent::hash($content, $audience),
+            StatusContent::hash($content, $audience, $attachments),
             $statusId,
             $ownerUri
         );
@@ -1815,21 +1822,31 @@ class Service extends BaseService
     }
 
     /**
-     * Update a status row and federate an Update only when the content or
-     * audience hash changed. The live ap_status row is always authoritative
+     * Update a status row and federate an Update only when content, audience
+     * or attachments changed. The live ap_status row is always authoritative
      * for the effective audience, while the row written here stores the
      * addressing of THIS change; a deleted status is not resurrected.
      * $ownerUri as createStatus().
      */
-    public function updateStatus(int $actorId, string $ownerUri, int $statusId, string $content, string $audience): ?Status
+    public function updateStatus(
+        int $actorId,
+        string $ownerUri,
+        int $statusId,
+        string $content,
+        string $audience,
+        ?array $attachments = null
+    ): ?Status
     {
         if (!$this->statusTableReady()) {
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the ap_status table does not exist yet, the status is not updated.');
             return null;
         }
-        if (($error = StatusContent::validate($content)) !== null) {
-            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the status {$statusId} update: {$error}.");
-            return null;
+        if ($attachments !== null) {
+            $attachments = StatusAttachments::normalize($attachments);
+            if ($attachments === false) {
+                $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the status {$statusId} update: invalid attachments.");
+                return null;
+            }
         }
         if (!in_array($audience, self::AUDIENCES, true)) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the status {$statusId} update: unknown audience '{$audience}'.");
@@ -1849,9 +1866,21 @@ class Service extends BaseService
             return null;
         }
 
-        $changed = StatusContent::hash((string)$status->get('content'), (string)$status->get('audience'))
-            !== StatusContent::hash($content, $audience);
+        $currentAttachments = StatusAttachments::fromStored($status->get('attachments'));
+        $nextAttachments = $attachments ?? $currentAttachments;
+        if (($error = StatusContent::validate($content, $nextAttachments)) !== null) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: refusing the status {$statusId} update: {$error}.");
+            return null;
+        }
+        $changed = StatusContent::hash(
+            (string)$status->get('content'),
+            (string)$status->get('audience'),
+            $currentAttachments
+        ) !== StatusContent::hash($content, $audience, $nextAttachments);
         $status->set('content', $content);
+        if ($attachments !== null) {
+            $status->set('attachments', StatusAttachments::encode($attachments));
+        }
         $status->set('audience', $audience);
         $status->set('editedon', time());
         if (!$status->save()) {
@@ -1869,7 +1898,7 @@ class Service extends BaseService
             ActivityBuilder::ACTION_UPDATE,
             ActivityBuilder::OBJECT_TYPE,
             $audience,
-            StatusContent::hash($content, $audience),
+            StatusContent::hash($content, $audience, $nextAttachments),
             $statusId,
             $ownerUri
         );

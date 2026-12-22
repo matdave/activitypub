@@ -51,6 +51,7 @@
     <object class="Status" table="ap_status">
         <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
         <field key="content" dbtype="mediumtext" phptype="string" null="false" default="" />
+        <field key="attachments" dbtype="mediumtext" phptype="string" null="true" />
         <field key="audience" dbtype="varchar" precision="16" phptype="string" null="false" default="public" />
         <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
         <field key="editedon" dbtype="int" precision="20" phptype="timestamp" null="true" />

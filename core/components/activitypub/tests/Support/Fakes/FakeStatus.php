@@ -15,6 +15,7 @@ class FakeStatus extends Status
             'id' => null,
             'actor' => 0,
             'content' => '',
+            'attachments' => null,
             'audience' => 'public',
             'createdon' => 0,
             'editedon' => null,

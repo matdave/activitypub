@@ -36,10 +36,10 @@ final class StatusContent
      * Validate the raw content of a status before it is stored or updated.
      * Null means valid; otherwise one of the ERROR_* keys.
      */
-    public static function validate(?string $raw): ?string
+    public static function validate(?string $raw, array $attachments = []): ?string
     {
         $raw = (string)$raw;
-        if (trim($raw) === '') {
+        if (trim($raw) === '' && $attachments === []) {
             return self::ERROR_EMPTY;
         }
         if (mb_strlen($raw, 'UTF-8') > self::MAX_LENGTH) {
@@ -49,15 +49,16 @@ final class StatusContent
     }
 
     /**
-     * The content+audience hash used to suppress a no-op Update: the md5 of
-     * the raw plain text exactly as stored and the audience level, the same
-     * 32-character md5-of-inputs convention as the resource contenthash.
-     * Whitespace, wording or audience changes count; an edit that writes the
-     * same bytes and the same audience writes no Update row.
+     * The content, audience and attachment hash used to suppress a no-op
+     * Update. Text-only statuses retain the previous hash format.
      */
-    public static function hash(string $raw, string $audience): string
+    public static function hash(string $raw, string $audience, array $attachments = []): string
     {
-        return md5($raw . '|' . $audience);
+        $value = $raw . '|' . $audience;
+        if ($attachments !== []) {
+            $value .= '|' . StatusAttachments::encode($attachments);
+        }
+        return md5($value);
     }
 
     /**

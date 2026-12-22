@@ -4,6 +4,7 @@ namespace MatDave\ActivityPub\Processors\Status;
 
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Status;
+use MatDave\ActivityPub\Utils\StatusAttachments;
 use MatDave\ActivityPub\Utils\StatusContent;
 
 /**
@@ -27,7 +28,11 @@ class Create extends Base
         }
 
         $content = $this->content();
-        $error = StatusContent::validate($content);
+        $attachments = StatusAttachments::normalize($this->getProperty('attachments', '[]'));
+        if ($attachments === false) {
+            return $this->failure($this->modx->lexicon('activitypub.status.err_attachments'));
+        }
+        $error = StatusContent::validate($content, $attachments);
         if ($error !== null) {
             return $this->failure($this->modx->lexicon('activitypub.status.err_' . $error, [
                 'max' => StatusContent::MAX_LENGTH,
@@ -42,7 +47,8 @@ class Create extends Base
             (int)$actor->get('id'),
             $service->ownerUri($actor),
             $content,
-            $audience
+            $audience,
+            $attachments
         );
         if (!$status instanceof Status) {
             return $this->failure($this->modx->lexicon('activitypub.status.err_save'));

@@ -68,6 +68,8 @@ class GetList extends GetListProcessor
 
     public function prepareRow(xPDOObject $object)
     {
+        $raw = $object->toArray('', true);
+        $object->set('raw_icon', (string)($raw['icon'] ?? ''));
         $object = parent::prepareRow($object);
         unset($object['privatekey']);
         // the joined user row is identity only, never ship credential columns

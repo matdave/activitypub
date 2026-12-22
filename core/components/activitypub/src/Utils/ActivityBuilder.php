@@ -440,6 +440,13 @@ class ActivityBuilder
         if ($lang) {
             $object['contentMap'] = [$lang => $processed['content']];
         }
+        $attachments = StatusAttachments::toActivityStreams(
+            StatusAttachments::fromStored($status->get('attachments')),
+            (string)$this->modx->getOption('site_url', null, '')
+        );
+        if ($attachments !== []) {
+            $object['attachment'] = $attachments;
+        }
         if ($this->hasCollections($activity)) {
             $object = array_merge($object, $this->collections($activity, $owner));
         }

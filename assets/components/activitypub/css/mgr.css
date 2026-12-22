@@ -11,3 +11,8 @@
     background-color: rgba(228, 228, 228, 0.41);
     margin-bottom: 3px;
 }
+
+.danger-button {
+    background-color: #d9534f;
+    color: #fff;
+}

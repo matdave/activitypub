@@ -4,13 +4,14 @@ namespace MatDave\ActivityPub\Processors\Status;
 
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Model\Status;
+use MatDave\ActivityPub\Utils\StatusAttachments;
 use MatDave\ActivityPub\Utils\StatusContent;
 
 /**
  * Update one of the caller's own statuses. A foreign or missing id answers
  * not_found before any write, and the service re-checks ownership on its own
- * query. A save that writes the same bytes and audience reports changed=false
- * so the UI never claims an update that federated nothing.
+ * query. A save that writes the same content, audience and attachments reports
+ * changed=false so the UI never claims an update that federated nothing.
  */
 class Update extends Base
 {
@@ -38,7 +39,14 @@ class Update extends Base
         }
 
         $content = $this->content();
-        $error = StatusContent::validate($content);
+        $rawAttachments = $this->getProperty('attachments');
+        $attachments = $rawAttachments === null ? null : StatusAttachments::normalize($rawAttachments);
+        if ($attachments === false) {
+            return $this->failure($this->modx->lexicon('activitypub.status.err_attachments'));
+        }
+        $currentAttachments = StatusAttachments::fromStored($status->get('attachments'));
+        $nextAttachments = $attachments ?? $currentAttachments;
+        $error = StatusContent::validate($content, $nextAttachments);
         if ($error !== null) {
             return $this->failure($this->modx->lexicon('activitypub.status.err_' . $error, [
                 'max' => StatusContent::MAX_LENGTH,
@@ -49,15 +57,19 @@ class Update extends Base
             return $this->failure($this->modx->lexicon('activitypub.status.err_audience'));
         }
 
-        $changed = StatusContent::hash((string)$status->get('content'), (string)$status->get('audience'))
-            !== StatusContent::hash($content, $audience);
+        $changed = StatusContent::hash(
+            (string)$status->get('content'),
+            (string)$status->get('audience'),
+            $currentAttachments
+        ) !== StatusContent::hash($content, $audience, $nextAttachments);
 
         $updated = $service->updateStatus(
             (int)$actor->get('id'),
             $service->ownerUri($actor),
             $statusId,
             $content,
-            $audience
+            $audience,
+            $attachments
         );
         if (!$updated instanceof Status) {
             return $this->failure($this->modx->lexicon('activitypub.status.err_save'));

@@ -38,7 +38,7 @@ final class StatusSchemaTest extends TestCase
             $fields[(string)$field['key']] = (string)$field['dbtype'];
         }
         self::assertSame(
-            ['actor' => 'int', 'content' => 'mediumtext', 'audience' => 'varchar', 'createdon' => 'int', 'editedon' => 'int'],
+            ['actor' => 'int', 'content' => 'mediumtext', 'attachments' => 'mediumtext', 'audience' => 'varchar', 'createdon' => 'int', 'editedon' => 'int'],
             $fields,
         );
     }
@@ -83,10 +83,12 @@ final class StatusSchemaTest extends TestCase
         $map = \MatDave\ActivityPub\Model\mysql\Status::$metaMap;
         self::assertSame('ap_status', $map['table']);
         self::assertSame(
-            ['actor', 'content', 'audience', 'createdon', 'editedon'],
+            ['actor', 'content', 'attachments', 'audience', 'createdon', 'editedon'],
             array_keys($map['fields']),
         );
         self::assertSame('mediumtext', $map['fieldMeta']['content']['dbtype']);
+        self::assertSame('mediumtext', $map['fieldMeta']['attachments']['dbtype']);
+        self::assertTrue($map['fieldMeta']['attachments']['null']);
         self::assertTrue($map['fieldMeta']['editedon']['null']);
         self::assertSame(\MatDave\ActivityPub\Model\Actor::class, $map['aggregates']['Actor']['class'] ?? null);
     }
@@ -122,5 +124,14 @@ final class StatusSchemaTest extends TestCase
         self::assertTrue(class_exists(Status::class));
         self::assertTrue(class_exists(Activity::class));
         self::assertTrue(class_exists(Inbound::class));
+    }
+
+    public function test_the_status_attachment_upgrade_hook_is_registered(): void
+    {
+        $root = dirname(__DIR__, 5);
+        $yaml = (string)file_get_contents($root . '/_build/gpm.yaml');
+
+        self::assertStringContainsString('status_attachments.gpm.php', $yaml);
+        self::assertFileExists($root . '/_build/scripts/status_attachments.gpm.php');
     }
 }

@@ -45,12 +45,21 @@ activitypub.panel.AccountProfile = function (config) {
                     anchor: '100%'
                 },
                 {
-                    xtype: 'textfield',
+                    xtype: 'modx-combo-browser',
                     id: 'activitypub-account-profile-icon',
                     fieldLabel: _('activitypub.field.icon'),
+                    editable: true,
                     maxLength: 255,
                     value: actor.icon || '',
-                    anchor: '100%'
+                    source: MODx.config['photo_profile_source'] || MODx.config.default_media_source,
+                    anchor: '100%',
+                    listeners: {
+                        select: {
+                            fn: function (data) {
+                                this.setValue(data.fullRelativeUrl);
+                            }
+                        },scope:this
+                    }
                 },
                 {
                     xtype: 'checkbox',

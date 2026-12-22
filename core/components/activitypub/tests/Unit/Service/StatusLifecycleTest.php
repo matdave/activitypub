@@ -126,6 +126,36 @@ final class StatusLifecycleTest extends TestCase
         self::assertSame([], $seam->deliveries);
     }
 
+    public function test_media_description_is_federated_and_attachment_only_update_writes_one_update(): void
+    {
+        [$modx, , $svc, $seam] = self::env();
+        $attachments = [['url' => 'assets/image.jpg', 'description' => 'A picture']];
+        $status = $svc->createStatus(1, self::OWNER, 'hello', 'public', $attachments);
+        $create = $modx->activities[0];
+        $createObject = (new ActivityBuilder($modx))->buildActivity($create, self::OWNER)['object'];
+
+        $updated = $svc->updateStatus(
+            1,
+            self::OWNER,
+            (int)$status->get('id'),
+            'hello',
+            'public',
+            [['url' => 'assets/other.png', 'description' => 'A new picture']]
+        );
+        $updateObject = (new ActivityBuilder($modx))->buildActivity($modx->activities[1], self::OWNER)['object'];
+
+        self::assertSame([[
+            'type' => 'Image',
+            'mediaType' => 'image/jpeg',
+            'url' => 'https://social.mysite.tld/assets/image.jpg',
+            'name' => 'A picture',
+        ]], $createObject['attachment']);
+        self::assertSame('https://social.mysite.tld/assets/other.png', $updateObject['attachment'][0]['url']);
+        self::assertSame('A new picture', $updateObject['attachment'][0]['name']);
+        self::assertSame('Update', (string)$modx->activities[1]->get('action'));
+        self::assertCount(2, $seam->deliveries);
+    }
+
     public function test_an_unknown_audience_is_refused(): void
     {
         [$modx, , $svc, $seam] = self::env();

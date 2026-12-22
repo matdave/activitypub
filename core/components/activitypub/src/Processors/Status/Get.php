@@ -3,6 +3,7 @@
 namespace MatDave\ActivityPub\Processors\Status;
 
 use MatDave\ActivityPub\Model\Status;
+use MatDave\ActivityPub\Utils\StatusAttachments;
 
 /**
  * The full content of one of the caller's own statuses for the edit form. The
@@ -29,6 +30,7 @@ class Get extends Base
         return $this->success('', [
             'id' => $statusId,
             'content' => (string)$status->get('content'),
+            'attachments' => StatusAttachments::fromStored($status->get('attachments')),
             'audience' => (string)$status->get('audience'),
             'createdon' => (int)$status->get('createdon'),
             'editedon' => (int)$status->get('editedon'),

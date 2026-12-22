@@ -1,5 +1,5 @@
 name: ActivityPub
-version: 0.18.0
+version: 0.19.0
 lowCaseName: activitypub
 namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'

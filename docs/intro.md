@@ -13,7 +13,7 @@ The ActivityPub extra turns a MODX 3 site into an [ActivityPub](https://activity
 - replies, likes and shares from the fediverse are collected, counted and served back as per-post collections,
 - your actors can like and boost (Announce) posts of the fediverse from the manager, signed and delivered to the remote inboxes.
 
-Version 0.18.0. Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported.
+Version 0.19.0. Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported.
 
 ## Specifications and further reading
 

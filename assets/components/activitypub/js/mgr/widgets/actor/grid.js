@@ -46,6 +46,7 @@ activitypub.grid.Actor = function (config) {
             'fullname',
             'profile',
             'icon',
+            'raw_icon',
             'manuallyApprovesFollowers',
             'deletedon'
         ],
@@ -113,8 +114,23 @@ activitypub.grid.Actor = function (config) {
                 dataIndex: 'icon',
                 width: 180,
                 editor: {
-                    xtype: 'textfield',
-                    maxLength: 255
+                    xtype: 'modx-combo-browser',
+                    fieldLabel: _('activitypub.field.icon'),
+                    name: 'icon',
+                    anchor: '100%',
+                    editable: true,
+                    maxLength: 255,
+                    source: MODx.config['photo_profile_source'] || MODx.config.default_media_source,
+                    listeners: {
+                        select: {
+                            fn: function (data) {
+                                this.setValue(data.fullRelativeUrl);
+                            }
+                        }
+                    }
+                },
+                renderer: function (value, metaData, record) {
+                    return record.get('raw_icon');
                 }
             },
             {
@@ -224,10 +240,12 @@ Ext.extend(activitypub.grid.Actor, MODx.grid.Grid, {
     },
 
     editActor: function () {
+        var record = this.menu.record;
+        record.icon = record.raw_icon ?? '';
         var win = MODx.load({
             xtype: 'activitypub-window-actor',
             isUpdate: true,
-            record: this.menu.record,
+            record: record,
             listeners: {
                 success: {
                     fn: function () {

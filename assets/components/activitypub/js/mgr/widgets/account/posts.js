@@ -163,6 +163,8 @@ activitypub.panel.AccountPosts = function (config) {
     config = config || {};
     var account = activitypub.config.account || {};
     this.maxLength = parseInt(account.maxLength, 10) || 500;
+    this.maxAttachments = 4;
+    this.attachmentIndex = 0;
     this.editingId = 0;
 
     Ext.apply(config, {
@@ -200,6 +202,27 @@ activitypub.panel.AccountPosts = function (config) {
                                 keyup: {fn: this.updateCounter, scope: this},
                                 change: {fn: this.updateCounter, scope: this}
                             }
+                        },
+                        {
+                            xtype: 'panel',
+                            border: false,
+                            layout: 'form',
+                            items: [
+                                {
+                                    xtype: 'container',
+                                    id: 'activitypub-account-post-attachment-list',
+                                    layout: 'form',
+                                    items: []
+                                },
+                                {
+                                    xtype: 'button',
+                                    id: 'activitypub-account-post-attachment-add',
+                                    text: _('activitypub.status.attach'),
+                                    anchor: '100%',
+                                    handler: this.addAttachment,
+                                    scope: this
+                                }
+                            ]
                         },
                         {
                             xtype: 'activitypub-combo-account-post-audience',
@@ -256,6 +279,118 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
         return Ext.getCmp('activitypub-account-post-audience');
     },
 
+    addAttachment: function (attachment) {
+        var list = Ext.getCmp('activitypub-account-post-attachment-list');
+        if (!list || list.items.length >= this.maxAttachments) {
+            return false;
+        }
+
+        var index = this.attachmentIndex++;
+        var browserId = 'activitypub-account-post-attachment-media-' + index;
+        var row;
+        row = list.add({
+            xtype: 'panel',
+            itemId: 'attachment-' + index,
+            border: false,
+            layout: 'form',
+            defaults: {anchor: '100%'},
+            items: [
+                {
+                    xtype: 'modx-combo-browser',
+                    id: browserId,
+                    itemId: 'media',
+                    fieldLabel: _('activitypub.status.media'),
+                    editable: true,
+                    maxLength: 2048,
+                    source: MODx.config.default_media_source,
+                    value: attachment && attachment.url ? attachment.url : '',
+                    listeners: {
+                        select: {
+                            fn: function (field, data) {
+                                if (data === undefined) {
+                                    data = field;
+                                    field = Ext.getCmp(browserId);
+                                }
+                                var selected = data && (data.fullRelativeUrl
+                                    || (data.data || {}).fullRelativeUrl);
+                                if (selected && field && field.setValue) {
+                                    field.setValue(selected);
+                                }
+                            }
+                        }
+                    }
+                },
+                {
+                    xtype: 'textfield',
+                    itemId: 'description',
+                    fieldLabel: _('activitypub.status.media_description'),
+                    maxLength: 500,
+                    value: attachment && attachment.description ? attachment.description : ''
+                },
+                {
+                    xtype: 'button',
+                    text: _('activitypub.status.remove_attachment'),
+                    cls: 'danger-button',
+                    style: {
+                        marginBottom: '10px'
+                    },
+                    handler: function () {
+                        list.remove(row, true);
+                        list.doLayout();
+                        this.updateAttachmentControls();
+                    },
+                    scope: this
+                }
+            ]
+        });
+        list.doLayout();
+        this.updateAttachmentControls();
+        return true;
+    },
+
+    updateAttachmentControls: function () {
+        var list = Ext.getCmp('activitypub-account-post-attachment-list');
+        var add = Ext.getCmp('activitypub-account-post-attachment-add');
+        if (list && add) {
+            add.setDisabled(list.items.length >= this.maxAttachments);
+        }
+    },
+
+    getAttachments: function () {
+        var list = Ext.getCmp('activitypub-account-post-attachment-list');
+        var attachments = [];
+        if (!list) {
+            return attachments;
+        }
+        for (var i = 0; i < list.items.length; i++) {
+            var row = list.items.itemAt(i);
+            var media = row.getComponent('media');
+            var description = row.getComponent('description');
+            var url = media && media.getValue ? String(media.getValue() || '').trim() : '';
+            if (url !== '') {
+                attachments.push({
+                    url: url,
+                    description: description && description.getValue
+                        ? String(description.getValue() || '')
+                        : ''
+                });
+            }
+        }
+        return attachments;
+    },
+
+    setAttachments: function (attachments) {
+        var list = Ext.getCmp('activitypub-account-post-attachment-list');
+        if (!list) {
+            return;
+        }
+        list.removeAll(true);
+        for (var i = 0; i < (attachments || []).length && i < this.maxAttachments; i++) {
+            this.addAttachment(attachments[i]);
+        }
+        this.updateAttachmentControls();
+    },
+
     updateCounter: function () {
         var counter = Ext.get('activitypub-account-post-counter');
         if (!counter) {
@@ -274,7 +409,8 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
     submit: function () {
         var content = this.getContentField() ? String(this.getContentField().getValue() || '') : '';
         var audience = this.getAudienceField() ? this.getAudienceField().getValue() : 'public';
-        if (content.trim() === '') {
+        var attachments = this.getAttachments();
+        if (content.trim() === '' && attachments.length === 0) {
             MODx.msg.alert(_('activitypub.status.post'), _('activitypub.status.err_empty'));
             return;
         }
@@ -288,7 +424,8 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
                 ? 'MatDave\\ActivityPub\\Processors\\Status\\Update'
                 : 'MatDave\\ActivityPub\\Processors\\Status\\Create',
             content: content,
-            audience: audience
+            audience: audience,
+            attachments: Ext.util.JSON.encode(attachments)
         };
         if (this.editingId) {
             params.id = this.editingId;
@@ -360,6 +497,7 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
                         if (audience) {
                             audience.setValue(object.audience || 'public');
                         }
+                        this.setAttachments(object.attachments || []);
                         var submit = Ext.getCmp('activitypub-account-post-submit');
                         if (submit) {
                             submit.setText(_('activitypub.status.update'));
@@ -392,6 +530,7 @@ Ext.extend(activitypub.panel.AccountPosts, Ext.Panel, {
         if (content) {
             content.setValue('');
         }
+        this.setAttachments([]);
         var audience = this.getAudienceField();
         if (audience) {
             audience.setValue('public');

@@ -140,11 +140,19 @@ conversion (equal or higher: a few old checks were split).
 | `ap_phase65b_test.php` | 105 | `Unit/Utils/SiteUrlTest` | 105 |
 | `ap_posts_redirect_test.php` | 32 | `Unit/Api/PostsRedirectTest` | 31 |
 
-The version-literal check (`0.18.0` in `_build/gpm.yaml` matching
+The version-literal check (`0.19.0` in `_build/gpm.yaml` matching
 `Service::VERSION`) stays inline in `Unit/Plugin/ResourceTabTest` and is also
 covered by `Unit/Service/SendOutboundTest`; it is deliberately **not**
 duplicated in the Conformance suite. Lexicon assertions stayed inline where
 they lived (the manager-UI sections of the processors tests).
+
+## The 0.19.0 additions
+
+Account posts now exercise media attachment creation and detail reads,
+attachment-only edits with older update requests preserving stored media,
+unsafe URL rejection, and ActivityStreams attachment output through the
+status lifecycle and outbox tests. `Conformance/StatusSchemaTest` also checks
+the nullable attachment column and that the package upgrade hook is registered.
 
 ## The 0.18.0 additions
 

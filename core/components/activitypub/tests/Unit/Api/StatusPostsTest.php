@@ -167,13 +167,24 @@ final class StatusPostsTest extends TestCase
 
     public function test_the_outbox_renders_the_live_status_content(): void
     {
-        [, $outbox] = self::outboxEnv();
+        [$modx, $outbox] = self::outboxEnv();
+        $modx->statuses[5]->set('attachments', json_encode([
+            ['url' => 'assets/photo.jpg', 'description' => 'An outbox photo'],
+        ]));
         $items = self::outboxBody($outbox, '?page=1')['orderedItems'];
         $post7 = $items[1];
 
         self::assertSame(self::POST7, $post7['object']['id']);
         self::assertStringContainsString('edited', $post7['object']['content']);
         self::assertArrayNotHasKey('url', $post7['object']);
+        self::assertSame([
+            [
+                'type' => 'Image',
+                'mediaType' => 'image/jpeg',
+                'url' => 'https://social.mysite.tld/assets/photo.jpg',
+                'name' => 'An outbox photo',
+            ],
+        ], $post7['object']['attachment']);
     }
 
     public function test_an_audience_only_change_moves_the_status_in_and_out_of_the_anonymous_outbox(): void

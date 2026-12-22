@@ -129,6 +129,56 @@ final class StatusProcessorsTest extends TestCase
         self::assertSame((int)$modx->activities[0]->get('id'), $seam->deliveries[0]['activity']);
     }
 
+    public function test_create_and_get_preserve_media_attachments_and_descriptions(): void
+    {
+        [$modx] = self::env();
+        $attachments = [['url' => 'assets/image.jpg', 'description' => 'A picture']];
+
+        $created = self::create($modx, '', 'public', ['attachments' => json_encode($attachments)]);
+        $response = self::runProcessor($modx, StatusGet::class, ['id' => $created['object']['id']]);
+
+        self::assertTrue($created['success']);
+        self::assertSame($attachments, json_decode((string)self::statusRow($modx, (int)$created['object']['id'])->get('attachments'), true));
+        self::assertSame($attachments, $response['object']['attachments']);
+    }
+
+    public function test_an_attachment_only_update_is_federated_and_omitted_update_data_is_preserved(): void
+    {
+        [$modx] = self::env();
+        $created = self::create($modx, 'hello');
+        $attachments = [['url' => '/assets/image.png', 'description' => 'Updated image']];
+
+        $updated = self::runProcessor($modx, StatusUpdate::class, [
+            'id' => $created['object']['id'],
+            'content' => 'hello',
+            'audience' => 'public',
+            'attachments' => json_encode($attachments),
+        ]);
+        $unchanged = self::runProcessor($modx, StatusUpdate::class, [
+            'id' => $created['object']['id'],
+            'content' => 'hello',
+            'audience' => 'public',
+        ]);
+
+        self::assertTrue($updated['object']['changed']);
+        self::assertFalse($unchanged['object']['changed']);
+        self::assertSame($attachments, json_decode((string)self::statusRow($modx, (int)$created['object']['id'])->get('attachments'), true));
+        self::assertCount(2, $modx->activities);
+    }
+
+    public function test_create_rejects_unsafe_attachment_urls(): void
+    {
+        [$modx] = self::env();
+
+        $response = self::create($modx, 'hello', 'public', [
+            'attachments' => json_encode([['url' => 'javascript:alert(1)', 'description' => 'Unsafe']]),
+        ]);
+
+        self::assertFalse($response['success']);
+        self::assertSame('activitypub.status.err_attachments', $response['message']);
+        self::assertSame([], $modx->statuses);
+    }
+
     public function test_a_forged_actor_property_is_ignored(): void
     {
         [$modx, , $seam] = self::env();
