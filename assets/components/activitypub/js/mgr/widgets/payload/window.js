@@ -88,10 +88,11 @@ Ext.extend(activitypub.window.Payload, MODx.Window, {
     loadPayload: function () {
         MODx.Ajax.request({
             url: this.config.url,
-            params: {
+            // config.params: extra request parameters (own=1 on My ActivityPub)
+            params: Ext.apply({}, this.config.params || {}, {
                 action: this.config.baseParams.action,
                 id: (this.config.record || {}).id
-            },
+            }),
             listeners: {
                 success: {
                     fn: function (r) {

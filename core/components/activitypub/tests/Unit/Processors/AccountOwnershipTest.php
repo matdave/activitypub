@@ -16,6 +16,8 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeMute;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeStatus;
 use MatDave\ActivityPub\Tests\Support\Seeds;
 use MatDave\ActivityPub\Utils\Permissions;
 use PHPUnit\Framework\TestCase;
@@ -209,6 +211,81 @@ final class AccountOwnershipTest extends TestCase
             self::rows(self::runProcessor($modx, InboundGetList::class, ['since' => 1500]))
         ));
         self::assertSame([], self::rows(self::runProcessor($modx, InboundGetList::class, ['since' => 2500])));
+    }
+
+    public function test_account_interactions_apply_moderation_before_totals_and_pagination(): void
+    {
+        $modx = self::env(true);
+        $modx->config['activitypub.blocked_terms'] = 'blocked';
+        $mute = new FakeMute(['actor' => 1, 'remote' => 'https://remote.example/bob']);
+        $mute->modx = $modx;
+        $modx->mutes[] = $mute;
+        foreach ([
+            ['id' => 3, 'createdon' => 1000],
+            ['id' => 4, 'createdon' => 6000, 'type' => 'Create', 'payload' => '{"object":{"content":"Blocked text"}}'],
+            ['id' => 5, 'createdon' => 5000, 'approved' => 0],
+            ['id' => 7, 'createdon' => 800],
+        ] as $fields) {
+            $row = new FakeInbound($fields + ['resource' => 42, 'type' => 'Like', 'actor' => 'https://remote.example/other']);
+            $row->modx = $modx;
+            $modx->inbounds[] = $row;
+        }
+
+        $page = self::runProcessor($modx, InboundGetList::class, ['owner' => 2, 'limit' => 1, 'start' => 0]);
+        self::assertSame(2, (int)$page['total']);
+        self::assertSame([3], array_column(self::rows($page), 'id'));
+        $page = self::runProcessor($modx, InboundGetList::class, ['owner' => 1, 'limit' => 1, 'start' => 1]);
+        self::assertSame(2, (int)$page['total']);
+        self::assertSame([7], array_column(self::rows($page), 'id'));
+
+        $modx->mutes = [];
+        $modx->config['activitypub.blocked_terms'] = '';
+        $page = self::runProcessor($modx, InboundGetList::class, ['owner' => 1]);
+        self::assertSame(4, (int)$page['total']);
+        self::assertSame([4, 1, 3, 7], array_column(self::rows($page), 'id'));
+    }
+
+    public function test_mutes_are_actor_scoped_and_moderators_can_review_held_rows(): void
+    {
+        $modx = self::env(true);
+        $modx->permissions[Permissions::MODERATE_INBOUND] = true;
+        $mute = new FakeMute(['actor' => 1, 'remote' => 'https://remote.example/bob']);
+        $mute->modx = $modx;
+        $modx->mutes[] = $mute;
+        $held = new FakeInbound(['id' => 3, 'resource' => 42, 'type' => 'Like', 'actor' => 'https://remote.example/other', 'approved' => 0]);
+        $held->modx = $modx;
+        $modx->inbounds[] = $held;
+        $foreign = new FakeInbound(['id' => 4, 'resource' => 44, 'type' => 'Like', 'actor' => 'https://remote.example/bob']);
+        $foreign->modx = $modx;
+        $modx->inbounds[] = $foreign;
+
+        self::assertSame([], self::rows(self::runProcessor($modx, InboundGetList::class, ['owner' => 1])));
+        self::assertEqualsCanonicalizing([1, 3], array_column(self::rows(self::runProcessor($modx, InboundGetList::class)), 'id'));
+
+        $modx->permissions[Permissions::VIEW_INBOUND] = true;
+        self::assertContains(4, array_column(self::rows(self::runProcessor($modx, InboundGetList::class, ['owner' => 2])), 'id'));
+    }
+
+    public function test_account_status_interactions_and_failed_moderation_reads(): void
+    {
+        $modx = self::env(true);
+        $status = new FakeStatus(['id' => 5, 'actor' => 1]);
+        $status->modx = $modx;
+        $modx->statuses[] = $status;
+        $activity = new FakeActivity(['id' => 13, 'actor' => 1, 'status' => 5, 'action' => 'Create']);
+        $activity->modx = $modx;
+        $modx->activities[] = $activity;
+        $row = new FakeInbound(['id' => 3, 'status' => 5, 'type' => 'Like', 'actor' => 'https://remote.example/other']);
+        $row->modx = $modx;
+        $modx->inbounds[] = $row;
+
+        $visible = self::runProcessor($modx, InboundGetList::class, ['owner' => 1]);
+        self::assertEqualsCanonicalizing([1, 3], array_column(self::rows($visible), 'id'));
+
+        $modx->pdo->failMuteRead = true;
+        $hidden = self::runProcessor($modx, InboundGetList::class, ['owner' => 1]);
+        self::assertSame(0, (int)$hidden['total']);
+        self::assertSame([], self::rows($hidden));
     }
 
     // --- reads: payloads ----------------------------------------------------

@@ -9,6 +9,7 @@ use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Audience;
+use MatDave\ActivityPub\Utils\OutboundApproval;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -56,7 +57,17 @@ class Outbox extends Restful
                 ActivityBuilder::ACTION_DELETE
             ]
         ]);
-        $posts = (new Audience($this->modx))->visiblePosts($this->modx->getIterator(Activity::class, $c));
+        $rows = $this->modx->getIterator(Activity::class, $c);
+        $approval = new OutboundApproval($this->modx);
+        if ($approval->enabled()) {
+            // a pending row is invisible until approved, and a post with no
+            // approved snapshot is not listed at all
+            $rows = array_filter(iterator_to_array($rows, false), static fn(Activity $row): bool => !OutboundApproval::gated($row) || OutboundApproval::isApproved($row));
+        }
+        $posts = (new Audience($this->modx))->visiblePosts($rows);
+        if ($approval->enabled()) {
+            $posts = array_values(array_filter($posts, static fn(array $post): bool => $approval->newestApproved($post['row']) !== null));
+        }
         if (!$access->canSeeRestricted($request, $actor)) {
             $posts = array_values(array_filter(
                 $posts,
@@ -107,6 +118,10 @@ class Outbox extends Restful
             ];
         }
 
+        // moderated content (mutes, term filters, held interactions and
+        // posts awaiting approval) can change at any moment: a shared cache
+        // must revalidate instead of serving a stale copy for an hour
+        $this->moderatedResponse();
         $built = $this->respondWithItem($request, $response);
         return $access->requiresSignedRequests() ? $access->privateResponse($built) : $built;
     }

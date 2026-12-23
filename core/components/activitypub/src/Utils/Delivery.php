@@ -105,6 +105,17 @@ class Delivery
      */
     public function deliver(Activity $activity, Actor $actor, ?array $activityDoc = null, ?array $recipients = null): array
     {
+        $approval = new OutboundApproval($this->modx);
+        if ($approval->enabled() && OutboundApproval::gated($activity)) {
+            if (!$approval->publishable($activity)) {
+                $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub Delivery: activity ' . $activity->get('id') . ' is waiting for outbound approval, nothing is delivered.');
+                return [];
+            }
+            // the approved snapshot is the only document a held post may
+            // federate; a caller-built document could carry live content
+            $activityDoc = null;
+            $this->getBuilder()->forgetApprovals();
+        }
         $budget = $this->budget();
         $deadline = microtime(true) + $budget;
         // resolution gets at most RESOLUTION_SHARE, never past the batch deadline
@@ -225,7 +236,7 @@ class Delivery
     private function drainQueued(array $queued, array $results, int $skipped, float $deadline): array
     {
         $ids = array_map('intval', array_keys($queued));
-        $outcomes = $this->getQueue()->drain(self::QUEUE_BATCH, $deadline, fn(array $row): array => $this->sendQueuedRow($row, $deadline), $ids);
+        $outcomes = $this->getQueue()->drain(self::QUEUE_BATCH, $deadline, fn(array $row): array => $this->sendQueuedRow($row, $deadline), $ids, $this->heldFilter());
 
         foreach ($ids as $id) {
             $inbox = (string)($queued[$id]['inbox'] ?? '');
@@ -305,7 +316,7 @@ class Delivery
         $summary['installed'] = true;
         $summary['released'] = $queue->releaseStale(DeliveryQueue::LEASE_TIMEOUT);
         $deadline = $budget === null ? null : microtime(true) + $budget;
-        $outcomes = $queue->drain($limit, $deadline, fn(array $row): array => $this->sendQueuedRow($row));
+        $outcomes = $queue->drain($limit, $deadline, fn(array $row): array => $this->sendQueuedRow($row), [], $this->heldFilter());
         $summary['claimed'] = count($outcomes);
         foreach ($outcomes as $outcome) {
             match ($outcome['state'] ?? '') {
@@ -316,6 +327,55 @@ class Delivery
             };
         }
         return $summary;
+    }
+
+    /**
+     * In approval mode, the queue filter that holds a frozen post delivery
+     * until its document matches an approved snapshot. A row queued before
+     * approval mode was switched on (or built from content nobody approved)
+     * stays pending, untouched, instead of federating unreviewed content.
+     * Rows that are not post deliveries (actor updates, follows, boosts)
+     * are never held.
+     */
+    private function heldFilter(): ?callable
+    {
+        $approval = new OutboundApproval($this->modx);
+        if (!$approval->enabled()) {
+            return null;
+        }
+        return function (array $row) use ($approval): bool {
+            $activityId = (int)($row['activity'] ?? 0);
+            if ($activityId <= 0) {
+                return true;
+            }
+            $activity = $this->modx->getObject(Activity::class, ['id' => $activityId]);
+            if (!$activity instanceof Activity || !OutboundApproval::gated($activity)) {
+                return true;
+            }
+            if (!$approval->publishable($activity)) {
+                return false;
+            }
+            $doc = json_decode((string)($row['payload'] ?? ''), true);
+            $object = is_array($doc) && is_array($doc['object'] ?? null) ? self::contentFingerprint($doc['object']) : null;
+            if ($object === null) {
+                return false;
+            }
+            foreach ([$activity, $approval->newestApproved($activity)] as $approved) {
+                $snapshot = $approved !== null ? $approval->snapshot($approved) : null;
+                if ($snapshot !== null && self::contentFingerprint($snapshot['activity']['object']) === $object) {
+                    return true;
+                }
+            }
+            return false;
+        };
+    }
+
+    /** The reviewed part of a post object: everything but addressing and live counts. */
+    private static function contentFingerprint(array $object): string
+    {
+        unset($object['to'], $object['cc'], $object['replies'], $object['likes'], $object['shares']);
+        ksort($object);
+        return md5((string)json_encode($object));
     }
 
     private function getQueue(): DeliveryQueue

@@ -35,6 +35,8 @@ final class CrosspostServiceTest extends TestCase
 
     private FakeModxBox $box;
 
+    private SeamDelivery $seam;
+
     protected function setUp(): void
     {
         $this->box = new FakeModxBox();
@@ -48,7 +50,8 @@ final class CrosspostServiceTest extends TestCase
         $store = new MemoryCrosspostStore();
         $svc = (new \ReflectionClass(Service::class))->newInstanceWithoutConstructor();
         $svc->modx = $modx;
-        $svc->setDelivery(new SeamDelivery($modx));
+        $this->seam = new SeamDelivery($modx);
+        $svc->setDelivery($this->seam);
         $svc->setCrosspostQueue(new CrosspostQueue($modx, $store));
         $svc->setMastodonClient(new MastodonClient(
             $modx,
@@ -98,6 +101,36 @@ final class CrosspostServiceTest extends TestCase
         parse_str((string)$log->requests[0]->getBody(), $form);
         self::assertSame("Hello world\n\n" . $resource, $form['status']);
         self::assertSame('public', $form['visibility']);
+    }
+
+    public function test_a_pending_activity_is_not_crossposted(): void
+    {
+        [$svc, $store, $log, $box] = $this->env([self::statusResponse()]);
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->credential(self::TOKEN);
+        $box->resource(42, 'Pending', 'public');
+        $activity = self::activity('Create', 42);
+        $activity->set('approved', 0);
+
+        $svc->publishActivity($activity, $box->actor());
+
+        self::assertSame([], $store->rows);
+        self::assertSame([], $log->all());
+    }
+
+    public function test_an_approved_activity_without_a_snapshot_is_not_crossposted(): void
+    {
+        [$svc, $store, $log, $box] = $this->env([self::statusResponse()]);
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->credential(self::TOKEN);
+        $box->resource(42, 'Unreviewed edit', 'public');
+        $activity = self::activity('Create', 42);
+        $activity->set('approved', 1);
+
+        $svc->publishActivity($activity, $box->actor());
+
+        self::assertSame([], $store->rows);
+        self::assertSame([], $log->all());
     }
 
     public function test_a_status_create_posts_its_text_and_maps_the_audience_to_private(): void
@@ -277,6 +310,132 @@ final class CrosspostServiceTest extends TestCase
         self::assertSame(1, $summary['sent']);
         self::assertSame(0, $summary['failed']);
         self::assertSame('sent', $store->rows[1]['state']);
+    }
+
+    public function test_approval_mode_pauses_retries_that_would_rebuild_unreviewed_content(): void
+    {
+        [$svc, $store, $log, $box] = $this->env([new Response(503), self::statusResponse()]);
+        $box->credential(self::TOKEN);
+        $box->resource(42, 'Previously published', 'public');
+        $svc->publishActivity(self::activity('Create', 42), $box->actor());
+        self::assertSame('failed', $store->rows[1]['state']);
+
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->modx->resources[42]->set('pagetitle', 'Unreviewed edit');
+        $store->rows[1]['nextattempt'] = 0;
+        $summary = $svc->processCrossposts(20);
+
+        self::assertSame(0, $summary['claimed']);
+        self::assertSame('failed', $store->rows[1]['state']);
+        self::assertCount(1, $log->requests);
+    }
+
+    // --- outbound approval: hold, review, approve the exact snapshot ------
+
+    public function test_approval_holds_a_new_post_with_a_snapshot_and_sends_nothing(): void
+    {
+        [$svc, $store, $log, $box] = $this->env([self::statusResponse()]);
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->credential(self::TOKEN);
+        $box->resource(42, 'Reviewed title', 'public');
+
+        $row = $svc->createActivityRow(42, $box->actor(), 'Create', 'Note', 'public');
+        $svc->publishActivity($row, $box->actor());
+
+        self::assertSame(0, (int)$row->get('approved'));
+        $snapshot = json_decode((string)$row->get('snapshot'), true);
+        self::assertSame('Reviewed title', $snapshot['activity']['object']['name']);
+        self::assertSame('public', $snapshot['audience']);
+        self::assertStringContainsString('Reviewed title', $snapshot['crosspost']['status']);
+        self::assertSame([], $this->seam->deliveries);
+        self::assertSame([], $store->rows);
+        self::assertSame([], $log->all());
+    }
+
+    public function test_approval_federates_the_reviewed_snapshot_not_a_later_edit(): void
+    {
+        [$svc, $store, $log, $box] = $this->env([self::statusResponse()]);
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->credential(self::TOKEN);
+        $box->resource(42, 'Reviewed title', 'public');
+        $row = $svc->createActivityRow(42, $box->actor(), 'Create', 'Note', 'public');
+        $hash = $svc->approvalPreview($row)['hash'];
+
+        // edited on the site after the moderator opened the review, but the
+        // pending row was not re-saved (no new publish event yet)
+        $box->modx->resources[42]->set('pagetitle', 'Live edit nobody reviewed');
+
+        self::assertNull($svc->approveActivity((int)$row->get('id'), $hash));
+        self::assertSame(1, (int)$row->get('approved'));
+        self::assertCount(1, $this->seam->deliveries);
+        self::assertSame('sent', $store->rows[1]['state']);
+        $form = [];
+        parse_str((string)$log->requests[0]->getBody(), $form);
+        self::assertStringContainsString('Reviewed title', $form['status']);
+        self::assertStringNotContainsString('Live edit', $form['status']);
+    }
+
+    public function test_a_stale_review_hash_approves_nothing(): void
+    {
+        [$svc, $store, $log, $box] = $this->env([self::statusResponse()]);
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->resource(42, 'First version', 'public');
+        $row = $svc->createActivityRow(42, $box->actor(), 'Create', 'Note', 'public');
+        $hash = $svc->approvalPreview($row)['hash'];
+
+        // a second save refreshes the pending snapshot under review
+        $box->modx->resources[42]->set('pagetitle', 'Second version');
+        $again = $svc->createActivityRow(42, $box->actor(), 'Update', 'Note', 'public');
+
+        self::assertSame($row->get('id'), $again->get('id'), 'one pending row per post');
+        self::assertCount(1, $box->modx->activities);
+        self::assertSame('changed', $svc->approveActivity((int)$row->get('id'), $hash));
+        self::assertSame(0, (int)$row->get('approved'));
+        self::assertSame([], $this->seam->deliveries);
+    }
+
+    public function test_reject_removes_only_a_pending_row(): void
+    {
+        [$svc, , , $box] = $this->env([]);
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->resource(42, 'Rejected', 'public');
+        $row = $svc->createActivityRow(42, $box->actor(), 'Create', 'Note', 'public');
+
+        self::assertNull($svc->rejectActivity((int)$row->get('id')));
+        self::assertSame([], array_values($box->modx->activities));
+
+        $box->modx->config['activitypub.require_approval'] = false;
+        $approved = $svc->createActivityRow(42, $box->actor(), 'Create', 'Note', 'public');
+        self::assertSame('not_held', $svc->rejectActivity((int)$approved->get('id')));
+    }
+
+    public function test_a_retraction_drops_the_pending_review_and_is_never_held(): void
+    {
+        [$svc, , , $box] = $this->env([]);
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->resource(42, 'Withdrawn', 'public');
+        $svc->createActivityRow(42, $box->actor(), 'Create', 'Note', 'public');
+
+        $delete = $svc->createActivityRow(42, $box->actor(), 'Delete', 'Tombstone');
+
+        $rows = array_values($box->modx->activities);
+        self::assertCount(1, $rows);
+        self::assertSame('Delete', $rows[0]->get('action'));
+        self::assertSame(1, (int)$delete->get('approved'));
+        $svc->publishActivity($delete, $box->actor());
+        self::assertCount(1, $this->seam->deliveries);
+    }
+
+    public function test_approval_mode_without_the_schema_writes_nothing(): void
+    {
+        [$svc, , , $box] = $this->env([]);
+        $box->modx->config['activitypub.require_approval'] = true;
+        $box->modx->connect();
+        $box->modx->pdo->existingColumns = ['approved'];
+        $box->resource(42, 'No snapshot column', 'public');
+
+        self::assertNull($svc->createActivityRow(42, $box->actor(), 'Create', 'Note', 'public'));
+        self::assertSame([], $box->modx->activities);
     }
 
     public function test_the_worker_releases_a_stale_lease_before_claiming(): void

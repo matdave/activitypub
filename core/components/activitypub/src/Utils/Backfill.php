@@ -111,6 +111,16 @@ class Backfill
             return $summary;
         }
 
+        if ((new OutboundApproval($modx))->enabled()) {
+            // a backfill is a bulk publication of history; under outbound
+            // approval every post must be reviewed one by one, and an
+            // approval cross-posts, which a backfill never does
+            $summary['refused'] = true;
+            $summary['refused_reason'] = 'outbound approval enabled';
+            $modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub Backfill: refused while activitypub.require_approval is on; posts are federated one by one through the review queue instead.');
+            return $summary;
+        }
+
         // the base URL of the run: the override wins over the configured one
         if ($siteUrlOverride !== '') {
             $this->service->overrideSiteUrl($siteUrlOverride);

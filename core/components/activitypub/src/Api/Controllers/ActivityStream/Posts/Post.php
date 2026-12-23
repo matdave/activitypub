@@ -6,6 +6,7 @@ use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\OutboundApproval;
 use MODX\Revolution\modX;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -39,6 +40,10 @@ class Post extends Restful
 
         if (empty($activity) || (!$activity->get('resource') && !$activity->get('status'))) {
             throw RestfulException::notFound();
+        }
+        if (!(new OutboundApproval($this->modx))->servable($activity)) {
+            // awaiting outbound approval: the post does not exist yet
+            throw $this->access()->exception(AccessControl::DENY_NOT_FOUND);
         }
         $status = null;
         if ($activity->get('status')) {
@@ -109,6 +114,8 @@ class Post extends Restful
             ],
             $activityBuilder->buildObject($activity, $owner)
         );
+        // the object carries moderated reply/like/share counts
+        $this->moderatedResponse();
         $built = $this->respondWithItem($request, $response)->withHeader('Vary', 'Accept');
         return $access->isRestricted($activity) ? $access->privateResponse($built) : $built;
     }

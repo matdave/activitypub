@@ -3,8 +3,11 @@
 namespace MatDave\ActivityPub\Tests\Unit\Utils;
 
 use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\HttpFactory;
 use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
+use MatDave\ActivityPub\Api\Configuration;
+use MatDave\ActivityPub\Api\Controllers\ActivityStream\Inbox;
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Service;
@@ -12,12 +15,14 @@ use MatDave\ActivityPub\Tests\Support\FakeModx;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeCacheManager;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeFactory;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Http;
 use MatDave\ActivityPub\Tests\Support\Keys;
 use MatDave\ActivityPub\Tests\Support\PluginEvent;
 use MatDave\ActivityPub\Tests\Support\RequestLog;
 use MatDave\ActivityPub\Tests\Support\Seeds;
+use MatDave\ActivityPub\Tests\Support\Signature;
 use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\Signatures\MessageVerifier;
 use MODX\Revolution\modX;
@@ -335,6 +340,143 @@ final class DeliveryTest extends TestCase
             ['https://direct.example/dave/inbox' => ['ok' => true, 'status' => 204, 'error' => null]],
             $results,
         );
+    }
+
+    public function test_pending_activity_is_not_delivered_with_overrides(): void
+    {
+        [$modx, $actor, $delivery, $log] = $this->deliveryEnv([
+            Http::jsonResponse(Seeds::remoteActorDoc('https://direct.example/dave', 'https://direct.example/dave/inbox', self::FAKE_PEM)),
+            new Response(204),
+        ], Keys::generate());
+        $modx->config['activitypub.require_approval'] = true;
+        $activity = self::activityRow($modx, ['approved' => 0]);
+
+        $delivery->deliver($activity, $actor, ['type' => 'Create'], ['https://direct.example/dave']);
+
+        self::assertSame([], $log->all());
+    }
+
+    public function test_missing_approval_column_blocks_delivery(): void
+    {
+        [$modx, $actor, $delivery, $log] = $this->deliveryEnv([
+            Http::jsonResponse(Seeds::remoteActorDoc('https://direct.example/dave', 'https://direct.example/dave/inbox', self::FAKE_PEM)),
+            new Response(204),
+        ], Keys::generate());
+        $modx->config['activitypub.require_approval'] = true;
+        $modx->connect();
+        $modx->pdo->existingColumns = [];
+        $activity = self::activityRow($modx, ['approved' => 1]);
+
+        $delivery->deliver($activity, $actor, ['type' => 'Create'], ['https://direct.example/dave']);
+
+        self::assertSame([], $log->all());
+    }
+
+    public function test_approval_mode_blocks_an_approved_row_without_a_snapshot(): void
+    {
+        [$modx, $actor, $delivery, $log] = $this->deliveryEnv([
+            Http::jsonResponse(Seeds::remoteActorDoc('https://direct.example/dave', 'https://direct.example/dave/inbox', self::FAKE_PEM)),
+            new Response(204),
+        ], Keys::generate());
+        $modx->config['activitypub.require_approval'] = true;
+        $modx->connect();
+        $modx->pdo->existingColumns = ['approved'];
+        $activity = self::activityRow($modx, ['approved' => 1]);
+
+        $delivery->deliver($activity, $actor, ['type' => 'Create'], ['https://direct.example/dave']);
+
+        self::assertSame([], $log->all());
+    }
+
+    public function test_unmoderated_activity_is_delivered(): void
+    {
+        [$modx, $actor, $delivery, $log] = $this->deliveryEnv([
+            Http::jsonResponse(Seeds::remoteActorDoc('https://direct.example/dave', 'https://direct.example/dave/inbox', self::FAKE_PEM)),
+            new Response(204),
+        ], Keys::generate());
+        $modx->config['activitypub.require_approval'] = false;
+        $activity = self::activityRow($modx, ['approved' => 0]);
+
+        $delivery->deliver($activity, $actor, ['type' => 'Create'], ['https://direct.example/dave']);
+
+        self::assertCount(1, $log->posts());
+    }
+
+    public function test_approval_mode_does_not_hold_actor_level_inbox_delivery(): void
+    {
+        // outbound approval holds posts; an actor Update, a Reject or a
+        // Like is not a post and is never held
+        [$modx, $actor, $delivery, $log] = $this->deliveryEnv([new Response(204)], Keys::generate());
+        $modx->config['activitypub.require_approval'] = true;
+        $update = ['type' => 'Update', 'object' => ['type' => 'Person']];
+
+        $result = $delivery->deliverToInbox('https://direct.example/dave/inbox', $update, $actor);
+
+        self::assertTrue($result['ok']);
+        self::assertSame($update, json_decode((string)$log->posts()[0]->getBody(), true));
+    }
+
+    public function test_approval_mode_delivers_the_snapshot_never_the_caller_document(): void
+    {
+        [$modx, $actor, $delivery, $log] = $this->deliveryEnv([
+            Http::jsonResponse(Seeds::remoteActorDoc('https://direct.example/dave', 'https://direct.example/dave/inbox', self::FAKE_PEM)),
+            new Response(204),
+        ], Keys::generate());
+        $modx->config['activitypub.require_approval'] = true;
+        $snapshot = [
+            'activity' => ['type' => 'Create', 'object' => ['id' => 'x', 'type' => 'Note', 'content' => 'the reviewed text']],
+            'audience' => 'public',
+            'crosspost' => null,
+        ];
+        $activity = self::activityRow($modx, ['approved' => 1, 'snapshot' => json_encode($snapshot)]);
+        $modx->activities[] = $activity;
+        Seeds::addResourceRow($modx, 42, ['pagetitle' => 'Live edit nobody reviewed']);
+
+        $delivery->deliver($activity, $actor, ['type' => 'Create', 'object' => ['content' => 'live edit']], ['https://direct.example/dave']);
+
+        $sent = json_decode((string)$log->posts()[0]->getBody(), true);
+        self::assertSame('the reviewed text', $sent['object']['content']);
+    }
+
+    public function test_follow_accept_is_delivered_when_outbound_approval_is_requested(): void
+    {
+        [$modx, $actor, $delivery, $log] = $this->deliveryEnv([new Response(202)], Keys::generate());
+        $modx->config['activitypub.require_approval'] = true;
+        $accept = ['type' => 'Accept', 'object' => ['type' => 'Follow']];
+
+        $result = $delivery->deliverToInbox('https://direct.example/dave/inbox', $accept, $actor);
+
+        self::assertTrue($result['ok']);
+        self::assertSame($accept, json_decode((string)$log->posts()[0]->getBody(), true));
+    }
+
+    public function test_follow_is_accepted_when_outbound_approval_is_requested(): void
+    {
+        $owner = 'https://social.mysite.tld/activitypub/users/alice';
+        $remote = 'https://remote.example/bob';
+        $remoteKeys = Keys::generate();
+        $localKeys = Keys::generate();
+        $doc = Seeds::remoteActorDoc($remote, $remote . '/inbox', $remoteKeys['public']);
+        $log = new RequestLog();
+        $modx = Seeds::modx();
+        $modx->config['activitypub.require_approval'] = true;
+        $modx->actors[] = Seeds::actor($modx, $localKeys, 'alice', 1, 0);
+        $inbox = new Inbox(
+            $modx,
+            new FakeFactory(),
+            new Configuration(['base_path_manage' => '/activitypub']),
+            Http::client([Http::jsonResponse($doc), Http::jsonResponse($doc), new Response(202)], $log),
+            new HttpFactory(),
+        );
+        $request = Signature::inboxRequest(
+            $owner . '/inbox', Seeds::followActivity($remote, $owner), $remote . '#main-key', $remoteKeys['private'], 'alice'
+        );
+
+        $response = $inbox->post($request);
+
+        self::assertTrue(json_decode((string)$response->getBody(), true)['success']);
+        self::assertCount(1, $modx->followers);
+        self::assertSame(Seeds::expectedAccept($remote, $owner), json_decode((string)$log->posts()[0]->getBody(), true));
     }
 
     // --- 18. delivery: 500 and timeout both logged as failures -----------

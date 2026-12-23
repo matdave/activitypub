@@ -16,3 +16,8 @@
     background-color: #d9534f;
     color: #fff;
 }
+.x-panel-tbar,
+.x-panel-bbar,
+.x-toolbar {
+    max-width: 100%;
+}

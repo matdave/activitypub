@@ -25,6 +25,9 @@ use MODX\Revolution\modX;
  */
 class CrosspostQueue
 {
+    /** How many due rows per claimable slot are read when some may be held */
+    public const HELD_WINDOW = 10;
+
     public const SERVICE_MASTODON = 'mastodon';
 
     public const KIND_RESOURCE = 'resource';
@@ -217,14 +220,23 @@ class CrosspostQueue
      *
      * @return array<int, array<string, mixed>>
      */
-    public function claimDue(int $limit, int $now): array
+    public function claimDue(int $limit, int $now, ?callable $eligible = null): array
     {
         if ($limit <= 0) {
             return [];
         }
         $claimed = [];
         $leaseUntil = $now + self::LEASE_TIMEOUT;
-        foreach ($this->store->due($now, max(1, $limit)) as $row) {
+        // a held row is skipped, never claimed: it keeps its state and
+        // attempts. A wider window keeps held rows from starving the rest.
+        $window = $eligible === null ? max(1, $limit) : max(1, $limit) * self::HELD_WINDOW;
+        foreach ($this->store->due($now, $window) as $row) {
+            if (count($claimed) >= $limit) {
+                break;
+            }
+            if ($eligible !== null && !$eligible($row)) {
+                continue;
+            }
             $id = (int)($row['id'] ?? 0);
             if ($id <= 0 || !$this->store->claim($id, $now, $leaseUntil)) {
                 continue;
@@ -388,13 +400,13 @@ class CrosspostQueue
      *
      * @return array<int, array{ok: bool, status: int|null, error: string|null, state: string}>
      */
-    public function drain(int $limit, ?float $deadline = null, ?callable $send = null): array
+    public function drain(int $limit, ?float $deadline = null, ?callable $send = null, ?callable $eligible = null): array
     {
         if ($limit <= 0 || ($deadline !== null && microtime(true) >= $deadline)) {
             return [];
         }
         $now = time();
-        $rows = $this->claimDue($limit, $now);
+        $rows = $this->claimDue($limit, $now, $eligible);
         $outcomes = [];
         foreach ($rows as $index => $row) {
             if ($deadline !== null && microtime(true) >= $deadline) {

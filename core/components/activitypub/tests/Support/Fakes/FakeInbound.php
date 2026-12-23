@@ -19,6 +19,7 @@ class FakeInbound extends Inbound
             'target' => null,
             'resource' => null,
             'status' => null,
+            'approved' => 1,
             'payload' => '',
             'createdon' => 0,
         ];

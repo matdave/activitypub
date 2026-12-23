@@ -21,6 +21,9 @@ use Throwable;
  */
 class DeliveryQueue
 {
+    /** How many due rows per claimable slot are read when some may be held */
+    public const HELD_WINDOW = 10;
+
     /** Attempts before a row is dead (the fifth failure is the last) */
     public const MAX_ATTEMPTS = 5;
 
@@ -164,14 +167,23 @@ class DeliveryQueue
      * @param int[] $excludeIds
      * @return array<int, array<string, mixed>>
      */
-    public function claimDue(int $limit, int $now, array $onlyIds = [], array $excludeIds = []): array
+    public function claimDue(int $limit, int $now, array $onlyIds = [], array $excludeIds = [], ?callable $eligible = null): array
     {
         if ($limit <= 0) {
             return [];
         }
         $claimed = [];
         $leaseUntil = $now + self::LEASE_TIMEOUT;
-        foreach ($this->store->due($now, max(1, $limit), $onlyIds, $excludeIds) as $row) {
+        // a held row is skipped, never claimed: it keeps its status and
+        // attempts. A wider window keeps held rows from starving the rest.
+        $window = $eligible === null ? max(1, $limit) : max(1, $limit) * self::HELD_WINDOW;
+        foreach ($this->store->due($now, $window, $onlyIds, $excludeIds) as $row) {
+            if (count($claimed) >= $limit) {
+                break;
+            }
+            if ($eligible !== null && !$eligible($row)) {
+                continue;
+            }
             $id = (int)($row['id'] ?? 0);
             if ($id <= 0 || !$this->store->claim($id, $now, $leaseUntil)) {
                 continue;
@@ -279,16 +291,16 @@ class DeliveryQueue
      * @param int[] $onlyIds claim these rows first (the publish fast path)
      * @return array<int, array{ok: bool, status: int|null, error: string|null, state: string}>
      */
-    public function drain(int $limit, ?float $deadline = null, ?callable $send = null, array $onlyIds = []): array
+    public function drain(int $limit, ?float $deadline = null, ?callable $send = null, array $onlyIds = [], ?callable $eligible = null): array
     {
         if ($limit <= 0 || ($deadline !== null && microtime(true) >= $deadline)) {
             return [];
         }
         $now = time();
-        $rows = $this->claimDue($limit, $now, $onlyIds);
+        $rows = $this->claimDue($limit, $now, $onlyIds, [], $eligible);
         if ($onlyIds !== [] && count($rows) < $limit) {
             $exclude = array_map(static fn(array $row): int => (int)$row['id'], $rows);
-            $rows = array_merge($rows, $this->claimDue($limit - count($rows), $now, [], $exclude));
+            $rows = array_merge($rows, $this->claimDue($limit - count($rows), $now, [], $exclude, $eligible));
         }
 
         $outcomes = [];

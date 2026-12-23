@@ -319,6 +319,77 @@ final class MastodonClient
     }
 
     /**
+     * Read one status (GET /api/v1/statuses/:id); an empty token reads
+     * anonymously. The counts
+     * replies_count, favourites_count and reblogs_count, and its url.
+     *
+     * @return array{ok: bool, status: ?int, error: ?string, document: ?array, retry_after: ?int}
+     */
+    public function getStatus(string $instance, string $token, string $remoteId): array
+    {
+        return $this->readStatusPath($instance, $token, $remoteId, '');
+    }
+
+    /**
+     * Read the thread of a status (GET /api/v1/statuses/:id/context): the
+     * replies are its descendants, in thread order.
+     *
+     * @return array{ok: bool, status: ?int, error: ?string, document: ?array, retry_after: ?int}
+     */
+    public function getContext(string $instance, string $token, string $remoteId): array
+    {
+        return $this->readStatusPath($instance, $token, $remoteId, '/context');
+    }
+
+    /** @return array{ok: bool, status: ?int, error: ?string, document: ?array, retry_after: ?int} */
+    private function readStatusPath(string $instance, string $token, string $remoteId, string $suffix): array
+    {
+        $remoteId = trim($remoteId);
+        $token = trim($token);
+        $fail = static fn(?int $status, string $error, ?int $retry = null): array
+            => ['ok' => false, 'status' => $status, 'error' => $error, 'document' => null, 'retry_after' => $retry];
+        if ($remoteId === '') {
+            return $fail(null, self::ERROR_REJECTED);
+        }
+        // an empty token reads anonymously, like any visitor of the instance
+        $transport = $this->transport('GET', $instance, '/api/v1/statuses/' . rawurlencode($remoteId) . $suffix, $token, null);
+        if ($transport['response'] === null) {
+            return $fail($transport['status'], (string)$transport['error'], $transport['retry_after']);
+        }
+        $status = (int)$transport['status'];
+        if ($status === 401 || $status === 403) {
+            return $fail($status, self::ERROR_UNAUTHORIZED);
+        }
+        if ($status === 404 || $status === 410) {
+            return $fail($status, self::ERROR_GONE);
+        }
+        if ($status === 429) {
+            return $fail($status, self::ERROR_RATE_LIMITED, $transport['retry_after']);
+        }
+        if ($status >= 500) {
+            return $fail($status, self::ERROR_SERVER_ERROR);
+        }
+        if ($status !== 200) {
+            return $fail($status, self::ERROR_INVALID_RESPONSE);
+        }
+        try {
+            $body = $transport['response']->getBody();
+            $size = $body->getSize();
+            if ($size !== null && $size > self::MAX_BODY_BYTES) {
+                return $fail($status, self::ERROR_INVALID_RESPONSE);
+            }
+            $document = $this->readBody($body);
+        } catch (Throwable) {
+            return $fail($status, self::ERROR_INVALID_RESPONSE);
+        }
+        $decoded = is_string($document) ? json_decode($document, true) : null;
+        if (!is_array($decoded)) {
+            return $fail($status, self::ERROR_INVALID_RESPONSE);
+        }
+        return ['ok' => true, 'status' => $status, 'error' => null, 'document' => $decoded, 'retry_after' => null];
+    }
+
+    /**
      * @param array<string, scalar|null> $payload
      * @return array{ok: bool, status: ?int, error: ?string, id: ?string, url: ?string, retry_after: ?int}
      */
@@ -391,10 +462,10 @@ final class MastodonClient
             return ['response' => null, 'status' => null, 'error' => $guard, 'retry_after' => null];
         }
 
-        $headers = [
-            'Authorization' => 'Bearer ' . $token,
-            'Accept' => 'application/json',
-        ];
+        $headers = ['Accept' => 'application/json'];
+        if ($token !== '') {
+            $headers['Authorization'] = 'Bearer ' . $token;
+        }
         $body = null;
         if ($form !== null) {
             $body = http_build_query($form, '', '&', PHP_QUERY_RFC3986);

@@ -15,6 +15,7 @@ activitypub.grid.Inbound = function (config) {
             'target',
             'resource',
             'resource_pagetitle',
+            'approved',
             'createdon'
         ],
         autoHeight: true,
@@ -41,12 +42,20 @@ activitypub.grid.Inbound = function (config) {
                 width: 100
             },
             {
+                header: _('activitypub.moderation.approval'),
+                dataIndex: 'approved',
+                width: 100,
+                renderer: this.approvalLabel
+            },
+            {
                 header: _('activitypub.field.actor'),
-                dataIndex: 'actor'
+                dataIndex: 'actor',
+                renderer: Ext.util.Format.htmlEncode
             },
             {
                 header: _('activitypub.field.target'),
-                dataIndex: 'target'
+                dataIndex: 'target',
+                renderer: Ext.util.Format.htmlEncode
             },
             {
                 header: _('activitypub.field.pagetitle'),
@@ -65,6 +74,12 @@ activitypub.grid.Inbound = function (config) {
 Ext.extend(activitypub.grid.Inbound, MODx.grid.Grid, {
     getTbar: function () {
         return [
+            {
+                text: _('activitypub.moderation.reports'),
+                hidden: !activitypub.config.canModerateInbound,
+                handler: this.showReports,
+                scope: this
+            },
             {
                 text: _('selected_remove'),
                 itemId: 'activitypub-inbound-remove-multiple',
@@ -109,6 +124,11 @@ Ext.extend(activitypub.grid.Inbound, MODx.grid.Grid, {
         ];
     },
 
+    showReports: function () {
+        var win = MODx.load({ xtype: 'activitypub-window-reports' });
+        win.show();
+    },
+
     filterType: function (combo) {
         this.getStore().baseParams.type = combo.getValue() || '';
         this.getBottomToolbar().changePage(1);
@@ -127,11 +147,25 @@ Ext.extend(activitypub.grid.Inbound, MODx.grid.Grid, {
     },
 
     getMenu: function () {
-        return [
+        var menu = [
             {
                 text: _('activitypub.inbound.view_payload'),
                 handler: this.viewPayload
-            },
+            }
+        ];
+        if (activitypub.config.canModerateInbound) {
+            menu.push(
+                {
+                    text: _('activitypub.moderation.approve_inbound'),
+                    handler: this.approveInbound
+                },
+                {
+                    text: _('activitypub.moderation.hold_inbound'),
+                    handler: this.holdInbound
+                }
+            );
+        }
+        menu.push(
             '-',
             {
                 text: _('remove'),
@@ -141,7 +175,46 @@ Ext.extend(activitypub.grid.Inbound, MODx.grid.Grid, {
                 text: _('selected_remove'),
                 handler: this.removeInbounds
             }
-        ];
+        );
+        return menu;
+    },
+
+    approvalLabel: function (value) {
+        var key = 'activitypub.moderation.approval_unknown';
+        if (value === true || value === 1 || value === '1') {
+            key = 'activitypub.moderation.approved_inbound';
+        } else if (value === false || value === 0 || value === '0') {
+            key = 'activitypub.moderation.held_inbound';
+        }
+        return Ext.util.Format.htmlEncode(_(key));
+    },
+
+    approveInbound: function () {
+        this.reviewInbound(this.menu.record.id, 'approve');
+    },
+
+    holdInbound: function () {
+        this.reviewInbound(this.menu.record.id, 'hold');
+    },
+
+    reviewInbound: function (id, decision) {
+        MODx.Ajax.request({
+            url: activitypub.config.connectorUrl,
+            params: {
+                action: 'MatDave\\ActivityPub\\Processors\\Moderation\\ReviewInbound',
+                id: id,
+                decision: decision
+            },
+            listeners: {
+                success: { fn: function () { this.refresh(); }, scope: this },
+                failure: {
+                    fn: function (response) {
+                        MODx.msg.alert(_('activitypub.moderation.approval'),
+                            Ext.util.Format.htmlEncode((response || {}).message || _('activitypub.moderation.error')));
+                    }
+                }
+            }
+        });
     },
 
     viewPayload: function () {

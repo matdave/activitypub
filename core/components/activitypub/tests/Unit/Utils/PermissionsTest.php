@@ -42,6 +42,7 @@ final class PermissionsTest extends TestCase
             Activity\GetPayload::class => 'VIEW_ACTIVITY',
             Activity\Remove::class => 'VIEW_ACTIVITY',
             Activity\RemoveMultiple::class => 'VIEW_ACTIVITY',
+            Activity\Review::class => 'MODERATE_OUTBOUND',
             Outbound\GetList::class => 'VIEW_OUTBOUND',
             Outbound\GetPayload::class => 'VIEW_OUTBOUND',
             Outbound\Like::class => 'PUBLISH',

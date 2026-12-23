@@ -51,10 +51,12 @@ When a post's content is rendered for federation (serving or delivering alike), 
 
 ## The moderation stance
 
-Only the blocklist applies. There is no moderation beyond it:
+Besides the blocklist, received interactions can be moderated:
 
-- no approval steps, per-actor mutes or reports for inbound content,
-- replies are not filtered (a valid, verified reply is stored and counted),
-- content from actors you keep following is not removed automatically.
+- `activitypub.inbound_require_approval` holds new replies until a moderator approves them in the Inbound tab,
+- an actor owner can mute a remote actor, and `activitypub.blocked_terms` hides replies containing a listed term,
+- reports are collected for moderators.
 
-The manager's Inbound tab is the only moderation surface today: individual received activities (and their counts) can be removed there — removing a row retracts it from the collections and counts.
+Hidden interactions stay stored but are left out of the collections, counts and notifications. Approval does not override a mute or a term. All of these apply on the next request: the responses that carry them must be revalidated by caches (see [Federation](./federation.md)). Removing a row in the Inbound tab still retracts it entirely.
+
+For holding your *own* posts before they federate, see [Publishing → Outbound approval](./publishing.md#outbound-approval).

@@ -3,6 +3,7 @@
 namespace MatDave\ActivityPub\Utils;
 
 use InvalidArgumentException;
+use MatDave\ActivityPub\Model\Inbound;
 use MatDave\ActivityPub\Model\Notification as NotificationRow;
 use MODX\Revolution\modX;
 use Throwable;
@@ -114,10 +115,42 @@ final class Notifications
             return $counts;
         }
         try {
+            $linked = [];
             foreach ($this->modx->getIterator(NotificationRow::class, ['actor' => $actorId]) as $row) {
                 $type = (string)$row->get('type');
-                if (array_key_exists($type, $counts)) {
+                if (!array_key_exists($type, $counts)) {
+                    continue;
+                }
+                $inboundId = (int)$row->get('inbound');
+                if ($inboundId > 0) {
+                    $linked[$inboundId][] = $type;
+                } else {
                     $counts[$type]++;
+                }
+            }
+            if ($linked === []) {
+                return $counts;
+            }
+            $moderation = new InboundModeration($this->modx);
+            if (!$moderation->isReady()) {
+                return $counts;
+            }
+            $query = $this->modx->newQuery(Inbound::class);
+            $query->where(['id:IN' => array_keys($linked)]);
+            $inbounds = [];
+            $resources = [];
+            $statuses = [];
+            foreach ($this->modx->getIterator(Inbound::class, $query) as $inbound) {
+                $inbounds[] = $inbound;
+                $resources[] = (int)$inbound->get('resource');
+                $statuses[] = (int)$inbound->get('status');
+            }
+            $moderation->preloadOwners($resources, $statuses);
+            foreach ($inbounds as $inbound) {
+                if ($moderation->visible($inbound, $actorId)) {
+                    foreach ($linked[(int)$inbound->get('id')] ?? [] as $type) {
+                        $counts[$type]++;
+                    }
                 }
             }
         } catch (Throwable $e) {

@@ -23,7 +23,9 @@ activitypub.grid.Activity = function (config) {
             'actor_deletedon',
             'resource_pagetitle',
             'status_excerpt',
-            'status_audience'
+            'status_audience',
+            'action',
+            'review'
         ],
         autoHeight: true,
         paging: true,
@@ -51,6 +53,14 @@ activitypub.grid.Activity = function (config) {
                 dataIndex: 'createdon',
                 width: 140,
                 sortable: true
+            },
+            {
+                header: _('activitypub.review.column'),
+                dataIndex: 'review',
+                width: 120,
+                renderer: function (value) {
+                    return value ? Ext.util.Format.htmlEncode(_('activitypub.review.state_' + value)) : '';
+                }
             },
             {
                 header: _('activitypub.field.summary'),
@@ -119,6 +129,20 @@ Ext.extend(activitypub.grid.Activity, MODx.grid.Grid, {
                 itemId: 'activitypub-activity-remove-multiple',
                 handler: this.removeActivities,
                 disabled: true
+            },
+            '->',
+            {
+                xtype: 'checkbox',
+                boxLabel: _('activitypub.review.filter_pending'),
+                listeners: {
+                    check: {
+                        fn: function (cb, checked) {
+                            this.getStore().baseParams.review = checked ? 'pending' : '';
+                            this.getBottomToolbar().changePage(1);
+                        },
+                        scope: this
+                    }
+                }
             }
         ];
     },
@@ -131,11 +155,26 @@ Ext.extend(activitypub.grid.Activity, MODx.grid.Grid, {
     },
 
     getMenu: function () {
-        return [
+        var menu = [
             {
                 text: _('activitypub.activity.view_payload'),
                 handler: this.viewPayload
-            },
+            }
+        ];
+        var review = this.menu.record.review;
+        if (activitypub.config.canModerateOutbound && (review === 'pending' || review === 'unreviewed')) {
+            menu.push({
+                text: _('activitypub.review.approve'),
+                handler: this.approveActivity
+            });
+        }
+        if (activitypub.config.canModerateOutbound && review === 'pending') {
+            menu.push({
+                text: _('activitypub.review.reject'),
+                handler: this.rejectActivity
+            });
+        }
+        return menu.concat([
             '-',
             {
                 text: _('remove'),
@@ -145,7 +184,79 @@ Ext.extend(activitypub.grid.Activity, MODx.grid.Grid, {
                 text: _('selected_remove'),
                 handler: this.removeActivities
             }
-        ];
+        ]);
+    },
+
+    /**
+     * Load the snapshot a moderator approves (never the live post), show
+     * it, and approve exactly that snapshot by its hash: when the post was
+     * edited in between, the server refuses and the moderator reviews again.
+     */
+    approveActivity: function () {
+        var record = this.menu.record;
+        MODx.Ajax.request({
+            url: this.config.url,
+            params: {
+                action: 'MatDave\\ActivityPub\\Processors\\Activity\\GetPayload',
+                id: record.id
+            },
+            listeners: {
+                success: {
+                    fn: function (r) {
+                        var review = (r.object && r.object.review) || {};
+                        if (!review.hash || !review.snapshot) {
+                            MODx.msg.alert(_('error'), _('activitypub.review_err_changed'));
+                            return;
+                        }
+                        var object = review.snapshot.object || {};
+                        var text = '<p>' + Ext.util.Format.htmlEncode(_('activitypub.review.approve_confirm')) + '</p>';
+                        if (object.name) {
+                            text += '<h3>' + Ext.util.Format.htmlEncode(object.name) + '</h3>';
+                        }
+                        text += '<pre style="white-space:pre-wrap;max-height:300px;overflow:auto">' +
+                            Ext.util.Format.htmlEncode(Ext.util.Format.stripTags(object.content || object.summary || '')) +
+                            '</pre>';
+                        if (review.audience) {
+                            text += '<p>' + Ext.util.Format.htmlEncode(_('activitypub.review.audience') + ': ' +
+                                _('activitypub.status.audience_' + review.audience)) + '</p>';
+                        }
+                        MODx.msg.confirm({
+                            title: _('activitypub.review.approve'),
+                            text: text,
+                            url: this.config.url,
+                            params: {
+                                action: 'MatDave\\ActivityPub\\Processors\\Activity\\Review',
+                                id: record.id,
+                                decision: 'approve',
+                                hash: review.hash
+                            },
+                            listeners: {
+                                success: {fn: this.refresh, scope: this}
+                            }
+                        });
+                    },
+                    scope: this
+                }
+            }
+        });
+        return true;
+    },
+
+    rejectActivity: function () {
+        MODx.msg.confirm({
+            title: _('activitypub.review.reject'),
+            text: _('activitypub.review.reject_confirm'),
+            url: this.config.url,
+            params: {
+                action: 'MatDave\\ActivityPub\\Processors\\Activity\\Review',
+                id: this.menu.record.id,
+                decision: 'reject'
+            },
+            listeners: {
+                success: {fn: this.refresh, scope: this}
+            }
+        });
+        return true;
     },
 
     viewPayload: function () {

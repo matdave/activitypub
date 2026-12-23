@@ -25,7 +25,8 @@ class Undo extends Processor
     public function process()
     {
         $row = $this->modx->getObject(Outbound::class, ['id' => (int)$this->getProperty('id')]);
-        if (!$row) {
+        $scope = Permissions::ownOutboundScope($this->modx, $this->getProperty('own'));
+        if (!$row || ($scope !== null && ($scope <= 0 || (int)$row->get('actor') !== $scope))) {
             return $this->failure($this->modx->lexicon('activitypub.remote_err_nfs'));
         }
         $actor = $this->modx->getObject(\MatDave\ActivityPub\Model\Actor::class, ['id' => (int)$row->get('actor')]);

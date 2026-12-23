@@ -295,7 +295,7 @@ The redirects are `Cache-Control: public, max-age=3600`. A POST is deliberately 
 
 **keyId change, plainly.** Every future activity is signed with `{new owner}#main-key`. Previously delivered activities carry the old keyId in their stored `Signature` header; they are **not** re-verified by us. A peer that re-verifies such a stored signature fetches the old key document: an HTTP client that follows `GET` redirects lands on the canonical document and sees the same public key (the private key never changes), while a client that refuses redirects can no longer verify a pre-rename signature at all. Peers also cache the actor document (TTL 300 s in this extra, up to an hour for the public HTTP cache), so they only learn the new name when they refetch; the `Update{Person}` is what triggers that refetch. A peer that was offline for the send keeps the stale document until its cache expires.
 
-**HTTP cache staleness.** The actor document, outbox, followers, following and post responses keep `Cache-Control: public, max-age=3600`, so a shared cache may serve the old document for up to an hour after a rename. The `301` is the safety net for link followers; the `Update` is the safety net for the documents already in remote stores.
+**HTTP cache staleness.** The actor document, followers and following responses keep `Cache-Control: public, max-age=3600` (the outbox and posts must revalidate, see below), so a shared cache may serve the old document for up to an hour after a rename. The `301` is the safety net for link followers; the `Update` is the safety net for the documents already in remote stores.
 
 ### Editing the actor profile
 
@@ -333,7 +333,7 @@ The same pipeline carries the manager's outbound interactions: a `Like` of a rem
 
 Remote actor documents (TTL 300 s), remote public keys (TTL 3600 s) and WebFinger lookups of mention handles (TTL 3600 s, failures included) are cached in the `activitypub` MODX cache provider.
 
-Public and unlisted responses keep `Cache-Control: public, max-age=3600`. Restricted responses — allowed or denied — are `private, no-store, must-revalidate`, so a proxy never serves a followers-only post (or a denial) from a shared cache. The inbox listing is always `private, no-store, must-revalidate`: its content depends on the target audience and, in secure mode, on the requester identity.
+Public and unlisted responses keep `Cache-Control: public, max-age=3600`, except the responses that carry moderated content — the outbox, posts, activities and the replies/likes/shares collections — which are `public, max-age=0, must-revalidate`: a mute, a blocked term, an inbound review or an outbound approval takes effect on the next fetch instead of up to an hour later. Restricted responses — allowed or denied — are `private, no-store, must-revalidate`, so a proxy never serves a followers-only post (or a denial) from a shared cache. The inbox listing is always `private, no-store, must-revalidate`: its content depends on the target audience and, in secure mode, on the requester identity.
 
 ## Hand tests
 

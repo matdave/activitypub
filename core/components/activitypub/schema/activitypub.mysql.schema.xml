@@ -71,12 +71,14 @@
         <field key="resource" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
         <field key="status" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
         <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="approved" dbtype="tinyint" attributes="unsigned" precision="1" phptype="boolean" null="false" default="1" />
         <field key="sensitive" dbtype="tinyint" attributes="unsigned" precision="1" phptype="boolean" null="false" default="0" />
         <field key="public" dbtype="tinyint" attributes="unsigned" precision="1" phptype="boolean" null="false" default="0" />
         <field key="to" dbtype="text" phptype="string" null="true" />
         <field key="cc" dbtype="text" phptype="string" null="true" />
         <field key="inReplyTo" dbtype="text" phptype="string" null="true" />
         <field key="contenthash" dbtype="varchar" precision="32" phptype="string" null="true" />
+        <field key="snapshot" dbtype="mediumtext" phptype="string" null="true" />
         <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
 
         <index alias="action" name="type" primary="false" unique="false" type="BTREE">
@@ -130,6 +132,7 @@
         <field key="target" dbtype="text" phptype="string" null="true" />
         <field key="resource" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
         <field key="status" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
+        <field key="approved" dbtype="tinyint" attributes="unsigned" precision="1" phptype="boolean" null="false" default="1" />
         <field key="payload" dbtype="text" phptype="string" null="false" default="" />
         <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
 
@@ -152,6 +155,42 @@
 
         <aggregate alias="Resource" class="MODX\Revolution\modResource" local="resource" foreign="id" cardinality="one" owner="foreign" />
         <aggregate alias="Status" class="MatDave\ActivityPub\Model\Status" local="status" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="Mute" table="ap_mute">
+        <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="remote" dbtype="text" phptype="string" null="false" default="" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+        </index>
+        <index alias="remote" name="remote" primary="false" unique="false" type="BTREE">
+            <column key="remote" length="191" collation="A" null="false" />
+        </index>
+
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+    </object>
+    <object class="Report" table="ap_report">
+        <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />
+        <field key="inbound" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="true" />
+        <field key="subject" dbtype="text" phptype="string" null="false" default="" />
+        <field key="target" dbtype="text" phptype="string" null="false" default="" />
+        <field key="reason" dbtype="text" phptype="string" null="false" default="" />
+        <field key="status" dbtype="varchar" precision="16" phptype="string" null="false" default="open" />
+        <field key="createdon" dbtype="int" precision="20" phptype="timestamp" null="false" default="0" />
+
+        <index alias="actor" name="actor" primary="false" unique="false" type="BTREE">
+            <column key="actor" length="" collation="A" null="false" />
+        </index>
+        <index alias="inbound" name="inbound" primary="false" unique="false" type="BTREE">
+            <column key="inbound" length="" collation="A" null="true" />
+        </index>
+        <index alias="status" name="status" primary="false" unique="false" type="BTREE">
+            <column key="status" length="" collation="A" null="false" />
+        </index>
+
+        <aggregate alias="Actor" class="MatDave\ActivityPub\Model\Actor" local="actor" foreign="id" cardinality="one" owner="foreign" />
+        <aggregate alias="Inbound" class="MatDave\ActivityPub\Model\Inbound" local="inbound" foreign="id" cardinality="one" owner="foreign" />
     </object>
     <object class="Notification" table="ap_notification">
         <field key="actor" dbtype="int" attributes="unsigned" precision="10" phptype="integer" null="false" default="0" />

@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Tests\Unit\Api;
 
+use MatDave\ActivityPub\Api\Controllers\Restful;
 use GuzzleHttp\Psr7\HttpFactory;
 use GuzzleHttp\Psr7\ServerRequest;
 use MatDave\ActivityPub\Api\AccessControl;
@@ -145,6 +146,84 @@ final class StatusPostsTest extends TestCase
         self::addActivity($modx, ['id' => 11, 'action' => 'Delete', 'type' => 'Tombstone', 'status' => 8, 'createdon' => 950]);
         self::addActivity($modx, ['id' => 12, 'action' => 'Update', 'status' => 5, 'createdon' => 1000]);
         return [$modx, $outbox];
+    }
+
+    /** Freeze the row's current live document as its approved snapshot. */
+    private static function approve(QueryApplyingModx $modx, FakeActivity $row, string $audience = 'public'): void
+    {
+        $doc = (new ActivityBuilder($modx))->buildLiveActivity($row, self::OWNER);
+        unset($doc['object']['replies'], $doc['object']['likes'], $doc['object']['shares']);
+        $row->set('snapshot', json_encode(['activity' => $doc, 'audience' => $audience, 'crosspost' => null]));
+        $row->set('approved', 1);
+    }
+
+    public function test_approval_mode_serves_the_approved_snapshot_not_the_live_edit(): void
+    {
+        [$modx, $outbox, $post] = self::env();
+        $modx->config['activitypub.require_approval'] = true;
+        $status = self::addStatus($modx, 5, 'previously published');
+        $create = self::addActivity($modx, ['id' => 7, 'status' => 5]);
+        self::approve($modx, $create);
+
+        $status->set('content', 'unreviewed edit');
+        self::addActivity($modx, ['id' => 8, 'status' => 5, 'action' => 'Update', 'approved' => 0]);
+
+        $page = self::outboxBody($outbox, '?page=1');
+        self::assertSame(1, $page['totalItems']);
+        self::assertStringContainsString('previously published', $page['orderedItems'][0]['object']['content']);
+        self::assertStringNotContainsString('unreviewed', json_encode($page));
+        $object = json_decode((string)$post->get(self::postRequest())->getBody(), true);
+        self::assertStringContainsString('previously published', $object['content']);
+        self::assertSame(self::POST7, $object['id']);
+    }
+
+    public function test_approval_mode_does_not_list_a_post_awaiting_its_first_approval(): void
+    {
+        [$modx, $outbox, $post] = self::env();
+        $modx->config['activitypub.require_approval'] = true;
+        self::addStatus($modx, 5, 'not reviewed yet');
+        self::addActivity($modx, ['id' => 7, 'status' => 5, 'approved' => 0]);
+
+        self::assertSame(0, self::outboxBody($outbox)['totalItems']);
+        self::assertSame(404, $this->statusOf(fn() => $post->get(self::postRequest())));
+    }
+
+    public function test_approval_mode_never_widens_the_audience_before_review(): void
+    {
+        [$modx, $outbox] = self::env();
+        $modx->config['activitypub.require_approval'] = true;
+        $status = self::addStatus($modx, 5, 'for followers', 'followers');
+        $create = self::addActivity($modx, ['id' => 7, 'status' => 5]);
+        self::approve($modx, $create, 'followers');
+
+        // the author widens the audience; nobody approved that yet
+        $status->set('audience', 'public');
+
+        self::assertSame(0, self::outboxBody($outbox)['totalItems']);
+    }
+
+    public function test_moderated_responses_must_revalidate(): void
+    {
+        [$modx, $outbox] = self::env();
+        self::addStatus($modx, 5);
+        self::addActivity($modx, ['id' => 7, 'status' => 5]);
+        $request = (new ServerRequest('GET', self::OWNER . '/outbox'))->withAttribute('alias', 'alice');
+
+        self::assertSame(Restful::MODERATED_CACHE, $outbox->get($request)->getHeaderLine('Cache-Control'));
+    }
+
+    public function test_approval_mode_denies_direct_fetches_of_live_edits(): void
+    {
+        [$modx, , $post, $activity, $likes] = self::env();
+        $modx->config['activitypub.require_approval'] = true;
+        self::addStatus($modx, 5, 'unreviewed edit');
+        self::addActivity($modx, ['id' => 7, 'status' => 5, 'approved' => 1]);
+        self::addActivity($modx, ['id' => 8, 'status' => 5, 'action' => 'Update', 'approved' => 0]);
+
+        self::assertSame(404, $this->statusOf(fn() => $post->get(self::postRequest())));
+        self::assertSame(404, $this->statusOf(fn() => $post->get(self::postRequest(self::POST7, 7, null))));
+        self::assertSame(404, $this->statusOf(fn() => $activity->get(self::postRequest(self::POST7 . '/activity'))));
+        self::assertSame(404, $this->statusOf(fn() => $likes->get(self::collectionRequest('likes'))));
     }
 
     public function test_the_outbox_counts_one_post_per_status_despite_update_rows(): void

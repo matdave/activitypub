@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Tests\Unit\Api;
 
+use MatDave\ActivityPub\Api\Controllers\Restful;
 use GuzzleHttp\Psr7\HttpFactory;
 use GuzzleHttp\Psr7\ServerRequest;
 use MatDave\ActivityPub\Api\AccessControl;
@@ -369,7 +370,7 @@ final class AccessControlTest extends TestCase
         self::postRow($env['modx'], 'public', ['id' => 8, 'action' => 'Update', 'createdon' => 900]);
         $response = self::controller($env, Post::class, self::postRequest());
         self::assertSame(200, $response->getStatusCode());
-        self::assertSame('public, max-age=3600', $response->getHeaderLine('Cache-Control'));
+        self::assertSame(Restful::MODERATED_CACHE, $response->getHeaderLine('Cache-Control'));
     }
 
     public function test_deleted_newest_row_does_not_restrict_the_tombstone(): void
@@ -381,7 +382,7 @@ final class AccessControlTest extends TestCase
         $response = self::controller($env, PostActivity::class, self::activityRequest());
         self::assertSame(200, $response->getStatusCode());
         self::assertArrayNotHasKey('content', json_decode((string)$response->getBody(), true)['object']);
-        self::assertSame('public, max-age=3600', $response->getHeaderLine('Cache-Control'));
+        self::assertSame(Restful::MODERATED_CACHE, $response->getHeaderLine('Cache-Control'));
     }
 
     // --- 3b. the browser branch -------------------------------------------
@@ -410,7 +411,7 @@ final class AccessControlTest extends TestCase
         self::postRow($env['modx'], 'public');
         $response = self::controller($env, Post::class, self::postRequest());
         self::assertSame(200, $response->getStatusCode());
-        self::assertSame('public, max-age=3600', $response->getHeaderLine('Cache-Control'));
+        self::assertSame(Restful::MODERATED_CACHE, $response->getHeaderLine('Cache-Control'));
     }
 
     public function test_unlisted_row_is_anonymous_public_cache(): void
@@ -419,7 +420,7 @@ final class AccessControlTest extends TestCase
         self::postRow($env['modx'], 'unlisted');
         $response = self::controller($env, Post::class, self::postRequest());
         self::assertSame(200, $response->getStatusCode());
-        self::assertSame('public, max-age=3600', $response->getHeaderLine('Cache-Control'));
+        self::assertSame(Restful::MODERATED_CACHE, $response->getHeaderLine('Cache-Control'));
     }
 
     // --- 5. secure mode ----------------------------------------------------
@@ -446,7 +447,7 @@ final class AccessControlTest extends TestCase
         self::postRow($env['modx'], 'public');
         $response = self::controller($env, Post::class, self::postRequest());
         self::assertSame(200, $response->getStatusCode());
-        self::assertSame('public, max-age=3600', $response->getHeaderLine('Cache-Control'));
+        self::assertSame(Restful::MODERATED_CACHE, $response->getHeaderLine('Cache-Control'));
     }
 
     public function test_secure_mode_leaves_webfinger_anonymous(): void

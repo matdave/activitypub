@@ -229,11 +229,13 @@ activitypub.grid.AccountInteractions = function (config) {
             },
             {
                 header: _('activitypub.field.actor'),
-                dataIndex: 'actor'
+                dataIndex: 'actor',
+                renderer: Ext.util.Format.htmlEncode
             },
             {
                 header: _('activitypub.field.target'),
-                dataIndex: 'target'
+                dataIndex: 'target',
+                renderer: Ext.util.Format.htmlEncode
             },
             {
                 header: _('activitypub.field.pagetitle'),
@@ -274,8 +276,16 @@ Ext.extend(activitypub.grid.AccountInteractions, MODx.grid.Grid, {
             {
                 text: _('activitypub.account.view_payload'),
                 handler: this.viewPayload
+            },
+            {
+                text: _('activitypub.moderation.manage_actor'),
+                handler: this.moderateActor
             }
         ];
+    },
+
+    moderateActor: function () {
+        activitypub.account.openModeration(this.menu.record.actor, this.menu.record.remoteid);
     },
 
     viewPayload: function () {
@@ -330,7 +340,8 @@ activitypub.grid.AccountFollowers = function (config) {
             },
             {
                 header: _('activitypub.field.follower'),
-                dataIndex: 'user'
+                dataIndex: 'user',
+                renderer: Ext.util.Format.htmlEncode
             },
             {
                 header: _('activitypub.field.approved'),
@@ -415,6 +426,10 @@ Ext.extend(activitypub.grid.AccountFollowers, MODx.grid.Grid, {
                 text: approved ? _('activitypub.follower.unapprove') : _('activitypub.follower.approve'),
                 handler: this.toggleFollowerApproval
             },
+            {
+                text: _('activitypub.moderation.manage_actor'),
+                handler: this.moderateActor
+            },
             '-',
             {
                 text: _('remove'),
@@ -425,6 +440,10 @@ Ext.extend(activitypub.grid.AccountFollowers, MODx.grid.Grid, {
                 handler: this.removeFollowers
             }
         ];
+    },
+
+    moderateActor: function () {
+        activitypub.account.openModeration(this.menu.record.user, '');
     },
 
     toggleFollowerApproval: function () {

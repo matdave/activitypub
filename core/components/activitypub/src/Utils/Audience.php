@@ -36,9 +36,30 @@ final class Audience
     /** @var array<int,string|null> statusAudience() memoized by status */
     private array $statusAudiences = [];
 
-    public function __construct(modX $modx)
+    private ?OutboundApproval $approval = null;
+
+    /**
+     * $live skips the outbound approval rule: the audience the author chose,
+     * read only to freeze a snapshot for review. Everything served or
+     * delivered uses the default, which never exceeds the approved audience.
+     */
+    public function __construct(modX $modx, private bool $live = false)
     {
         $this->modx = $modx;
+    }
+
+    /**
+     * In approval mode a post is never wider than its newest approved
+     * snapshot: a narrowed audience applies at once, a widened one waits
+     * for review.
+     */
+    private function approved(string $audience, int $resource, int $status, int $actor): string
+    {
+        if ($this->live) {
+            return $audience;
+        }
+        $this->approval ??= new OutboundApproval($this->modx);
+        return $this->approval->restrictAudience($audience, $resource, $status, $actor);
     }
 
     /**
@@ -59,7 +80,7 @@ final class Audience
                 $this->audiences[$key] = $newest !== null
                     && (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE
                     ? Service::AUDIENCE_PUBLIC
-                    : $this->storedStatusAudience($status);
+                    : $this->approved($this->storedStatusAudience($status), 0, $status, $actor);
             }
             return $this->audiences[$key];
         }
@@ -77,7 +98,7 @@ final class Audience
             } elseif ((string)$newest->get('action') === ActivityBuilder::ACTION_DELETE) {
                 $this->audiences[$key] = Service::AUDIENCE_PUBLIC;
             } else {
-                $this->audiences[$key] = $this->audienceOfRow($newest);
+                $this->audiences[$key] = $this->approved($this->audienceOfRow($newest), $resource, 0, $actor);
             }
         }
         return $this->audiences[$key];
@@ -98,7 +119,7 @@ final class Audience
             if ($newest === null || (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE) {
                 $this->resourceAudiences[$resource] = null;
             } else {
-                $this->resourceAudiences[$resource] = $this->audienceOfRow($newest);
+                $this->resourceAudiences[$resource] = $this->approved($this->audienceOfRow($newest), $resource, 0, (int)$newest->get('actor'));
             }
         }
         return $this->resourceAudiences[$resource];
@@ -116,7 +137,8 @@ final class Audience
         if (!array_key_exists($status, $this->statusAudiences)) {
             $this->statusAudiences[$status] = $this->loadStatusAudience($status);
         }
-        return $this->statusAudiences[$status];
+        $audience = $this->statusAudiences[$status];
+        return $audience === null ? null : $this->approved($audience, 0, $status, 0);
     }
 
     /** Can an anonymous fetcher see the post stored as $resource? */
@@ -283,9 +305,14 @@ final class Audience
             $status = (int)$newestRow->get('status');
             $posts[] = [
                 'row' => $creates[$key]['row'],
-                'audience' => $status > 0
-                    ? ($this->statusAudiences[$status] ?? Service::AUDIENCE_PUBLIC)
-                    : $this->audienceOfRow($newestRow),
+                'audience' => $this->approved(
+                    $status > 0
+                        ? ($this->statusAudiences[$status] ?? Service::AUDIENCE_PUBLIC)
+                        : $this->audienceOfRow($newestRow),
+                    (int)$newestRow->get('resource'),
+                    $status,
+                    (int)$newestRow->get('actor'),
+                ),
             ];
         }
 

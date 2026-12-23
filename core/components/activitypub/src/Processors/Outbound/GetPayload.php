@@ -29,6 +29,12 @@ class GetPayload extends GetProcessor
 
     public function cleanup()
     {
+        // own mode reads only the caller's own rows
+        $scope = Permissions::ownOutboundScope($this->modx, $this->getProperty('own'));
+        if ($scope !== null && ($scope <= 0 || (int)$this->object->get('actor') !== $scope)) {
+            return $this->failure($this->modx->lexicon('activitypub.remote_err_nfs'));
+        }
+
         $row = $this->object->toArray();
         $payload = (string)($row['payload'] ?? '');
         unset($row['payload']);

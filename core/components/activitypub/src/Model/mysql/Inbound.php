@@ -22,6 +22,7 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
             'target' => NULL,
             'resource' => NULL,
             'status' => NULL,
+            'approved' => 1,
             'payload' => '',
             'createdon' => 0,
         ),
@@ -69,6 +70,15 @@ class Inbound extends \MatDave\ActivityPub\Model\Inbound
                 'precision' => '10',
                 'phptype' => 'integer',
                 'null' => true,
+            ),
+            'approved' => 
+            array (
+                'dbtype' => 'tinyint',
+                'attributes' => 'unsigned',
+                'precision' => '1',
+                'phptype' => 'boolean',
+                'null' => false,
+                'default' => 1,
             ),
             'payload' => 
             array (

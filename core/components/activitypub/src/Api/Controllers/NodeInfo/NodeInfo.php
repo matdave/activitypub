@@ -8,6 +8,7 @@ use MatDave\ActivityPub\Model\Actor;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Audience;
+use MatDave\ActivityPub\Utils\OutboundApproval;
 use MODX\Revolution\modResource;
 use MODX\Revolution\modX;
 use Psr\Http\Message\ResponseInterface;
@@ -86,8 +87,16 @@ class NodeInfo extends Restful
                 ActivityBuilder::ACTION_DELETE,
             ],
         ]);
+        $approval = new OutboundApproval($this->modx);
+        if ($approval->enabled()) {
+            // the outbox rule: pending rows are invisible, unapproved posts uncounted
+            $rows = array_filter(iterator_to_array($rows, false), static fn(Activity $row): bool => !OutboundApproval::gated($row) || OutboundApproval::isApproved($row));
+        }
         $posts = [];
         foreach ((new Audience($this->modx))->visiblePosts($rows, Audience::VISIBLE) as $post) {
+            if ($approval->enabled() && $approval->newestApproved($post['row']) === null) {
+                continue;
+            }
             $status = (int)$post['row']->get('status');
             $resource = (int)$post['row']->get('resource');
             if ($status > 0) {
@@ -114,6 +123,20 @@ class NodeInfo extends Restful
 
     private function countActiveActors(int $since): int
     {
+        $approval = new OutboundApproval($this->modx);
+        if ($approval->enabled()) {
+            // only activity that federated counts: a pending post is not
+            // public activity yet
+            $deleted = array_flip($this->deletedActorIds());
+            $active = [];
+            foreach ($this->modx->getIterator(Activity::class, ['actor:>' => 0, 'createdon:>' => $since]) as $row) {
+                $actor = (int)$row->get('actor');
+                if ($actor > 0 && !isset($deleted[$actor]) && $approval->publishable($row)) {
+                    $active[$actor] = true;
+                }
+            }
+            return count($active);
+        }
         $c = $this->modx->newQuery(Activity::class);
         $where = [
             'actor:>' => 0,

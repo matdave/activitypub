@@ -142,6 +142,20 @@ Rules:
 
 The composer UI ships in the self-service **My ActivityPub** page: **My Posts** creates, edits and deletes the caller's own statuses as plain text. See [Manager → The Posts tab](./manager.md#the-posts-tab).
 
+## Outbound approval
+
+With `activitypub.require_approval` on, a post is reviewed before it reaches the fediverse:
+
+- **Held with a snapshot.** Every `Create` or `Update` of a resource or status is written *pending*, together with a snapshot of the document as it was at that save (the activity, its audience and the cross-post text). Nothing is delivered or cross-posted, and the post is not in the outbox: fetches of its URIs answer `404`.
+- **One pending row per post.** Saving again while a review is pending refreshes that row's snapshot instead of adding another row.
+- **Approve exactly what was reviewed.** A user with `activitypub_moderate_outbound` approves or rejects the row from the Activities tab. The approval carries the hash of the snapshot that was shown; if the post changed in between, nothing is approved and the moderator reviews again. An approved row is delivered and cross-posted.
+- **Only snapshots are served.** The outbox, post, activity and collection endpoints and every delivery and cross-post read the newest approved snapshot, never the live resource or status. A later edit therefore stays invisible until its own review. Queued deliveries and cross-posts whose document does not match an approved snapshot stay queued, untouched.
+- **Audience.** A narrowed audience applies at once; a widened one waits for the review.
+- **Never held:** retractions (a `Delete`, an unpublished resource, a deleted status; a retraction also drops the pending review), likes, boosts, follows, profile updates.
+- **Existing posts.** Rows written before the setting was on have no snapshot. While it is on they are hidden as *not reviewed* until a moderator approves them; approving one freezes the current content without delivering it again.
+- **Backfill** is refused while the setting is on.
+- **Fails closed.** If the `approved`/`snapshot` columns of `ap_activity` are missing (the upgrade did not run), no post is written or federated and an error is logged.
+
 ## Access control of followers-only posts
 
 The ActivityPub content endpoints enforce the **effective audience** of a post. For a resource post it is the audience of the newest `Create`/`Update` row of that resource and actor — every row id of the post is gated the same way, so fetching an older, once-public `Create` row cannot bypass a later followers-only `Update`. For a standalone status it is the status audience (the live status row is authoritative, whether or not the audience-only edit also wrote an `Update` row). The served documents render that same live audience: `to`/`cc` come from the effective level, never from the historical columns of the row being fetched. A `Delete` is never restricted: a tombstone carries no content. A followers-only row is recognised by its `public = 0` flag, not by a `/followers` string in `to`: on a placeholder-base install its `to` is empty.

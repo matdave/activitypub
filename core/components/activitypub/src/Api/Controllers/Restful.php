@@ -35,6 +35,12 @@ abstract class Restful implements RequestHandlerInterface
 
     protected $cacheResponse = true;
 
+    /** @see moderatedResponse() */
+    private bool $moderated = false;
+
+    /** The Cache-Control of a moderated public document */
+    public const MODERATED_CACHE = 'public, max-age=0, must-revalidate';
+
     /** @var string */
     protected $contentType = 'application/activity+json';
 
@@ -190,7 +196,11 @@ abstract class Restful implements RequestHandlerInterface
     {
         $response = new Response();
         $response->getBody()->write(json_encode($data));
-        if ($this->cacheResponse &&
+        if ($this->moderated && $request->getMethod() === 'GET') {
+            $response = $response->withHeader('Cache-Control', self::MODERATED_CACHE)
+            ->withHeader('Expires', gmdate('D, d M Y H:i:s \G\M\T', time()))
+            ->withoutHeader('Pragma');
+        } elseif ($this->cacheResponse &&
             $request->getMethod() === 'GET'
         ) {
             $response = $response->withHeader('Cache-Control', 'public, max-age='. $this->expires)
@@ -219,6 +229,20 @@ abstract class Restful implements RequestHandlerInterface
     protected function cacheResponse(bool $cacheResponse = true): void
     {
         $this->cacheResponse = $cacheResponse;
+    }
+
+    /**
+     * Mark the response of this request as moderated content: replies,
+     * likes, shares and their counts (mutes, blocked terms, held
+     * interactions) or a post under outbound approval. A mute, a term or a
+     * review takes effect at once on the server, so a shared cache may keep
+     * the document but must revalidate it on every use instead of serving
+     * a copy up to an hour stale. A restricted response still becomes
+     * private through AccessControl::privateResponse().
+     */
+    protected function moderatedResponse(): void
+    {
+        $this->moderated = true;
     }
 
     /**

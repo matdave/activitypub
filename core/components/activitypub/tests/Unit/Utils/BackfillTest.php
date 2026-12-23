@@ -103,6 +103,19 @@ final class BackfillTest extends TestCase
 
     // --- 1. the selection: published, not deleted ----------------------------
 
+    public function test_approval_mode_refuses_backfill_without_creating_rows(): void
+    {
+        [$modx] = self::makeEnv();
+        self::addResource($modx, 1);
+        $modx->config['activitypub.require_approval'] = true;
+
+        $summary = self::backfill($modx, ['deliver' => true]);
+
+        self::assertTrue($summary['refused']);
+        self::assertSame('outbound approval enabled', $summary['refused_reason']);
+        self::assertSame([], $modx->activities);
+    }
+
     /** 1 — the unpublished resource is not read */
     public function test_selection_scans_two(): void
     {

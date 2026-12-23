@@ -30,6 +30,11 @@ class Like extends Processor
     public function process()
     {
         $actorId = (int)$this->getProperty('actor');
+        // own mode always acts as the caller's own actor
+        $scope = Permissions::ownOutboundScope($this->modx, $this->getProperty('own'));
+        if ($scope !== null) {
+            $actorId = $scope;
+        }
         $objectUrl = trim((string)$this->getProperty('object', ''));
         if ($actorId <= 0 || $objectUrl === '') {
             return $this->failure($this->modx->lexicon('activitypub.remote_err_input'));

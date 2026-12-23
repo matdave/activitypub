@@ -49,8 +49,8 @@ class Mentions
     private const DEFAULT_TIMEOUT = 10;
 
     /**
-     * The tag links point at a plain query on the site root (?tag=...); no
-     * tag landing page exists, a deliberate simple default.
+     * The tag links point at the activitypub.hashtag_page landing page, or
+     * a plain query on the site root (?tag=...) without one (HashtagUrl).
      * Keep in sync with base_path_manage in config/settings.php
      */
     private const DEFAULT_BASE_PATH_MANAGE = '/activitypub';
@@ -198,9 +198,9 @@ class Mentions
         $tags[$key] ??= [
             'type' => 'Hashtag',
             'name' => '#' . $tag,
-            'href' => $siteUrl . '?tag=' . $tag,
+            'href' => HashtagUrl::for($this->modx, $siteUrl, $tag),
         ];
-        return '<a href="' . htmlspecialchars($siteUrl . '?tag=' . rawurlencode($tag), ENT_QUOTES, 'UTF-8') . '" class="hashtag" rel="tag">#<span>' . $tag . '</span></a>';
+        return '<a href="' . htmlspecialchars(HashtagUrl::for($this->modx, $siteUrl, $tag, true), ENT_QUOTES, 'UTF-8') . '" class="hashtag" rel="tag">#<span>' . $tag . '</span></a>';
     }
 
     /**

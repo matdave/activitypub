@@ -17,12 +17,14 @@ use xPDO\xPDO;
  * @property integer $resource
  * @property integer $status
  * @property integer $actor
+ * @property boolean $approved
  * @property boolean $sensitive
  * @property boolean $public
  * @property string $summary
  * @property string $content
  * @property string $inReplyTo
  * @property string $contenthash
+ * @property string|null $snapshot the frozen post an outbound approval reviews (JSON)
  * @property string $createdon
  *
  * @package MatDave\ActivityPub\Model

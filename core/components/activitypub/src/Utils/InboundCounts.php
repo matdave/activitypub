@@ -14,8 +14,8 @@ use MODX\Revolution\modX;
  * inReplyTo, so it is counted by the target it resolved to; a like and a
  * share name the post they target, so they are counted by that URI as well.
  *
- * The counts of a whole page of posts come from a single grouped query, so
- * building a page of objects never costs a query per post.
+ * A grouped query provides the initial totals; candidate and legacy rows
+ * are checked against moderation before the totals are returned.
  */
 class InboundCounts
 {
@@ -45,6 +45,10 @@ class InboundCounts
             $counts[$uri] = ['replies' => 0, 'likes' => 0, 'shares' => 0];
         }
         if ($postUris === []) {
+            return $counts;
+        }
+        $moderation = new InboundModeration($this->modx);
+        if (!$moderation->isReady()) {
             return $counts;
         }
 
@@ -83,6 +87,7 @@ class InboundCounts
 
         $c = $this->modx->newQuery(Inbound::class);
         $c->where($conditions, 'AND');
+        $candidates = clone $c;
         $c->groupby('resource, status, type, target');
         $c->select([
             'resource' => 'resource',
@@ -106,8 +111,64 @@ class InboundCounts
             );
             return $counts;
         }
+        $groupedTotal = 0;
         while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+            $groupedTotal += (int)$row['total'];
             $this->addRow($counts, $row, $postUris, $resources, $statuses);
+        }
+
+        try {
+            $moderation->preloadOwners($resourceIds, $statusIds);
+            $candidateTotal = 0;
+            $seen = [];
+            foreach ($this->modx->getIterator(Inbound::class, $candidates) as $inbound) {
+                $candidateTotal++;
+                $seen[(int)$inbound->get('id')] = true;
+                foreach ($postUris as $uri) {
+                    $resource = (int)($resources[$uri] ?? 0);
+                    $status = (int)($statuses[$uri] ?? 0);
+                    $owner = $moderation->ownerId($resource, $status);
+                    if ($owner > 0 && $moderation->matches($inbound, $resource, $status) && $moderation->visible($inbound, $owner)) {
+                        continue;
+                    }
+                    $this->addRow($counts, [
+                        'type' => $inbound->get('type'),
+                        'target' => $inbound->get('target'),
+                        'resource' => $inbound->get('resource'),
+                        'status' => $inbound->get('status'),
+                        'total' => -1,
+                    ], [$uri], $resources, $statuses);
+                }
+            }
+            if ($candidateTotal !== $groupedTotal) {
+                $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: inbound count and moderation scan disagree.');
+                return array_fill_keys($postUris, ['replies' => 0, 'likes' => 0, 'shares' => 0]);
+            }
+            $legacy = $moderation->unlinkedQuery(self::TYPES);
+            foreach ($this->modx->getIterator(Inbound::class, $legacy) as $inbound) {
+                foreach ($postUris as $uri) {
+                    if (isset($seen[(int)$inbound->get('id')]) && (string)$inbound->get('target') === $uri) {
+                        continue;
+                    }
+                    $resource = (int)($resources[$uri] ?? 0);
+                    $status = (int)($statuses[$uri] ?? 0);
+                    $owner = $moderation->ownerId($resource, $status);
+                    if ($owner > 0 && $moderation->matches($inbound, $resource, $status) && $moderation->visible($inbound, $owner)) {
+                        $column = match ((string)$inbound->get('type')) {
+                            'Create' => 'replies',
+                            'Like' => 'likes',
+                            'Announce' => 'shares',
+                            default => null,
+                        };
+                        if ($column !== null) {
+                            $counts[$uri][$column]++;
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to moderate inbound counts: ' . $e->getMessage());
+            return array_fill_keys($postUris, ['replies' => 0, 'likes' => 0, 'shares' => 0]);
         }
 
         return $counts;

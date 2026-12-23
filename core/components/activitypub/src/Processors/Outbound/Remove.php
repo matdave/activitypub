@@ -24,4 +24,15 @@ class Remove extends RemoveProcessor
             && !empty($this->modx->user?->get('id'))
             && Permissions::has($this->modx, Permissions::PUBLISH);
     }
+
+    public function beforeRemove()
+    {
+        // own mode removes only the caller's own rows
+        $scope = Permissions::ownOutboundScope($this->modx, $this->getProperty('own'));
+        if ($scope !== null && ($scope <= 0 || (int)$this->object->get('actor') !== $scope)) {
+            return $this->modx->lexicon('activitypub.remote_err_nfs');
+        }
+
+        return parent::beforeRemove();
+    }
 }

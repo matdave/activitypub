@@ -4,7 +4,11 @@ namespace MatDave\ActivityPub\Tests\Unit\Utils;
 
 use InvalidArgumentException;
 use MatDave\ActivityPub\Service;
+use MatDave\ActivityPub\Tests\Support\ConditionModx;
 use MatDave\ActivityPub\Tests\Support\FakeModx;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeMute;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeNotification;
 use MatDave\ActivityPub\Tests\Support\Seeds;
 use MatDave\ActivityPub\Utils\Notifications;
@@ -78,6 +82,51 @@ final class NotificationsTest extends TestCase
         self::assertSame(['like' => 2, 'reply' => 1, 'share' => 0, 'follow' => 0], $n->counts(1));
         self::assertSame(['like' => 1, 'reply' => 0, 'share' => 0, 'follow' => 0], $n->counts(2));
         self::assertSame(['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 0], $n->counts(99));
+    }
+
+    public function test_counts_recheck_linked_inbound_moderation(): void
+    {
+        $modx = new ConditionModx(['site_url' => Seeds::SITE_URL]);
+        foreach ([1 => 42, 2 => 43] as $actor => $resource) {
+            $activity = new FakeActivity(['id' => $resource, 'actor' => $actor, 'resource' => $resource, 'action' => 'Create']);
+            $activity->modx = $modx;
+            $modx->activities[] = $activity;
+        }
+        $rows = [
+            ['id' => 1, 'actor' => 'bob', 'type' => 'Like', 'resource' => 42],
+            ['id' => 2, 'actor' => 'bob', 'type' => 'Create', 'resource' => 42, 'approved' => 0, 'payload' => '{"object":{"content":"hello"}}'],
+            ['id' => 3, 'actor' => 'carol', 'type' => 'Create', 'resource' => 42, 'payload' => '{"object":{"content":"blocked word"}}'],
+            ['id' => 4, 'actor' => 'bob', 'type' => 'Like', 'resource' => 43],
+        ];
+        foreach ($rows as $data) {
+            $inbound = new FakeInbound($data);
+            $inbound->modx = $modx;
+            $modx->inbounds[] = $inbound;
+        }
+        self::add($modx, ['actor' => 1, 'type' => 'like', 'inbound' => 1]);
+        self::add($modx, ['actor' => 1, 'type' => 'reply', 'inbound' => 2]);
+        self::add($modx, ['actor' => 1, 'type' => 'reply', 'inbound' => 3]);
+        self::add($modx, ['actor' => 2, 'type' => 'like', 'inbound' => 4]);
+        self::add($modx, ['actor' => 1, 'type' => 'like', 'inbound' => 4]);
+        self::add($modx, ['actor' => 1, 'type' => 'like', 'inbound' => 999]);
+        self::add($modx, ['actor' => 1, 'type' => 'follow']);
+
+        $notifications = new Notifications($modx);
+        self::assertSame(['like' => 1, 'reply' => 1, 'share' => 0, 'follow' => 1], $notifications->counts(1));
+        $modx->inbounds[1]->set('approved', 1);
+        $modx->config['activitypub.blocked_terms'] = 'blocked';
+        $mute = new FakeMute(['actor' => 1, 'remote' => 'bob']);
+        $mute->modx = $modx;
+        $modx->mutes[] = $mute;
+        self::assertSame(['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 1], $notifications->counts(1));
+        self::assertSame(['like' => 1, 'reply' => 0, 'share' => 0, 'follow' => 0], $notifications->counts(2));
+        $modx->mutes = [];
+        $modx->config['activitypub.blocked_terms'] = '';
+        self::assertSame(['like' => 1, 'reply' => 2, 'share' => 0, 'follow' => 1], $notifications->counts(1));
+        $modx->inbounds = array_values(array_filter($modx->inbounds, fn ($row) => (int)$row->get('id') !== 1));
+        self::assertSame(['like' => 0, 'reply' => 2, 'share' => 0, 'follow' => 1], $notifications->counts(1));
+        $modx->existingTables = array_values(array_diff($modx->existingTables, ['modx_ap_mute']));
+        self::assertSame(['like' => 0, 'reply' => 0, 'share' => 0, 'follow' => 1], $notifications->counts(1));
     }
 
     public function test_delete_for_actor_deletes_every_type_by_default(): void

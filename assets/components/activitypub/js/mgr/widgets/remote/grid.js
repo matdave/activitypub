@@ -1,12 +1,24 @@
+// The outbound Like/Boost list. On the ActivityPub manager page it lists
+// every actor's interactions; with `own: true` (the My ActivityPub page)
+// every request carries own=1, which the server pins to the caller's own
+// actor, and the actor picker and column are left out. `canPublish: false`
+// leaves out Like, Boost, Undo and Remove.
 activitypub.grid.Remote = function (config) {
     config = config || {};
+    this.own = config.own === true;
+    this.canPublish = config.canPublish !== false;
     this.sm = new Ext.grid.CheckboxSelectionModel();
+
+    var baseParams = {
+        action: 'MatDave\\ActivityPub\\Processors\\Outbound\\GetList'
+    };
+    if (this.own) {
+        baseParams.own = 1;
+    }
 
     Ext.applyIf(config, {
         url: activitypub.config.connectorUrl,
-        baseParams: {
-            action: 'MatDave\\ActivityPub\\Processors\\Outbound\\GetList'
-        },
+        baseParams: baseParams,
         fields: [
             'id',
             'type',
@@ -19,9 +31,9 @@ activitypub.grid.Remote = function (config) {
         paging: true,
         remoteSort: false,
         autoExpandColumn: 'object',
-        sm: this.sm,
+        sm: this.canPublish ? this.sm : new Ext.grid.RowSelectionModel({ singleSelect: true }),
         columns: [
-            this.sm,
+            this.canPublish ? this.sm : null,
             {
                 header: _('id'),
                 dataIndex: 'id',
@@ -41,7 +53,8 @@ activitypub.grid.Remote = function (config) {
             {
                 header: _('activitypub.field.actor'),
                 dataIndex: 'actorname',
-                width: 120
+                width: 120,
+                hidden: this.own
             },
             {
                 header: _('activitypub.field.object'),
@@ -52,17 +65,29 @@ activitypub.grid.Remote = function (config) {
                 dataIndex: 'remoteactor',
                 width: 200
             }
-        ],
-        tbar: this.getTbar(config)
+        ].filter(Boolean),
+        tbar: this.canPublish ? this.getTbar(config) : null
     });
 
     activitypub.grid.Remote.superclass.constructor.call(this, config);
 
-    this.getSelectionModel().on('selectionchange', this.updateBulkButton, this);
+    if (this.canPublish) {
+        this.getSelectionModel().on('selectionchange', this.updateBulkButton, this);
+    }
 };
 
 Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
     getTbar: function () {
+        var actorField = this.own
+            ? null
+            : {
+                xtype: 'activitypub-combo-actor',
+                itemId: 'activitypub-remote-actor',
+                emptyText: _('activitypub.field.actor'),
+                width: 180,
+                // the site actor is the default author of outbound Likes/Boosts
+                value: (activitypub.config.siteActor || {}).id || ''
+            };
         return [
             {
                 xtype: 'textfield',
@@ -85,14 +110,7 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
                     }
                 }
             },
-            {
-                xtype: 'activitypub-combo-actor',
-                itemId: 'activitypub-remote-actor',
-                emptyText: _('activitypub.field.actor'),
-                width: 180,
-                // the site actor is the default author of outbound Likes/Boosts
-                value: (activitypub.config.siteActor || {}).id || ''
-            },
+            actorField,
             {
                 text: _('activitypub.remote.like'),
                 itemId: 'activitypub-remote-like',
@@ -112,7 +130,15 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
                 handler: this.removeOutbounds,
                 disabled: true
             }
-        ];
+        ].filter(Boolean);
+    },
+
+    /** The request parameters, with own=1 on the My ActivityPub page. */
+    params: function (params) {
+        if (this.own) {
+            params.own = 1;
+        }
+        return params;
     },
 
     updateBulkButton: function () {
@@ -138,7 +164,8 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
 
     send: function (action, confirmText) {
         var toolbar = this.getTopToolbar();
-        var actor = toolbar.getComponent('activitypub-remote-actor').getValue();
+        // in own mode the server uses the caller's own actor
+        var actor = this.own ? 'own' : toolbar.getComponent('activitypub-remote-actor').getValue();
         var object = Ext.util.Format.trim(toolbar.getComponent('activitypub-remote-object').getValue());
         if (!actor || !object) {
             MODx.msg.alert(_('activitypub.manage.remote'), _('activitypub.remote_err_input'));
@@ -148,11 +175,11 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
             title: _('activitypub.manage.remote'),
             text: confirmText,
             url: this.config.url,
-            params: {
+            params: this.params({
                 action: action,
-                actor: actor,
+                actor: this.own ? '' : actor,
                 object: object
-            },
+            }),
             listeners: {
                 success: {
                     fn: function () {
@@ -167,11 +194,16 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
     },
 
     getMenu: function () {
-        return [
+        var menu = [
             {
                 text: _('activitypub.remote.view_payload'),
                 handler: this.viewPayload
-            },
+            }
+        ];
+        if (!this.canPublish) {
+            return menu;
+        }
+        return menu.concat([
             '-',
             {
                 text: _('activitypub.remote.undo'),
@@ -186,7 +218,7 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
                 text: _('selected_remove'),
                 handler: this.removeOutbounds
             }
-        ];
+        ]);
     },
 
     viewPayload: function () {
@@ -195,6 +227,7 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
             title: _('activitypub.remote.payload_title'),
             note: _('activitypub.remote.payload_note'),
             action: 'MatDave\\ActivityPub\\Processors\\Outbound\\GetPayload',
+            params: this.own ? { own: 1 } : null,
             record: this.menu.record,
             metaFields: [
                 {name: 'type', lexicon: 'activitypub.field.type'},
@@ -218,10 +251,10 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
             title: _('activitypub.remote.undo'),
             text: _('activitypub.remote_undo_confirm').replace('[[+name]]', name),
             url: this.config.url,
-            params: {
+            params: this.params({
                 action: 'MatDave\\ActivityPub\\Processors\\Outbound\\Undo',
                 id: record.id
-            },
+            }),
             listeners: {
                 success: {
                     fn: function () {
@@ -239,10 +272,24 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
             Ext.util.Format.htmlEncode(this.menu.record.type),
             Ext.util.Format.htmlEncode(this.menu.record.object)
         ].filter(Boolean).join(' - ') || this.menu.record.id;
-        this.remove(
-            'activitypub.remote_remove_confirm',
-            'MatDave\\ActivityPub\\Processors\\Outbound\\Remove'
-        );
+        // not this.remove(): it cannot carry own=1
+        MODx.msg.confirm({
+            title: _('remove'),
+            text: _('activitypub.remote_remove_confirm', this.menu.record),
+            url: this.config.url,
+            params: this.params({
+                action: 'MatDave\\ActivityPub\\Processors\\Outbound\\Remove',
+                id: this.menu.record.id
+            }),
+            listeners: {
+                success: {
+                    fn: function () {
+                        this.refresh();
+                    },
+                    scope: this
+                }
+            }
+        });
     },
 
     removeOutbounds: function () {
@@ -255,10 +302,10 @@ Ext.extend(activitypub.grid.Remote, MODx.grid.Grid, {
             title: _('selected_remove'),
             text: _('activitypub.remote_remove_multiple_confirm'),
             url: this.config.url,
-            params: {
+            params: this.params({
                 action: 'MatDave\\ActivityPub\\Processors\\Outbound\\RemoveMultiple',
                 outbounds: outbounds
-            },
+            }),
             listeners: {
                 success: {
                     fn: function () {

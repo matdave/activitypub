@@ -22,6 +22,7 @@ use MatDave\ActivityPub\Utils\Delivery;
 use MatDave\ActivityPub\Utils\DeliveryQueue;
 use MatDave\ActivityPub\Utils\MastodonClient;
 use MatDave\ActivityPub\Utils\Notifications;
+use MatDave\ActivityPub\Utils\OutboundApproval;
 use MatDave\ActivityPub\Utils\Permissions;
 use MatDave\ActivityPub\Utils\RemoteObject;
 use MatDave\ActivityPub\Utils\SecretBox;
@@ -1715,6 +1716,37 @@ class Service extends BaseService
         }
         $audienceOwner = $ownerUri !== null && $ownerUri !== '' ? $ownerUri : $this->ownerUri($actor);
         $addressing = $this->audienceFor($audience, $audienceOwner);
+        $approval = new OutboundApproval($this->modx);
+        $held = $approval->enabled()
+            && in_array($action, [ActivityBuilder::ACTION_CREATE, ActivityBuilder::ACTION_UPDATE], true);
+        if ($approval->enabled() && !$approval->isReady()) {
+            // fail closed: without the columns nothing could be held or reviewed
+            $this->modx->log(modX::LOG_LEVEL_ERROR, "ActivityPub: refusing the {$action} activity of resource {$resourceId} / status {$statusId}: outbound approval is on but its schema is missing.");
+            return null;
+        }
+        if ($approval->enabled() && $action === ActivityBuilder::ACTION_DELETE) {
+            // a retraction supersedes whatever was still waiting for review
+            foreach ($approval->pendingRows($resourceId, $statusId, (int)$actor->get('id')) as $pending) {
+                if (!$pending->remove()) {
+                    $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to drop the pending activity ' . $pending->get('id') . ' of a retracted post.');
+                }
+            }
+        }
+        if ($held && ($pending = $approval->pendingRow($resourceId, $statusId, (int)$actor->get('id'))) !== null) {
+            // one pending row per post: a new edit refreshes the snapshot the
+            // moderator reviews instead of stacking an Update behind a
+            // Create nobody has approved yet
+            $pending->set('public', $addressing['public']);
+            $pending->set('to', json_encode($addressing['to']));
+            $pending->set('cc', json_encode($addressing['cc']));
+            $pending->set('contenthash', $contentHash);
+            // the snapshot reads the stored addressing: save it first
+            if (!$pending->save()) {
+                $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to refresh the pending activity ' . $pending->get('id') . '.');
+                return null;
+            }
+            return $this->freezeSnapshot($pending, $actor, $audience, $audienceOwner) ? $pending : null;
+        }
         $activity = $this->modx->newObject(Activity::class);
         $activity->set('action', $action);
         $activity->set('type', $type);
@@ -1727,12 +1759,183 @@ class Service extends BaseService
         $activity->set('to', json_encode($addressing['to']));
         $activity->set('cc', json_encode($addressing['cc']));
         $activity->set('contenthash', $contentHash);
+        if ($approval->enabled()) {
+            $activity->set('approved', $held ? 0 : 1);
+        }
         if (!$activity->save()) {
             $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: failed to save the ' . $action . ' activity for ' . ($statusId > 0 ? 'status ' . $statusId : 'resource ' . $resourceId) . '.');
             return null;
         }
+        if ($held && !$this->freezeSnapshot($activity, $actor, $audience, $audienceOwner)) {
+            // a held row without its snapshot could never be reviewed
+            $activity->remove();
+            return null;
+        }
 
         return $activity;
+    }
+
+    /**
+     * Build the snapshot of a post as it is now: the activity document a
+     * delivery would send, the audience level and the cross-post fields.
+     * The reply/like/share collections are left out (their counts are live
+     * and overlaid when the snapshot is served), so the snapshot only
+     * changes when the post does.
+     *
+     * @return array{activity: array, audience: string, crosspost: array|null}
+     */
+    public function buildSnapshot(Activity $activity, Actor $actor, ?string $audience = null, ?string $ownerUri = null): array
+    {
+        $owner = $ownerUri !== null && $ownerUri !== '' ? $ownerUri : $this->ownerUri($actor);
+        $doc = (new ActivityBuilder($this->modx))->buildLiveActivity($activity, $owner);
+        foreach (['replies', 'likes', 'shares'] as $collection) {
+            unset($doc['object'][$collection]);
+        }
+        if ($audience === null || !in_array($audience, self::AUDIENCES, true)) {
+            // the audience the author chose now, not the approved ceiling
+            $audience = (new Audience($this->modx, true))->effectiveAudience($activity);
+        }
+        $kind = (int)$activity->get('status') > 0 ? CrosspostQueue::KIND_STATUS : CrosspostQueue::KIND_RESOURCE;
+        $target = $kind === CrosspostQueue::KIND_STATUS ? (int)$activity->get('status') : (int)$activity->get('resource');
+        return [
+            'activity' => $doc,
+            'audience' => $audience,
+            'crosspost' => $this->crosspostPayload(['kind' => $kind, 'target' => $target, 'actor' => (int)$actor->get('id')]),
+        ];
+    }
+
+    /** Store a fresh snapshot on a held row; false when it cannot be saved. */
+    private function freezeSnapshot(Activity $activity, Actor $actor, string $audience, string $ownerUri): bool
+    {
+        try {
+            $activity->set('snapshot', OutboundApproval::encode($this->buildSnapshot($activity, $actor, $audience, $ownerUri)));
+        } catch (Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to snapshot the activity ' . $activity->get('id') . ' for review: ' . $e->getMessage());
+            return false;
+        }
+        if (!$activity->save()) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to save the review snapshot of activity ' . $activity->get('id') . '.');
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Approve a post row for federation. $hash is the fingerprint of the
+     * snapshot the moderator reviewed (approvalPreview()); a mismatch means
+     * the post changed since, and nothing is approved. A pending row is
+     * delivered and cross-posted on approval; a row written before approval
+     * mode (already federated) is only frozen, so it can be served again.
+     *
+     * @return string|null null on success, otherwise the failure reason:
+     *         not_found, not_held, schema, retracted, changed or save_failed
+     */
+    public function approveActivity(int $activityId, string $hash): ?string
+    {
+        $approval = new OutboundApproval($this->modx);
+        if (!$approval->isReady()) {
+            return 'schema';
+        }
+        $activity = $this->modx->getObject(Activity::class, ['id' => $activityId]);
+        if (!$activity instanceof Activity) {
+            return 'not_found';
+        }
+        if (!OutboundApproval::gated($activity)) {
+            return 'not_held';
+        }
+        $actor = $this->modx->getObject(Actor::class, ['id' => (int)$activity->get('actor')]);
+        if (!$actor instanceof Actor || $actor->get('deletedon')) {
+            return 'not_found';
+        }
+        if ($this->postRetracted($activity)) {
+            return 'retracted';
+        }
+        $wasPending = !OutboundApproval::isApproved($activity);
+        $preview = $this->approvalPreview($activity, $actor);
+        if ($preview === null || !hash_equals($preview['hash'], $hash)) {
+            return 'changed';
+        }
+        $activity->set('snapshot', $preview['encoded']);
+        $activity->set('approved', 1);
+        if (!$activity->save()) {
+            return 'save_failed';
+        }
+        if ($wasPending) {
+            $this->publishActivity($activity, $actor);
+        }
+        return null;
+    }
+
+    /**
+     * Reject a pending post row: it is removed and never federates. An
+     * approved row cannot be rejected (unpublish or delete the post to
+     * retract it).
+     *
+     * @return string|null null on success, otherwise not_found, not_held or save_failed
+     */
+    public function rejectActivity(int $activityId): ?string
+    {
+        $activity = $this->modx->getObject(Activity::class, ['id' => $activityId]);
+        if (!$activity instanceof Activity) {
+            return 'not_found';
+        }
+        if (!OutboundApproval::gated($activity) || OutboundApproval::isApproved($activity)) {
+            return 'not_held';
+        }
+        return $activity->remove() ? null : 'save_failed';
+    }
+
+    /**
+     * What a moderator reviews for a post row: the stored snapshot of a
+     * pending row, or (for a row written before approval mode, which has
+     * none) the snapshot the approval would freeze now. The hash is what
+     * approveActivity() must be given back.
+     *
+     * @return array{snapshot: array, encoded: string, hash: string, stored: bool}|null
+     */
+    public function approvalPreview(Activity $activity, ?Actor $actor = null): ?array
+    {
+        $stored = $activity->get('snapshot');
+        if (OutboundApproval::decode($stored) !== null) {
+            $encoded = (string)$stored;
+            return ['snapshot' => OutboundApproval::decode($encoded), 'encoded' => $encoded, 'hash' => OutboundApproval::hash($encoded), 'stored' => true];
+        }
+        $actor ??= $this->modx->getObject(Actor::class, ['id' => (int)$activity->get('actor')]);
+        if (!$actor instanceof Actor || !OutboundApproval::gated($activity)) {
+            return null;
+        }
+        try {
+            $snapshot = $this->buildSnapshot($activity, $actor);
+        } catch (Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_ERROR, 'ActivityPub: unable to preview activity ' . $activity->get('id') . ': ' . $e->getMessage());
+            return null;
+        }
+        $encoded = OutboundApproval::encode($snapshot);
+        return ['snapshot' => $snapshot, 'encoded' => $encoded, 'hash' => OutboundApproval::hash($encoded), 'stored' => false];
+    }
+
+    /** Is the post of a row retracted: a newer Delete, a gone resource or status? */
+    private function postRetracted(Activity $activity): bool
+    {
+        $statusId = (int)$activity->get('status');
+        $resourceId = (int)$activity->get('resource');
+        $criteria = $statusId > 0 ? ['status' => $statusId] : ['resource' => $resourceId];
+        $criteria['actor'] = (int)$activity->get('actor');
+        $newest = null;
+        foreach ($this->modx->getIterator(Activity::class, $criteria) as $row) {
+            if (in_array((string)$row->get('action'), [ActivityBuilder::ACTION_CREATE, ActivityBuilder::ACTION_UPDATE, ActivityBuilder::ACTION_DELETE], true)
+                && ($newest === null || (int)$row->get('id') > (int)$newest->get('id'))) {
+                $newest = $row;
+            }
+        }
+        if ($newest !== null && (string)$newest->get('action') === ActivityBuilder::ACTION_DELETE) {
+            return true;
+        }
+        if ($statusId > 0) {
+            return !$this->modx->getObject(Status::class, ['id' => $statusId]) instanceof Status;
+        }
+        $resource = $this->modx->getObject(modResource::class, ['id' => $resourceId]);
+        return !$resource instanceof modResource || !$resource->get('published') || $resource->get('deleted');
     }
 
     /**
@@ -2009,6 +2212,10 @@ class Service extends BaseService
      */
     public function publishActivity(Activity $activity, Actor $actor, bool $crosspost = true): array
     {
+        if (!(new OutboundApproval($this->modx))->publishable($activity)) {
+            $this->modx->log(modX::LOG_LEVEL_INFO, 'ActivityPub: the ' . $activity->get('action') . ' activity ' . $activity->get('id') . ' is waiting for outbound approval; nothing is federated yet.');
+            return [];
+        }
         try {
             $result = $this->deliverActivity($activity, $actor);
         } catch (Throwable $e) {
@@ -2046,6 +2253,55 @@ class Service extends BaseService
         }
         $this->getCrosspostQueue()->enqueue($actor, $target['kind'], $target['target'], (string)$activity->get('action'));
         $this->processCrossposts(self::CROSSPOST_BATCH, self::CROSSPOST_BUDGET);
+    }
+
+    /**
+     * The Mastodon copy of a local post: the status the cross-post queue
+     * created on the actor's linked account, with what is needed to read it.
+     * Null when the actor has no usable link (missing, invalidated token,
+     * undecryptable secret) or the post was never cross-posted (or its copy
+     * was deleted). A link with cross-posting switched off still counts: the
+     * copy it made exists.
+     *
+     * @return array{host: string, token: string, id: string, url: string}|null
+     */
+    public function mastodonCopy(int $actorId, string $kind, int $target): ?array
+    {
+        if ($actorId <= 0 || $target <= 0 || !in_array($kind, [CrosspostQueue::KIND_RESOURCE, CrosspostQueue::KIND_STATUS], true)
+            || !$this->crosspostQueueEnabled()) {
+            return null;
+        }
+        try {
+            $row = $this->getCrosspostQueue()->store()->findByTarget($actorId, CrosspostQueue::SERVICE_MASTODON, $kind, $target);
+        } catch (Throwable) {
+            return null;
+        }
+        $remoteId = is_array($row) ? trim((string)($row['remoteid'] ?? '')) : '';
+        if ($remoteId === '' || ($row['action'] ?? '') === CrosspostQueue::ACTION_DELETE) {
+            return null;
+        }
+        $actor = $this->modx->getObject(Actor::class, ['id' => $actorId]);
+        $credential = $actor instanceof Actor ? $this->crosspostCredential($actor, false) : null;
+        if ($credential === null) {
+            return null;
+        }
+        $meta = $credential->get('meta');
+        $meta = is_string($meta) ? json_decode($meta, true) : $meta;
+        $host = is_array($meta) ? trim((string)($meta['instance'] ?? '')) : '';
+        if ($host === '' || !empty($meta['invalid'])) {
+            return null;
+        }
+        $token = $this->getSecretBox()->decrypt($credential->get('secret'));
+        if ($token === null || trim($token) === '') {
+            return null;
+        }
+        return ['host' => $host, 'token' => $token, 'id' => $remoteId, 'url' => trim((string)($row['remoteurl'] ?? ''))];
+    }
+
+    /** The Mastodon client, shared with the cross-post sender. */
+    public function mastodonClient(): MastodonClient
+    {
+        return $this->getMastodonClient();
     }
 
     /**
@@ -2128,7 +2384,14 @@ class Service extends BaseService
         $summary['installed'] = true;
         $summary['released'] = $queue->releaseStale(CrosspostQueue::LEASE_TIMEOUT);
         $deadline = $budget === null ? null : microtime(true) + $budget;
-        $outcomes = $queue->drain($limit, $deadline, fn(array $row): array => $this->sendCrosspost($row));
+        $approval = new OutboundApproval($this->modx);
+        // in approval mode a row is only sent from an approved snapshot; a
+        // row whose post has none stays queued, untouched, until one exists
+        $eligible = $approval->enabled()
+            ? fn(array $row): bool => ($row['action'] ?? '') === CrosspostQueue::ACTION_DELETE
+                || $this->approvedCrosspost($approval, $row) !== null
+            : null;
+        $outcomes = $queue->drain($limit, $deadline, fn(array $row): array => $this->sendCrosspost($row), $eligible);
         $summary['claimed'] = count($outcomes);
         foreach ($outcomes as $outcome) {
             match ($outcome['state'] ?? '') {
@@ -2198,7 +2461,8 @@ class Service extends BaseService
             return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_NO_REMOTE];
         }
 
-        $payload = $this->crosspostPayload($row);
+        $approval = new OutboundApproval($this->modx);
+        $payload = $approval->enabled() ? $this->approvedCrosspost($approval, $row) : $this->crosspostPayload($row);
         if ($payload === null) {
             return ['ok' => false, 'status' => null, 'dead' => true, 'error' => CrosspostQueue::REASON_MISSING];
         }
@@ -2277,6 +2541,40 @@ class Service extends BaseService
         return [
             'status' => CrosspostContent::forResource((string)$resource->get('pagetitle'), $url, $tags, $limit),
             'visibility' => CrosspostContent::visibility($audience),
+        ];
+    }
+
+    /**
+     * The Mastodon form fields of a queued row taken from the newest
+     * approved snapshot of its post, never from the live content. The
+     * visibility follows the audience rule of the served documents.
+     *
+     * @param array<string, mixed> $row
+     * @return array{status: string, visibility: string}|null
+     */
+    private function approvedCrosspost(OutboundApproval $approval, array $row): ?array
+    {
+        $kind = (string)($row['kind'] ?? '');
+        $target = (int)($row['target'] ?? 0);
+        $actor = (int)($row['actor'] ?? 0);
+        $resource = $kind === CrosspostQueue::KIND_RESOURCE ? $target : 0;
+        $status = $kind === CrosspostQueue::KIND_STATUS ? $target : 0;
+        if ($target <= 0 || ($resource === 0 && $status === 0)) {
+            return null;
+        }
+        $approved = $approval->newestApprovedFor($resource, $status, $actor);
+        $snapshot = $approved !== null ? $approval->snapshot($approved) : null;
+        $fields = $snapshot['crosspost'] ?? null;
+        if (!is_array($fields) || !is_string($fields['status'] ?? null)) {
+            return null;
+        }
+        $audience = new Audience($this->modx);
+        $level = $status > 0
+            ? ($audience->statusAudience($status) ?? self::AUDIENCE_FOLLOWERS)
+            : ($audience->resourceAudience($resource) ?? self::AUDIENCE_FOLLOWERS);
+        return [
+            'status' => $fields['status'],
+            'visibility' => CrosspostContent::visibility($approval->restrictAudience($level, $resource, $status, $actor)),
         ];
     }
 

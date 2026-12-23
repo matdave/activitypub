@@ -20,6 +20,7 @@ use MatDave\ActivityPub\Tests\Support\Keys;
 use MatDave\ActivityPub\Tests\Support\RequestLog;
 use MatDave\ActivityPub\Tests\Support\Seeds;
 use MatDave\ActivityPub\Tests\Support\Signature;
+use MatDave\ActivityPub\Utils\Notifications;
 use Psr\Http\Message\ResponseInterface;
 use PHPUnit\Framework\TestCase;
 
@@ -165,6 +166,25 @@ final class NotificationIngestTest extends TestCase
         self::assertSame(self::BOB, $row->get('source'));
         self::assertSame(self::BOB . '/statuses/101', $row->get('target'));
         self::assertSame((int)$modx->inbounds[0]->get('id'), (int)$row->get('inbound'));
+    }
+
+    public function test_held_reply_notification_is_counted_only_after_approval(): void
+    {
+        $keys = Keys::generate();
+        [$modx, $inbox] = self::env([Http::jsonResponse(self::bobDoc($keys))]);
+        $modx->config['activitypub.inbound_require_approval'] = true;
+        $reply = [
+            'id' => self::BOB . '/statuses/101/activity',
+            'type' => 'Create',
+            'actor' => self::BOB,
+            'object' => ['id' => self::BOB . '/statuses/101', 'type' => 'Note', 'inReplyTo' => self::POST7, 'content' => 'hello'],
+        ];
+        self::assertSame(202, self::post($modx, $inbox, $reply, $keys)->getStatusCode());
+        self::assertCount(1, $modx->notifications);
+        $notifications = new Notifications($modx);
+        self::assertSame(0, $notifications->counts(1)['reply']);
+        $modx->inbounds[0]->set('approved', 1);
+        self::assertSame(1, $notifications->counts(1)['reply']);
     }
 
     public function test_an_announce_creates_a_share_notification_for_the_post_owner(): void

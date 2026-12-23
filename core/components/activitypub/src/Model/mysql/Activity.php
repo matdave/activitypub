@@ -21,12 +21,14 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
             'resource' => 0,
             'status' => NULL,
             'actor' => 0,
+            'approved' => 1,
             'sensitive' => 0,
             'public' => 0,
             'to' => NULL,
             'cc' => NULL,
             'inReplyTo' => NULL,
             'contenthash' => NULL,
+            'snapshot' => NULL,
             'createdon' => 0,
         ),
         'fieldMeta' => 
@@ -71,6 +73,15 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
                 'null' => false,
                 'default' => 0,
             ),
+            'approved' => 
+            array (
+                'dbtype' => 'tinyint',
+                'attributes' => 'unsigned',
+                'precision' => '1',
+                'phptype' => 'boolean',
+                'null' => false,
+                'default' => 1,
+            ),
             'sensitive' => 
             array (
                 'dbtype' => 'tinyint',
@@ -111,6 +122,12 @@ class Activity extends \MatDave\ActivityPub\Model\Activity
             array (
                 'dbtype' => 'varchar',
                 'precision' => '32',
+                'phptype' => 'string',
+                'null' => true,
+            ),
+            'snapshot' => 
+            array (
+                'dbtype' => 'mediumtext',
                 'phptype' => 'string',
                 'null' => true,
             ),

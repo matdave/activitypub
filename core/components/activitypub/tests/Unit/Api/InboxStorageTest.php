@@ -14,6 +14,7 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeCacheManager;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFactory;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeMute;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeResource;
 use MatDave\ActivityPub\Tests\Support\Fakes\QueryApplyingModx;
 use MatDave\ActivityPub\Tests\Support\Http;
@@ -179,6 +180,63 @@ final class InboxStorageTest extends TestCase
     private static function bodyOf($response): array
     {
         return json_decode((string)$response->getBody(), true);
+    }
+
+    public function test_reply_requires_approval_before_it_is_visible_and_can_still_be_deleted(): void
+    {
+        $keys = Keys::generate();
+        [$modx, $inbox] = self::env([Http::jsonResponse(self::bobDoc($keys))]);
+        $modx->config['activitypub.inbound_require_approval'] = '1';
+
+        self::assertSame(202, $inbox->post(self::likePost(self::INBOX_URL, self::REPLY_ACTIVITY, $keys))->getStatusCode());
+        self::assertCount(1, $modx->inbounds);
+        self::assertSame(0, (int)$modx->inbounds[0]->get('approved'));
+        self::assertSame(0, self::bodyOf($inbox->get(self::getInboxRequest(self::INBOX_URL)))['totalItems']);
+
+        $delete = ['id' => self::BOB . '/delete/1', 'type' => 'Delete', 'actor' => self::BOB, 'object' => self::REPLY_URI];
+        self::assertSame(202, $inbox->post(self::likePost(self::INBOX_URL, $delete, $keys))->getStatusCode());
+        self::assertCount(0, $modx->inbounds);
+        self::assertSame(202, $inbox->post(self::likePost(self::INBOX_URL, self::REPLY_ACTIVITY, $keys))->getStatusCode());
+        array_values($modx->inbounds)[0]->set('approved', 1);
+        self::assertSame(1, self::bodyOf($inbox->get(self::getInboxRequest(self::INBOX_URL)))['totalItems']);
+    }
+
+    public function test_new_muted_interactions_are_stored_hidden_and_can_be_retracted(): void
+    {
+        $keys = Keys::generate();
+        [$modx, $inbox] = self::env([Http::jsonResponse(self::bobDoc($keys))]);
+        $mute = new FakeMute(['actor' => 1, 'remote' => self::BOB]);
+        $mute->modx = $modx;
+        $mute->save();
+        self::assertSame(202, $inbox->post(self::likePost(self::INBOX_URL, self::LIKE, $keys))->getStatusCode());
+        self::assertCount(1, $modx->inbounds);
+        self::assertSame(0, self::bodyOf($inbox->get(self::getInboxRequest(self::INBOX_URL)))['totalItems']);
+        $mute->remove();
+        self::assertSame(1, self::bodyOf($inbox->get(self::getInboxRequest(self::INBOX_URL)))['totalItems']);
+        $undo = ['id' => self::BOB . '/undo/1', 'type' => 'Undo', 'actor' => self::BOB, 'object' => self::LIKE];
+        self::assertSame(202, $inbox->post(self::likePost(self::INBOX_URL, $undo, $keys))->getStatusCode());
+        self::assertCount(0, $modx->inbounds);
+    }
+
+    public function test_missing_approval_column_fails_closed(): void
+    {
+        $keys = Keys::generate();
+        [$modx, $inbox] = self::env([Http::jsonResponse(self::bobDoc($keys))]);
+        $modx->connect();
+        $modx->pdo->existingColumns = [];
+        try {
+            $inbox->post(self::likePost(self::INBOX_URL, self::REPLY_ACTIVITY, $keys));
+            self::fail('Missing schema must reject inbound writes');
+        } catch (RestfulException $e) {
+            self::assertSame(503, $e->getStatusCode());
+        }
+        self::assertCount(0, $modx->inbounds);
+        try {
+            $inbox->get(self::getInboxRequest(self::INBOX_URL));
+            self::fail('Missing schema must reject inbox reads');
+        } catch (RestfulException $e) {
+            self::assertSame(503, $e->getStatusCode());
+        }
     }
 
     // --- 1. signature enforcement matrix ----------------------------------

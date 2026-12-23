@@ -68,6 +68,19 @@ final class NodeInfoTest extends TestCase
         self::assertSame([], $modx->logsAt(modX::LOG_LEVEL_ERROR));
     }
 
+    public function test_approval_mode_does_not_count_hidden_posts_or_activity(): void
+    {
+        $modx = self::modx([7, 4]);
+        self::addActivity($modx, ['id' => 7, 'resource' => 42, 'actor' => 1, 'createdon' => time()]);
+        $modx->config['activitypub.require_approval'] = true;
+
+        $body = self::body($modx);
+
+        self::assertSame(0, $body['usage']['localPosts']);
+        self::assertSame(0, $body['usage']['users']['activeMonth']);
+        self::assertSame(0, $body['usage']['users']['activeHalfyear']);
+    }
+
     public function test_a_failed_execute_logs_the_error_detail_and_reads_as_zero(): void
     {
         $modx = self::modx([7, 4]);

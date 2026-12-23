@@ -10,6 +10,7 @@ use MatDave\ActivityPub\Model\Crosspost;
 use MatDave\ActivityPub\Model\Delivery;
 use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Model\Inbound;
+use MatDave\ActivityPub\Model\Mute;
 use MatDave\ActivityPub\Model\Notification;
 use MatDave\ActivityPub\Model\Outbound;
 use MatDave\ActivityPub\Model\ResourceData;
@@ -23,6 +24,7 @@ use MatDave\ActivityPub\Tests\Support\Fakes\FakeCrosspost;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeDelivery;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFollower;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeMute;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeLexicon;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeManagerLog;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeNotification;
@@ -79,6 +81,7 @@ class FakeModx extends modX
         Delivery::class => 'deliveries',
         Follower::class => 'followers',
         Inbound::class => 'inbounds',
+        Mute::class => 'mutes',
         Notification::class => 'notifications',
         Outbound::class => 'outbounds',
         ResourceData::class => 'resourceData',
@@ -97,6 +100,7 @@ class FakeModx extends modX
         Delivery::class => 'ap_delivery',
         Follower::class => 'ap_follower',
         Inbound::class => 'ap_inbound',
+        Mute::class => 'ap_mute',
         Notification::class => 'ap_notification',
         Outbound::class => 'ap_outbound',
         ResourceData::class => 'ap_resource',
@@ -123,6 +127,7 @@ class FakeModx extends modX
     public array $deliveries = [];
     public array $followers = [];
     public array $inbounds = [];
+    public array $mutes = [];
     public array $notifications = [];
     public array $outbounds = [];
     public array $resourceData = [];
@@ -152,6 +157,7 @@ class FakeModx extends modX
         'modx_ap_activity',
         'modx_ap_follower',
         'modx_ap_inbound',
+        'modx_ap_mute',
         'modx_ap_notification',
         'modx_ap_outbound',
         'modx_ap_resource',
@@ -323,6 +329,7 @@ class FakeModx extends modX
             is_a($className, Delivery::class, true) => new FakeDelivery($fields),
             is_a($className, Follower::class, true) => new FakeFollower($fields),
             is_a($className, Inbound::class, true) => new FakeInbound($fields),
+            is_a($className, Mute::class, true) => new FakeMute($fields),
             is_a($className, Notification::class, true) => new FakeNotification($fields),
             is_a($className, Outbound::class, true) => new FakeOutbound($fields),
             is_a($className, ResourceData::class, true) => new FakeResourceData($fields),

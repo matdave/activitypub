@@ -3,6 +3,7 @@
 $_lang['area_activitypub'] = 'ActivityPub';
 $_lang['area_config'] = 'Configuration';
 $_lang['area_retention'] = 'Queue retention';
+$_lang['area_moderation'] = 'Moderation';
 $_lang['area_server'] = 'Server';
 
 $_lang['setting_activitypub.nodeName'] = 'Node name';
@@ -31,6 +32,14 @@ $_lang['setting_activitypub.crosspost_dead_retention_days'] = 'Cross-post dead r
 $_lang['setting_activitypub.crosspost_dead_retention_days_desc'] = 'How many days dead ap_crosspost rows are kept before the cron worker prunes them. Defaults to 30; 0 keeps them forever. A dead row records why a post was not mirrored; pruning it only removes that audit. Pending and failed rows are never pruned.';
 $_lang['setting_activitypub.crosspost_prune_batch'] = 'Cross-post prune batch size';
 $_lang['setting_activitypub.crosspost_prune_batch_desc'] = 'The maximum number of sent rows and, separately, dead rows the cron worker deletes per run. Defaults to 500. A small bound keeps the first prune of a large backlog a short delete; the next run continues where this one stopped.';
+$_lang['setting_activitypub.require_approval'] = 'Require outbound approval';
+$_lang['setting_activitypub.require_approval_desc'] = 'When enabled, every new or edited post (resource or status) is held with a snapshot of its content until a user with the activitypub_moderate_outbound permission approves it in the Activities tab. Only the approved snapshot is delivered, cross-posted and served; a later edit waits for its own review, and an audience can be narrowed at once but only widened by approval. Deletions are never held. Posts federated before the setting was enabled are hidden until approved. Likes, boosts, follows and profile updates are not held. Backfill is refused while this is on.';
+$_lang['setting_activitypub.inbound_require_approval'] = 'Require inbound approval';
+$_lang['setting_activitypub.inbound_require_approval_desc'] = 'When enabled, remote replies to local posts are stored held and stay hidden from the reply collections, counts and notifications until a moderator approves them.';
+$_lang['setting_activitypub.blocked_terms'] = 'Blocked terms';
+$_lang['setting_activitypub.blocked_terms_desc'] = 'Comma or newline separated terms. A remote reply containing one of them is hidden from the reply collections, counts and notifications. Changes apply on the next request.';
+$_lang['setting_activitypub.hashtag_page'] = 'Hashtag landing page';
+$_lang['setting_activitypub.hashtag_page_desc'] = 'The id of the resource hashtag links point to, as ?tag=<tag> (for example a page calling the activitypubPosts snippet). 0 links to the site root. The page is not created for you.';
 
 $_lang['setting_activitypub.lit'] = 'Asset cache marker';
 $_lang['setting_activitypub.lit_desc'] = 'A timestamp written automatically when the package is installed or upgraded. It busts the browser cache for the manager assets (the setting value is appended to their URLs), so it should not normally be edited.';

@@ -5,6 +5,7 @@ namespace MatDave\ActivityPub\Tests\Unit\Utils;
 use GuzzleHttp\Psr7\ServerRequest;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts\Likes;
+use MatDave\ActivityPub\Model\Inbound;
 use MatDave\ActivityPub\Tests\Support\ConditionModx;
 use MatDave\ActivityPub\Tests\Support\FakeModx;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
@@ -41,6 +42,14 @@ final class InboundCountsTest extends TestCase
     {
         $modx = new ConditionModx(['site_url' => Seeds::SITE_URL]);
         $modx->prepareReturnsOnly = $prepareReturnsOnly;
+        $actor = new FakeActor(['id' => 1, 'username' => 'alice']);
+        $actor->modx = $modx;
+        $modx->actors[] = $actor;
+        foreach ([42, 43] as $resource) {
+            $activity = new FakeActivity(['id' => $resource, 'actor' => 1, 'resource' => $resource, 'action' => 'Create']);
+            $activity->modx = $modx;
+            $modx->activities[] = $activity;
+        }
         return $modx;
     }
 
@@ -48,6 +57,7 @@ final class InboundCountsTest extends TestCase
     {
         $row = new FakeInbound($data + ['createdon' => 1000]);
         $row->modx = $modx;
+        $row->set('id', 500 + count($modx->inbounds));
         $modx->inbounds[] = $row;
     }
 
@@ -102,6 +112,27 @@ final class InboundCountsTest extends TestCase
 
         self::assertSame([self::POST7 => ['replies' => 0, 'likes' => 0, 'shares' => 0]], $counts);
         self::assertSame([], $modx->logsAt(modX::LOG_LEVEL_ERROR));
+    }
+
+    public function test_failed_moderation_scan_does_not_expose_grouped_totals(): void
+    {
+        $modx = new class(['site_url' => Seeds::SITE_URL]) extends ConditionModx {
+            public function getIterator($className, $criteria = null, $cacheFlag = true)
+            {
+                if ($className === Inbound::class) {
+                    return new \ArrayIterator([]);
+                }
+                return parent::getIterator($className, $criteria, $cacheFlag);
+            }
+        };
+        $activity = new FakeActivity(['id' => 7, 'actor' => 1, 'resource' => 42, 'action' => 'Create']);
+        $activity->modx = $modx;
+        $modx->activities[] = $activity;
+        self::addInbound($modx, ['type' => 'Like', 'target' => self::POST7, 'resource' => 42]);
+
+        $counts = (new InboundCounts($modx))->forPosts([self::POST7], [self::POST7 => 42]);
+        self::assertSame(0, $counts[self::POST7]['likes']);
+        self::assertNotEmpty($modx->logsAt(modX::LOG_LEVEL_ERROR));
     }
 
     public function test_no_posts_cost_no_query(): void

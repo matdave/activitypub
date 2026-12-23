@@ -11,8 +11,8 @@ use MatDave\ActivityPub\Utils\StatusContent;
 /**
  * The self-service My ActivityPub page. It is a separate manager action, not
  * a tab of the admin page: its menu entry and this controller both require
- * activitypub_account, and everything it renders is the logged-in user's own
- * actor.
+ * activitypub_account. Moderator tools additionally require
+ * activitypub_moderate_inbound.
  */
 class Account extends Base
 {
@@ -78,6 +78,10 @@ class Account extends Base
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/posts.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/profile.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/credential.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/moderation.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/inbound/reports.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/inbound/grid.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/remote/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/account/panel.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/sections/account.js');
 
@@ -86,6 +90,18 @@ class Account extends Base
             <script type="text/javascript">
                 Ext.onReady(function() {
                     activitypub.config.account = ' . $this->modx->toJSON($this->account) . ';
+                    activitypub.config.canModerateInbound = ' . (
+                        Permissions::has($this->modx, Permissions::MODERATE_INBOUND) ? 'true' : 'false'
+                    ) . ';
+                    activitypub.config.canViewInbound = ' . (
+                        Permissions::has($this->modx, Permissions::VIEW_INBOUND) ? 'true' : 'false'
+                    ) . ';
+                    activitypub.config.canViewOutbound = ' . (
+                        Permissions::has($this->modx, Permissions::VIEW_OUTBOUND) ? 'true' : 'false'
+                    ) . ';
+                    activitypub.config.canPublish = ' . (
+                        Permissions::has($this->modx, Permissions::PUBLISH) ? 'true' : 'false'
+                    ) . ';
                     MODx.load({ xtype: "activitypub-page-account" });
                 });
             </script>

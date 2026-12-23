@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Tests\Support\Fakes;
 
+use MatDave\ActivityPub\Model\Mute;
 use MatDave\ActivityPub\Tests\Support\FakeModx;
 
 /**
@@ -13,6 +14,7 @@ use MatDave\ActivityPub\Tests\Support\FakeModx;
 class FakePdo
 {
     public int $probes = 0;
+    public bool $failMuteRead = false;
 
     /**
      * When set, SHOW COLUMNS probes answer from this list (the pre-upgrade
@@ -27,6 +29,10 @@ class FakePdo
     public function query($sql)
     {
         $this->probes++;
+        if ($this->existingColumns !== null && preg_match('/^SELECT `(approved|snapshot)` FROM `([^`]+)`/i', trim((string)$sql), $m)
+            && !in_array($m[1], $this->existingColumns, true)) {
+            return false;
+        }
         if (preg_match('/^SHOW COLUMNS FROM `([^`]+)` LIKE \'([^\']+)\'/i', trim((string)$sql), $m)) {
             if (!in_array($m[1], $this->modx->existingTables, true)) {
                 return false;
@@ -39,6 +45,44 @@ class FakePdo
         }
         return preg_match('/FROM `([^`]+)`/', $sql, $m) && in_array($m[1], $this->modx->existingTables, true)
             ? new \stdClass() : false;
+    }
+
+    public function prepare($sql)
+    {
+        if ($this->failMuteRead || !in_array('modx_ap_mute', $this->modx->existingTables, true)) {
+            return false;
+        }
+        if ($this->modx instanceof QueryApplyingModx) {
+            $this->modx->queries[] = ['select', 'mute', null];
+        }
+        return new FakeMuteStatement($this->modx);
+    }
+}
+
+final class FakeMuteStatement
+{
+    private array $remotes = [];
+
+    public function __construct(private FakeModx $modx) {}
+
+    public function execute(array $params): bool
+    {
+        foreach ($this->modx->rowsFor(Mute::class) as $mute) {
+            if ((int)$mute->get('actor') === (int)$params[0]) {
+                $this->remotes[] = (string)$mute->get('remote');
+            }
+        }
+        return true;
+    }
+
+    public function fetchColumn()
+    {
+        return $this->remotes === [] ? false : array_shift($this->remotes);
+    }
+
+    public function errorCode(): string
+    {
+        return '00000';
     }
 }
 

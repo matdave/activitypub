@@ -23,6 +23,8 @@ $xpdo_meta_map = array (
             9 => 'MatDave\\ActivityPub\\Model\\Delivery',
             10 => 'MatDave\\ActivityPub\\Model\\Credential',
             11 => 'MatDave\\ActivityPub\\Model\\Crosspost',
+            12 => 'MatDave\\ActivityPub\\Model\\Mute',
+            13 => 'MatDave\\ActivityPub\\Model\\Report',
         ),
     ),
 );

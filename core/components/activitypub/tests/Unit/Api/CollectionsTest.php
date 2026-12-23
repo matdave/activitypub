@@ -11,12 +11,16 @@ use MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts\Likes;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts\Replies;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts\Shares;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
+use MatDave\ActivityPub\Model\Inbound;
+use MatDave\ActivityPub\Tests\Support\CompiledSql;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActivity;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeActor;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeCacheManager;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeFactory;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeInbound;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeMute;
 use MatDave\ActivityPub\Tests\Support\Fakes\FakeResource;
+use MatDave\ActivityPub\Tests\Support\Fakes\FakeStatus;
 use MatDave\ActivityPub\Tests\Support\Fakes\QueryApplyingModx;
 use MatDave\ActivityPub\Tests\Support\Http;
 use MatDave\ActivityPub\Tests\Support\Keys;
@@ -24,6 +28,8 @@ use MatDave\ActivityPub\Tests\Support\RequestLog;
 use MatDave\ActivityPub\Tests\Support\Seeds;
 use MatDave\ActivityPub\Tests\Support\Signature;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\InboundCounts;
+use MatDave\ActivityPub\Utils\InboundModeration;
 use MatDave\ActivityPub\Utils\TargetResolver;
 use PHPUnit\Framework\TestCase;
 
@@ -183,6 +189,140 @@ final class CollectionsTest extends TestCase
     private static function bodyOf($response): array
     {
         return json_decode((string)$response->getBody(), true);
+    }
+
+    public function test_moderation_is_owner_scoped_and_applied_before_paging_and_counting(): void
+    {
+        [$modx, $inbox, $likes, , $replies] = self::env();
+        $modx->config['activitypub.blocked_terms'] = "forbidden\nother";
+        $mute = new FakeMute(['actor' => 1, 'remote' => self::BOB]);
+        $mute->modx = $modx;
+        $mute->save();
+        self::addInboundRow($modx, ['type' => 'Like', 'actor' => self::BOB, 'target' => self::POST7, 'resource' => 42]);
+        self::addInboundRow($modx, ['type' => 'Like', 'actor' => self::BOB, 'target' => self::POST8]);
+        $held = self::addInboundRow($modx, ['type' => 'Create', 'actor' => self::CAROL, 'target' => self::POST7, 'resource' => 42, 'approved' => 0, 'payload' => '{"object":{"content":"hello"}}']);
+        self::addInboundRow($modx, ['type' => 'Create', 'actor' => self::CAROL, 'target' => self::POST7, 'resource' => 42, 'payload' => '{"object":{"content":"<p>FORB&#73;DDEN</p>"}}']);
+        for ($i = 0; $i < 11; $i++) {
+            self::addInboundRow($modx, ['type' => 'Like', 'actor' => self::CAROL, 'remoteid' => self::CAROL . '/like/' . $i, 'target' => self::POST7, 'resource' => 42, 'createdon' => $i]);
+        }
+
+        $alice = self::bodyOf($likes->get(self::collectionRequest('likes', 'alice', 7, 1)));
+        self::assertSame(11, $alice['totalItems']);
+        self::assertCount(10, $alice['orderedItems']);
+        self::assertSame(1, count(self::bodyOf($likes->get(self::collectionRequest('likes', 'alice', 7, 2)))['orderedItems']));
+        self::assertSame(1, self::bodyOf($likes->get(self::collectionRequest('likes', 'dave', 8)))['totalItems']);
+        self::assertSame(0, self::bodyOf($replies->get(self::collectionRequest('replies')))['totalItems']);
+        $shared = (new ServerRequest('GET', 'https://social.mysite.tld/activitypub/inbox?page=1'))->withQueryParams(['page' => 1]);
+        self::assertSame(12, self::bodyOf($inbox->get($shared))['totalItems']);
+        $object = (new ActivityBuilder($modx))->buildObject($modx->activities[0], self::OWNER);
+        self::assertSame(11, $object['likes']['totalItems']);
+        self::assertSame(0, $object['replies']['totalItems']);
+
+        $mute->remove();
+        $held->set('approved', 1);
+        self::assertSame(12, self::bodyOf($likes->get(self::collectionRequest('likes')))['totalItems']);
+        self::assertSame(1, self::bodyOf($replies->get(self::collectionRequest('replies')))['totalItems']);
+        $object = (new ActivityBuilder($modx))->buildObject($modx->activities[0], self::OWNER);
+        self::assertSame(12, $object['likes']['totalItems']);
+        self::assertSame(1, $object['replies']['totalItems']);
+    }
+
+    public function test_collection_target_or_is_grouped_with_activity_type_in_real_sql(): void
+    {
+        [$modx] = self::env();
+        $controller = new class($modx, new FakeFactory(), self::config()) extends Likes {
+            public function applyFilter($query, string $uri): void
+            {
+                $this->filter($query, $uri, 42);
+            }
+        };
+        $query = CompiledSql::query(Inbound::class);
+        $controller->applyFilter($query, self::POST7);
+        $sql = CompiledSql::render($query);
+        self::assertSame([], CompiledSql::violations($sql));
+        $db = new \PDO('sqlite::memory:');
+        $db->exec('CREATE TABLE ap_inbound (id INTEGER, type TEXT, resource INTEGER, target TEXT)');
+        $insert = $db->prepare('INSERT INTO ap_inbound VALUES (?, ?, ?, ?)');
+        $insert->execute([1, 'Like', 42, 'other']);
+        $insert->execute([2, 'Like', null, self::POST7]);
+        $insert->execute([3, 'Create', null, self::POST7]);
+        self::assertSame([1, 2], array_map('intval', array_column($db->query($sql)->fetchAll(\PDO::FETCH_ASSOC), 'id')));
+    }
+
+    public function test_failed_mute_read_hides_interactions_on_every_public_path(): void
+    {
+        [$modx, $inbox, $likes] = self::env();
+        self::addInboundRow($modx, ['type' => 'Like', 'actor' => self::BOB, 'target' => self::POST7, 'resource' => 42]);
+        $modx->connect();
+        $modx->pdo->failMuteRead = true;
+        self::assertSame(0, self::bodyOf($likes->get(self::collectionRequest('likes')))['totalItems']);
+        $request = (new ServerRequest('GET', self::INBOX_URL))->withAttribute('alias', 'alice');
+        self::assertSame(0, self::bodyOf($inbox->get($request))['totalItems']);
+        $object = (new ActivityBuilder($modx))->buildObject($modx->activities[0], self::OWNER);
+        self::assertSame(0, $object['likes']['totalItems']);
+    }
+
+    public function test_mute_query_uses_local_owner_against_a_real_database(): void
+    {
+        [$modx] = self::env();
+        $alice = self::addInboundRow($modx, ['type' => 'Like', 'actor' => self::BOB, 'target' => self::POST7, 'resource' => 42]);
+        $dave = self::addInboundRow($modx, ['type' => 'Like', 'actor' => self::BOB, 'target' => self::POST8, 'resource' => 43]);
+        $db = new \PDO('sqlite::memory:');
+        $db->exec('CREATE TABLE modx_ap_inbound (approved INTEGER)');
+        $db->exec('CREATE TABLE modx_ap_mute (actor INTEGER, remote TEXT)');
+        $stmt = $db->prepare('INSERT INTO modx_ap_mute VALUES (?, ?)');
+        $stmt->execute([1, self::BOB]);
+        $modx->pdo = $db;
+        $moderation = new InboundModeration($modx);
+        self::assertFalse($moderation->visible($alice));
+        self::assertTrue($moderation->visible($dave));
+    }
+
+    public function test_mutes_are_scoped_to_the_owner_of_a_status(): void
+    {
+        [$modx, , $likes] = self::env();
+        foreach ([[5, 1, 9], [6, 2, 10]] as [$statusId, $actorId, $activityId]) {
+            $status = new FakeStatus(['id' => $statusId, 'actor' => $actorId, 'audience' => 'public']);
+            $status->modx = $modx;
+            $modx->statuses[$statusId] = $status;
+            $activity = new FakeActivity(['id' => $activityId, 'actor' => $actorId, 'status' => $statusId, 'action' => 'Create', 'public' => 1]);
+            $activity->modx = $modx;
+            $modx->activities[] = $activity;
+        }
+        $alicePost = self::OWNER . '/posts/9';
+        $davePost = self::OWNER_DAVE . '/posts/10';
+        self::addInboundRow($modx, ['type' => 'Like', 'actor' => self::BOB, 'target' => $alicePost, 'status' => 5]);
+        self::addInboundRow($modx, ['type' => 'Like', 'actor' => self::BOB, 'target' => $davePost, 'status' => 6]);
+        $mute = new FakeMute(['actor' => 1, 'remote' => self::BOB]);
+        $mute->modx = $modx;
+        $mute->save();
+        self::assertSame(0, self::bodyOf($likes->get(self::collectionRequest('likes', 'alice', 9)))['totalItems']);
+        self::assertSame(1, self::bodyOf($likes->get(self::collectionRequest('likes', 'dave', 10)))['totalItems']);
+        $counts = (new InboundCounts($modx))->forPosts([$alicePost, $davePost], [], [$alicePost => 5, $davePost => 6]);
+        self::assertSame(0, $counts[$alicePost]['likes']);
+        self::assertSame(1, $counts[$davePost]['likes']);
+    }
+
+    public function test_legacy_reply_parent_is_resolved_consistently(): void
+    {
+        [$modx, $inbox, , , $replies] = self::env();
+        self::addInboundRow($modx, [
+            'type' => 'Create', 'actor' => self::CAROL, 'target' => self::CAROL . '/reply',
+            'payload' => json_encode(['object' => ['id' => self::CAROL . '/reply', 'inReplyTo' => self::POST7, 'content' => 'hello']]),
+        ]);
+        self::addInboundRow($modx, [
+            'type' => 'Create', 'actor' => self::CAROL, 'target' => self::CAROL . '/reply2', 'resource' => 0, 'status' => 0,
+            'payload' => json_encode(['object' => ['id' => self::CAROL . '/reply2', 'inReplyTo' => self::POST7, 'content' => 'hello']]),
+        ]);
+        $request = (new ServerRequest('GET', self::INBOX_URL))->withAttribute('alias', 'alice');
+        self::assertSame(2, self::bodyOf($inbox->get($request))['totalItems']);
+        self::assertSame(2, self::bodyOf($replies->get(self::collectionRequest('replies')))['totalItems']);
+        $object = (new ActivityBuilder($modx))->buildObject($modx->activities[0], self::OWNER);
+        self::assertSame(2, $object['replies']['totalItems']);
+        $modx->config['activitypub.blocked_terms'] = 'hello';
+        self::assertSame(0, self::bodyOf($replies->get(self::collectionRequest('replies')))['totalItems']);
+        $object = (new ActivityBuilder($modx))->buildObject($modx->activities[0], self::OWNER);
+        self::assertSame(0, $object['replies']['totalItems']);
     }
 
     // --- 1. the canonical local post URI ----------------------------------

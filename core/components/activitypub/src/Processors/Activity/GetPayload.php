@@ -5,6 +5,7 @@ namespace MatDave\ActivityPub\Processors\Activity;
 use MatDave\ActivityPub\Model\Activity;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\OutboundApproval;
 use MatDave\ActivityPub\Utils\Permissions;
 use MODX\Revolution\Processors\Model\GetProcessor;
 
@@ -69,7 +70,24 @@ class GetPayload extends GetProcessor
             $service->ownerUri($actor)
         );
 
+        // the review block: what a moderator approves and the hash the
+        // approval must name. A held row shows its frozen snapshot, never
+        // the live document.
+        $review = ['state' => GetList::reviewState($this->object), 'hash' => '', 'snapshot' => null, 'stored' => false];
+        if ($review['state'] !== '') {
+            $preview = $service->approvalPreview($this->object, $actor);
+            if ($preview !== null) {
+                $review['hash'] = $preview['hash'];
+                $review['snapshot'] = $preview['snapshot']['activity'];
+                $review['audience'] = $preview['snapshot']['audience'];
+                $review['stored'] = $preview['stored'];
+            }
+        }
+        $review['enabled'] = (new OutboundApproval($this->modx))->enabled();
+        $review['can_moderate'] = Permissions::has($this->modx, Permissions::MODERATE_OUTBOUND);
+
         return $this->success('', [
+            'review' => $review,
             'id' => (int)$this->object->get('id'),
             'action' => (string)$this->object->get('action'),
             'type' => (string)$this->object->get('type'),

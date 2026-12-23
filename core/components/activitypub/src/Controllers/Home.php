@@ -33,6 +33,7 @@ class Home extends Base
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/window.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/actor/rename.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/follower/grid.js');
+        $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/inbound/reports.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/inbound/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/activity/grid.js');
         $this->addJavascript($this->activitypub->getOption('jsUrl') . 'mgr/widgets/remote/grid.js');
@@ -50,6 +51,12 @@ class Home extends Base
                         'id' => $this->siteActor ? (int)$this->siteActor->get('id') : 0,
                         'username' => (string)($this->siteActor ? $this->siteActor->get('username') : ''),
                     ]) . ';
+                    activitypub.config.canModerateInbound = ' . (
+                        \MatDave\ActivityPub\Utils\Permissions::has($this->modx, \MatDave\ActivityPub\Utils\Permissions::MODERATE_INBOUND) ? 'true' : 'false'
+                    ) . ';
+                    activitypub.config.canModerateOutbound = ' . (
+                        \MatDave\ActivityPub\Utils\Permissions::has($this->modx, \MatDave\ActivityPub\Utils\Permissions::MODERATE_OUTBOUND) ? 'true' : 'false'
+                    ) . ';
                     MODx.load({ xtype: "activitypub-page-home"});
                 });
             </script>

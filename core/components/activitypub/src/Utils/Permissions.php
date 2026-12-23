@@ -27,6 +27,7 @@ final class Permissions
     public const VIEW_INBOUND = 'activitypub_view_inbound';
     public const MODERATE_INBOUND = 'activitypub_moderate_inbound';
     public const VIEW_ACTIVITY = 'activitypub_view_activity';
+    public const MODERATE_OUTBOUND = 'activitypub_moderate_outbound';
     public const VIEW_OUTBOUND = 'activitypub_view_outbound';
     public const PUBLISH = 'activitypub_publish';
 
@@ -54,6 +55,7 @@ final class Permissions
             self::VIEW_INBOUND => 'View received ActivityPub activities and their payloads',
             self::MODERATE_INBOUND => 'Remove received ActivityPub activities',
             self::VIEW_ACTIVITY => 'View and remove the local ActivityPub outbox history',
+            self::MODERATE_OUTBOUND => 'Approve or reject local posts held by outbound approval',
             self::VIEW_OUTBOUND => 'View and remove the stored outbound ActivityPub interactions',
             self::PUBLISH => 'Like, boost and undo outbound ActivityPub interactions',
         ];
@@ -106,6 +108,21 @@ final class Permissions
         $actor = self::accountActor($modx);
 
         return $actor !== null && (int)$actor->get('id') === $actorId;
+    }
+
+    /**
+     * The "own" mode of the outbound (Remote) processors, sent by the My
+     * ActivityPub page: null when the request does not ask for it, otherwise
+     * the caller's own actor id (0 when the caller has no actor, so nothing
+     * matches). In own mode the request can never name another actor.
+     */
+    public static function ownOutboundScope(modX $modx, mixed $own): ?int
+    {
+        if (!filter_var($own, FILTER_VALIDATE_BOOLEAN)) {
+            return null;
+        }
+
+        return self::accountActorId($modx) ?? 0;
     }
 
     /**

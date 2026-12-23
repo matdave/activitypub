@@ -14,6 +14,7 @@ use xPDO\xPDO;
  * @property string $target URI the activity targets (object/inReplyTo), when present
  * @property integer $resource Local modResource the activity resolved to, when any
  * @property integer $status Local ap_status the activity resolved to, when any
+ * @property boolean $approved Whether local moderation permits the activity to be shown
  * @property string $payload Raw JSON of the received activity
  * @property string $createdon
  *

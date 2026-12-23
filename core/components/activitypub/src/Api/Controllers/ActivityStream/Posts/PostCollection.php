@@ -10,6 +10,8 @@ use MatDave\ActivityPub\Model\Inbound;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Audience;
+use MatDave\ActivityPub\Utils\InboundModeration;
+use MatDave\ActivityPub\Utils\OutboundApproval;
 use MatDave\ActivityPub\Utils\TargetResolver;
 use MODX\Revolution\modX;
 use Psr\Http\Message\ResponseInterface;
@@ -74,6 +76,9 @@ abstract class PostCollection extends Restful
         )) {
             throw RestfulException::notFound();
         }
+        if (!(new OutboundApproval($this->modx))->servable($activity)) {
+            throw RestfulException::notFound();
+        }
 
         $access = $this->access();
         $decision = $access->authorize($request, $activity, $actor);
@@ -86,7 +91,31 @@ abstract class PostCollection extends Restful
 
         $c = $this->modx->newQuery(Inbound::class);
         $this->filter($c, $postUri, (int)($resource?->get('id') ?? 0), (int)($status?->get('id') ?? 0));
-        $total = $this->modx->getCount(Inbound::class, $c);
+        $moderation = new InboundModeration($this->modx);
+        if (!$moderation->isReady()) {
+            throw new RestfulException(503, 'Service Unavailable', 'Inbound moderation schema unavailable');
+        }
+        $resourceId = (int)($resource?->get('id') ?? 0);
+        $statusId = (int)($status?->get('id') ?? 0);
+        $ownerId = $moderation->ownerId($resourceId, $statusId);
+        $c->sortby('createdon', 'DESC');
+        $rows = [];
+        $seen = [];
+        foreach ($this->modx->getIterator(Inbound::class, $c) as $inbound) {
+            $seen[(int)$inbound->get('id')] = true;
+            if ($ownerId > 0 && $moderation->matches($inbound, $resourceId, $statusId) && $moderation->visible($inbound, $ownerId)) {
+                $rows[] = $inbound;
+            }
+        }
+        $legacy = $moderation->unlinkedQuery([static::TYPE]);
+        foreach ($this->modx->getIterator(Inbound::class, $legacy) as $inbound) {
+            if (!isset($seen[(int)$inbound->get('id')]) && $ownerId > 0
+                && $moderation->matches($inbound, $resourceId, $statusId) && $moderation->visible($inbound, $ownerId)) {
+                $rows[] = $inbound;
+            }
+        }
+        usort($rows, static fn(Inbound $a, Inbound $b) => (int)$b->get('createdon') <=> (int)$a->get('createdon'));
+        $total = count($rows);
 
         if ($params['page'] > 0) {
             $response = [
@@ -103,9 +132,7 @@ abstract class PostCollection extends Restful
                 $response['prev'] = $collectionUri . "?page=" . ($params['page'] - 1);
             }
             $response['orderedItems'] = [];
-            $c->sortby('createdon', 'DESC');
-            $c->limit(self::LIMIT, self::LIMIT * ($params['page'] - 1));
-            foreach ($this->modx->getIterator(Inbound::class, $c) as $inbound) {
+            foreach (array_slice($rows, self::LIMIT * ($params['page'] - 1), self::LIMIT) as $inbound) {
                 $response['orderedItems'][] = $this->inboundItem($inbound);
             }
         } else {
@@ -118,6 +145,10 @@ abstract class PostCollection extends Restful
             ];
         }
 
+        // moderated content (mutes, term filters, held interactions and
+        // posts awaiting approval) can change at any moment: a shared cache
+        // must revalidate instead of serving a stale copy for an hour
+        $this->moderatedResponse();
         $built = $this->respondWithItem($request, $response);
         return $access->isRestricted($activity) ? $access->privateResponse($built) : $built;
     }

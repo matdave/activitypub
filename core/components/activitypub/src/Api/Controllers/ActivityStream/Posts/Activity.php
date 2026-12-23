@@ -6,6 +6,7 @@ use MatDave\ActivityPub\Api\AccessControl;
 use MatDave\ActivityPub\Api\Controllers\Restful;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
+use MatDave\ActivityPub\Utils\OutboundApproval;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -31,6 +32,9 @@ class Activity extends Restful
         if (empty($activity) || (!$activity->get('resource') && !$activity->get('status'))) {
             throw RestfulException::notFound();
         }
+        if (!(new OutboundApproval($this->modx))->servable($activity)) {
+            throw $this->access()->exception(AccessControl::DENY_NOT_FOUND);
+        }
         if ($activity->get('status')) {
             $status = $this->modx->getObject(
                 \MatDave\ActivityPub\Model\Status::class,
@@ -54,6 +58,8 @@ class Activity extends Restful
         $activityBuilder->primeResourceTags([$activity]);
         $response = $activityBuilder->buildActivity($activity, $owner);
 
+        // the object carries moderated reply/like/share counts
+        $this->moderatedResponse();
         $built = $this->respondWithItem($request, $response);
         return $access->isRestricted($activity) ? $access->privateResponse($built) : $built;
     }

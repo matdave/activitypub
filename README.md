@@ -58,6 +58,7 @@ More hand tests: [`docs/federation.md#hand-tests`](docs/federation.md#hand-tests
 | [`docs/configuration.md`](docs/configuration.md) | Every system setting, defaults, failure modes |
 | [`docs/publishing.md`](docs/publishing.md) | How a resource becomes a post, and the caveats |
 | [`docs/backfill.md`](docs/backfill.md) | The `activitypubBackfill` snippet and the CLI |
+| [`docs/snippets.md`](docs/snippets.md) | The `activitypubPosts` and `activitypubInteractions` front-end snippets |
 | [`docs/federation.md`](docs/federation.md) | Endpoint map, JSON shapes, signatures, delivery, inbox matrix |
 | [`docs/consuming.md`](docs/consuming.md) | Inbound handling, collections, mentions, moderation stance |
 | [`docs/manager.md`](docs/manager.md) | The five manager tabs and the known UI warts |

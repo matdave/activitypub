@@ -17,6 +17,7 @@ All settings use the `activitypub` prefix (System Settings → filter by `activi
 | `activitypub.base_path` | textfield | `/activitypub` | The URI path the ActivityPub endpoints are reached at. See [the base path](#activitypubbase_path). |
 | `activitypub.blocklist` | textarea | *(empty)* | Remote domains to block from federation. See [the blocklist](#activitypubblocklist). |
 | `activitypub.templates` | textfield | *(empty)* | Which resource templates publish. See [the template filter](#activitypubtemplates). |
+| `activitypub.hashtag_page` | number | `0` | The resource hashtag links point to as `?tag=<tag>`; `0` is the site root. Not created automatically. See [the hashtag landing page](./snippets.md#the-hashtag-landing-page). |
 | `activitypub.require_signed_requests` | checkbox | `0` | Require a valid HTTP signature on every content endpoint. See [signed requests](#activitypubrequire_signed_requests). |
 | `activitypub.delivery_retention_days` | number | `30` | Days to keep resolved (`sent`/`dead`) delivery rows; `0` keeps them forever. See [queue retention](#delivery-queue-retention). |
 | `activitypub.delivery_prune_batch` | number | `500` | Maximum resolved rows the job deletes per run. See [queue retention](#delivery-queue-retention). |

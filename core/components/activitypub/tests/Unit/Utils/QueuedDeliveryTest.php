@@ -118,6 +118,79 @@ final class QueuedDeliveryTest extends TestCase
         self::assertSame($firstBody, (string)$log->posts()[1]->getBody());
     }
 
+    public function test_approval_mode_pauses_queued_post_delivery(): void
+    {
+        $uri = 'https://a.test/u1';
+        [$modx, $actor, $store, , $delivery, $log] = $this->env([
+            $this->followerDoc($uri), new Response(500), new Response(202),
+        ]);
+        $this->addFollower($modx, $uri);
+        $row = $this->activityRow($modx);
+        $modx->activities[] = $row;
+        $delivery->deliver($row, $actor);
+        $store->rows[1]['nextattempt'] = time() - 1;
+        $attempts = (int)$store->rows[1]['attempts'];
+        $modx->config['activitypub.require_approval'] = true;
+
+        // queued before approval mode: the row has no approved snapshot
+        $summary = $delivery->processQueue();
+
+        self::assertSame(0, $summary['claimed']);
+        self::assertSame('pending', $store->rows[1]['status']);
+        self::assertSame($attempts, (int)$store->rows[1]['attempts']);
+        self::assertCount(1, $log->posts());
+    }
+
+    public function test_approval_mode_sends_a_queued_delivery_of_the_approved_snapshot(): void
+    {
+        $uri = 'https://a.test/u1';
+        [$modx, $actor, $store, , $delivery, $log] = $this->env([
+            $this->followerDoc($uri), new Response(500), new Response(202),
+        ]);
+        $this->addFollower($modx, $uri);
+        $modx->config['activitypub.require_approval'] = true;
+        $row = $this->activityRow($modx);
+        $modx->activities[] = $row;
+        $live = (new \MatDave\ActivityPub\Utils\ActivityBuilder($modx))->buildLiveActivity($row, 'https://social.mysite.tld/activitypub/users/alice');
+        unset($live['object']['replies'], $live['object']['likes'], $live['object']['shares']);
+        $row->set('snapshot', json_encode(['activity' => $live, 'audience' => 'public', 'crosspost' => null]));
+        $row->set('approved', 1);
+
+        $delivery->deliver($row, $actor);
+        $store->rows[1]['nextattempt'] = time() - 1;
+        $summary = $delivery->processQueue();
+
+        self::assertSame(1, $summary['sent']);
+        self::assertSame((string)$log->posts()[0]->getBody(), (string)$log->posts()[1]->getBody());
+    }
+
+    public function test_approval_mode_holds_a_queued_document_that_differs_from_the_snapshot(): void
+    {
+        $uri = 'https://a.test/u1';
+        [$modx, $actor, $store, , $delivery, $log] = $this->env([
+            $this->followerDoc($uri), new Response(500), new Response(202),
+        ]);
+        $this->addFollower($modx, $uri);
+        $row = $this->activityRow($modx);
+        $modx->activities[] = $row;
+        $delivery->deliver($row, $actor);
+        $store->rows[1]['nextattempt'] = time() - 1;
+
+        // approval switched on afterwards, and a different version approved
+        $modx->config['activitypub.require_approval'] = true;
+        $row->set('snapshot', json_encode([
+            'activity' => ['type' => 'Create', 'object' => ['id' => 'x', 'type' => 'Note', 'content' => 'the reviewed text']],
+            'audience' => 'public',
+            'crosspost' => null,
+        ]));
+
+        $summary = $delivery->processQueue();
+
+        self::assertSame(0, $summary['claimed']);
+        self::assertSame('pending', $store->rows[1]['status']);
+        self::assertCount(1, $log->posts());
+    }
+
     public function test_retry_sends_the_document_built_before_the_resource_changed(): void
     {
         $uri = 'https://a.test/u1';

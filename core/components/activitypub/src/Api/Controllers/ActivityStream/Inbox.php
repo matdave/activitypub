@@ -16,6 +16,7 @@ use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Audience;
 use MatDave\ActivityPub\Utils\Blocklist;
 use MatDave\ActivityPub\Utils\Delivery;
+use MatDave\ActivityPub\Utils\InboundModeration;
 use MatDave\ActivityPub\Utils\Notifications;
 use MatDave\ActivityPub\Utils\Signatures\MessageVerifier;
 use MatDave\ActivityPub\Utils\TargetResolver;
@@ -177,31 +178,21 @@ class Inbox extends Restful
             throw $access->exception($decision);
         }
 
-        $c = $this->modx->newQuery(Inbound::class);
-        if ($actor) {
-            $resourceIds = $this->ownedResourceIds($actor);
-            $statusIds = $this->ownedStatusIds($actor);
-            $target = [];
-            if ($resourceIds !== []) {
-                $target['resource:IN'] = $resourceIds;
-            }
-            if ($statusIds !== []) {
-                $target[$resourceIds === [] ? 'status:IN' : 'OR:status:IN'] = $statusIds;
-            }
-            if ($target === []) {
-                $c->where(['target' => $owner]);
-            } else {
-                $c->where([$target]);
-                $c->orCondition(['target' => $owner]);
-            }
+        $moderation = new InboundModeration($this->modx);
+        if (!$moderation->isReady()) {
+            throw new RestfulException(503, 'Service Unavailable', 'Inbound moderation schema unavailable');
         }
+        $c = $this->modx->newQuery(Inbound::class);
 
         // the audience of a target is per post, so the SQL count cannot
         // express it: fetch the candidate rows and filter in PHP
         $audience = new Audience($this->modx);
         $rows = [];
         foreach ($this->modx->getIterator(Inbound::class, $c) as $inbound) {
-            if ($audience->isPublicTarget((int)$inbound->get('resource'), (int)$inbound->get('status'))) {
+            $target = $moderation->target($inbound);
+            if ($target !== null
+                && $moderation->visible($inbound, $actor ? (int)$actor->get('id') : null)
+                && $audience->isPublicTarget($target['resource'], $target['status'])) {
                 $rows[] = $inbound;
             }
         }
@@ -252,6 +243,10 @@ class Inbox extends Restful
      */
     private function storeInbound(string $type, array $activity, $object, string $payload): bool
     {
+        $moderation = new InboundModeration($this->modx);
+        if (!$moderation->isReady()) {
+            throw new RestfulException(503, 'Service Unavailable', 'Inbound moderation schema unavailable');
+        }
         $actorUri = $this->normalizeUri($activity['actor'] ?? null);
         if ($actorUri === null) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: {$type} activity without a usable actor, ignoring.");
@@ -271,6 +266,7 @@ class Inbox extends Restful
         $inbound->set('target', $target);
         $inbound->set('resource', $resourceId);
         $inbound->set('status', $statusId);
+        $inbound->set('approved', $moderation->requiresApproval($type) ? 0 : 1);
         $inbound->set('payload', $payload);
         $inbound->set('createdon', time());
         if (!$inbound->save()) {
@@ -738,48 +734,6 @@ class Inbox extends Restful
             return true;
         }
         return $this->modx->getCount(Inbound::class, ['actor' => $uri]) > 0;
-    }
-
-    /**
-     * Ids of the resources this actor has activities for.
-     *
-     * @return int[]
-     */
-    private function ownedResourceIds(Actor $actor): array
-    {
-        $ids = [];
-        try {
-            foreach ($this->modx->getIterator(Activity::class, ['actor' => $actor->get('id')]) as $activity) {
-                $resourceId = (int)$activity->get('resource');
-                if ($resourceId > 0) {
-                    $ids[$resourceId] = $resourceId;
-                }
-            }
-        } catch (\Throwable $e) {
-            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to read the activities of actor ' . $actor->get('username') . ': ' . $e->getMessage());
-        }
-        return array_values($ids);
-    }
-
-    /**
-     * Ids of the statuses this actor has activities for.
-     *
-     * @return int[]
-     */
-    private function ownedStatusIds(Actor $actor): array
-    {
-        $ids = [];
-        try {
-            foreach ($this->modx->getIterator(Activity::class, ['actor' => $actor->get('id')]) as $activity) {
-                $statusId = (int)$activity->get('status');
-                if ($statusId > 0) {
-                    $ids[$statusId] = $statusId;
-                }
-            }
-        } catch (\Throwable $e) {
-            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to read the statuses of actor ' . $actor->get('username') . ': ' . $e->getMessage());
-        }
-        return array_values($ids);
     }
 
     /**

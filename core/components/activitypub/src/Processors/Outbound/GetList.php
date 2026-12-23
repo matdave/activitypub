@@ -35,6 +35,20 @@ class GetList extends GetListProcessor
             && Permissions::has($this->modx, Permissions::VIEW_OUTBOUND);
     }
 
+    /**
+     * `own=1` (the My ActivityPub page) pins the list to the caller's own
+     * actor; -1 matches nothing when the caller has no actor.
+     */
+    public function initialize()
+    {
+        $scope = Permissions::ownOutboundScope($this->modx, $this->getProperty('own'));
+        if ($scope !== null) {
+            $this->setProperty('actor', $scope > 0 ? $scope : -1);
+        }
+
+        return parent::initialize();
+    }
+
     public function prepareRow(xPDOObject $object)
     {
         $object = parent::prepareRow($object);

@@ -71,6 +71,9 @@ class ActivityBuilder
     private array $tagsLoaded = [];
     /** @var array<string,bool> statusDeleted() memoized by status:actor */
     private array $statusDeleted = [];
+    /** Render the live resource/status even in approval mode (snapshotting) */
+    private bool $live = false;
+    private ?OutboundApproval $approval = null;
 
     public function __construct(modX $modx, ?InboundCounts $counts = null, ?Mentions $mentions = null)
     {
@@ -261,8 +264,28 @@ class ActivityBuilder
     }
 
     /**
+     * buildActivity() over the live resource or status, ignoring outbound
+     * approval: the document a snapshot freezes for review. Never serve or
+     * deliver this in approval mode.
+     */
+    public function buildLiveActivity(Activity $activity, string $owner): array
+    {
+        $previous = [$this->live, $this->audience];
+        $this->live = true;
+        $this->audience = new Audience($this->modx, true);
+        try {
+            return $this->buildActivity($activity, $owner);
+        } finally {
+            [$this->live, $this->audience] = $previous;
+        }
+    }
+
+    /**
      * Build the complete activity JSON-LD for an ap_activity row.
      * $owner is the actor URI, e.g. https://example.com/activitypub/users/alice
+     *
+     * In approval mode the object of a post is the newest approved snapshot
+     * (see OutboundApproval), never the live resource or status.
      */
     public function buildActivity(Activity $activity, string $owner): array
     {
@@ -305,6 +328,9 @@ class ActivityBuilder
      */
     public function buildObject(Activity $activity, string $owner): array
     {
+        if (!$this->live && OutboundApproval::hasTarget($activity) && $this->getApproval()->enabled()) {
+            return $this->approvedObject($activity, $owner);
+        }
         $status = $this->statusOf($activity);
         if ($status instanceof Status) {
             return $this->buildStatusObject($activity, $status, $owner);
@@ -375,7 +401,7 @@ class ActivityBuilder
                     continue;
                 }
                 $known[$key] = true;
-                $tags[] = ['type' => 'Hashtag', 'name' => '#' . $tag, 'href' => $siteUrl . '?tag=' . $tag];
+                $tags[] = ['type' => 'Hashtag', 'name' => '#' . $tag, 'href' => HashtagUrl::for($this->modx, $siteUrl, $tag)];
             }
         }
         if ($tags !== []) {
@@ -383,6 +409,67 @@ class ActivityBuilder
         }
 
         return $object;
+    }
+
+    /**
+     * The object of a post in approval mode: the newest approved snapshot
+     * with the canonical id, the current (never wider than approved)
+     * addressing and the live collections. A retraction (Delete row, a gone
+     * or unpublished resource, a deleted status) and a post with no
+     * approved snapshot answer the tombstone.
+     */
+    private function approvedObject(Activity $activity, string $owner): array
+    {
+        $isStatus = (int)$activity->get('status') > 0;
+        $tombstone = [
+            'id' => $this->canonicalUri($activity, $owner),
+            'type' => $isStatus ? self::TOMBSTONE_TYPE : $activity->get('type'),
+            'published' => $activity->formatTime($activity->get('createdon')),
+        ];
+        if ((string)$activity->get('action') === self::ACTION_DELETE) {
+            return $tombstone;
+        }
+        if ($isStatus) {
+            if (!$this->statusOf($activity) instanceof Status || $this->statusIsDeleted($activity)) {
+                return $tombstone;
+            }
+        } else {
+            $resource = $activity->getOne('Resource');
+            if (empty($resource) || !$resource->get('published') || $resource->get('deleted')) {
+                return $tombstone;
+            }
+        }
+        $approved = $this->getApproval()->newestApproved($activity);
+        $snapshot = $approved !== null ? $this->getApproval()->snapshot($approved) : null;
+        if ($snapshot === null) {
+            return $tombstone;
+        }
+        $object = $snapshot['activity']['object'];
+        $object['id'] = $tombstone['id'];
+        $addressing = $this->getAudience()->addressingFor($activity, $owner);
+        $object['to'] = $addressing['to'];
+        $object['cc'] = $addressing['cc'];
+        unset($object['replies'], $object['likes'], $object['shares']);
+        if ($this->hasCollections($activity)) {
+            $object = array_merge($object, $this->collections($activity, $owner));
+        }
+        return $object;
+    }
+
+    /**
+     * Drop the approval and audience lookups this builder memoized, so a
+     * reused builder (a long-lived Delivery) never serves a snapshot or an
+     * audience from before a review.
+     */
+    public function forgetApprovals(): void
+    {
+        $this->approval = null;
+        $this->audience = null;
+    }
+
+    private function getApproval(): OutboundApproval
+    {
+        return $this->approval ??= new OutboundApproval($this->modx);
     }
 
     /**

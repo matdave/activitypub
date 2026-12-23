@@ -41,6 +41,8 @@ The activity your site received from the fediverse: the time, the type, the remo
 
 The history of what your actors published: the type, the time, the actor and the local resource. A hand-written post has no resource title, so the column shows a one-line excerpt and the audience instead. This tab is read-only except for removal: removing an activity row removes the post and its collections from the public outbox.
 
+With outbound approval on, the **Review** column shows *Awaiting approval*, *Approved* or *Not reviewed*, and **Awaiting approval only** filters the list. Users with `activitypub_moderate_outbound` get **Approve post** (it shows the frozen snapshot — never the live page — and approves exactly that version) and **Reject post** (removes the pending row; the post stays on the site). See [Publishing → Outbound approval](./publishing.md#outbound-approval).
+
 ### Remote
 
 From here your actors can **like** and **boost** any public post of the fediverse:
@@ -105,6 +107,22 @@ The list shows only the actor's own posts, newest first, with an excerpt, the au
 
 - **Edit** — loads the full content back into the composer,
 - **Delete** — asks first, then removes the post everywhere. Deleting an already deleted post just says so and changes nothing.
+
+### The Remote tab
+
+Users with `activitypub_view_outbound` get a **Remote** tab: the same list as the manager page's Remote tab, limited to the likes and boosts **their own actor** has sent. The server enforces this — the page sends `own=1` with every request, and in that mode the list, **View payload**, **Like**, **Boost**, **Undo** and **Remove** act only on the caller's own actor and its rows, whatever actor or row id the request names.
+
+There is no actor picker: Like and Boost always send as your actor. Those buttons, Undo and Remove also need `activitypub_publish`; without it the tab is read-only, and it is read-only for an actor pending deletion.
+
+### The Moderation tab
+
+The Moderation tab holds vertical tabs, like the configuration cog:
+
+- **Mute** — enter a remote actor URI and press **Mute actor** to hide its replies and interactions on your posts, or **Unmute actor** to undo it (use the same URI you muted).
+- **Report** — the remote actor, an optional activity or content URI, and a reason. **Submit local report** stores the report for the site moderators; it is not sent to other servers.
+- **Moderator tools** — only for users with `activitypub_moderate_inbound`: **Review inbound** opens the inbound review grid and **Local reports** opens the report list. A moderator who has no actor yet (and therefore no tabs) sees these tools on the page itself.
+
+**Manage actor** in the Interactions and Followers grids opens this tab with the actor filled in on both forms: on the Report tab when the row names an activity, on the Mute tab otherwise.
 
 ### The Linked account tab
 

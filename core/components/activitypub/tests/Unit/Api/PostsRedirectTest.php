@@ -2,6 +2,7 @@
 
 namespace MatDave\ActivityPub\Tests\Unit\Api;
 
+use MatDave\ActivityPub\Api\Controllers\Restful;
 use GuzzleHttp\Psr7\ServerRequest;
 use MatDave\ActivityPub\Api\Configuration;
 use MatDave\ActivityPub\Api\Controllers\ActivityStream\Posts\Post;
@@ -95,6 +96,22 @@ final class PostsRedirectTest extends TestCase
     }
 
     // --- 1. a browser gets a real 302 to the permalink ------------------------
+
+    public function test_approval_mode_does_not_redirect_a_browser_to_a_live_resource_edit(): void
+    {
+        $modx = self::freshModx();
+        self::addActivity($modx)->set('approved', 1);
+        $modx->resources[self::RESOURCE_ID]->set('pagetitle', 'Unreviewed edit');
+        $modx->config['activitypub.require_approval'] = true;
+
+        try {
+            self::controller($modx)->get(self::postsRequest('text/html'));
+            self::fail('A browser must not be redirected to the live edit');
+        } catch (RestfulException $e) {
+            self::assertSame(404, $e->getStatusCode());
+            self::assertSame('private, no-store, must-revalidate', $e->getHeaders()['Cache-Control']);
+        }
+    }
 
     /** @return array{0: RedirectGuardModx, 1: \Psr\Http\Message\ResponseInterface} the redirect of a browser request */
     private function redirectEnv(): array
@@ -252,7 +269,7 @@ final class PostsRedirectTest extends TestCase
     public function test_the_json_branch_keeps_its_cache_headers(): void
     {
         [, $response] = $this->jsonEnv();
-        self::assertSame('public, max-age=3600', $response->getHeaderLine('Cache-Control'));
+        self::assertSame(Restful::MODERATED_CACHE, $response->getHeaderLine('Cache-Control'));
     }
 
     /** 2 */

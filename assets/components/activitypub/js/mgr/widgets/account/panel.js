@@ -1,6 +1,6 @@
 // The My ActivityPub page shell: actor header, notification counts box and
-// the five main tabs (Activity, Interactions, Posts, Followers,
-// Configuration). The actor and preferences arrive in
+// the main tabs (Activity, Interactions, Posts, Followers, Remote — with
+// activitypub_view_outbound —, Moderation, Configuration); Moderation and Configuration hold vertical tabs. The actor and preferences arrive in
 // activitypub.config.account (set by Controllers\Account); the counts are
 // fetched by the notification box on render.
 activitypub.account = activitypub.account || {};
@@ -85,6 +85,17 @@ activitypub.panel.Account = function (config) {
             id: 'activitypub-account-notification-counts'
         }
     ];
+
+    if (!actor && activitypub.config.canModerateInbound) {
+        // the Moderation tab needs an actor; a moderator without one keeps
+        // the moderator tools on the page itself
+        items.push({
+            xtype: 'panel',
+            title: _('activitypub.moderation.review_tools'),
+            border: false,
+            items: activitypub.account.moderatorTools()
+        });
+    }
 
     if (!actor && account.can_create_actor) {
         items.push({
@@ -190,6 +201,35 @@ activitypub.panel.Account = function (config) {
                         }
                     ]
                 },
+                activitypub.config.canViewOutbound ? {
+                    id: 'activitypub-account-tab-remote',
+                    title: _('activitypub.manage.remote'),
+                    layout: 'form',
+                    items: [
+                        {
+                            html: _('activitypub.account.tab_remote_desc'),
+                            cls: 'panel-desc'
+                        },
+                        {
+                            // own: the server pins every request to this actor
+                            xtype: 'activitypub-grid-remote',
+                            cls: 'main-wrapper activitypub-manager-grid',
+                            own: true,
+                            canPublish: activitypub.config.canPublish === true && actor.deleted !== true,
+                            preventRender: true
+                        }
+                    ]
+                } : null,
+                {
+                    id: 'activitypub-account-tab-moderation',
+                    title: _('activitypub.moderation.account_tab'),
+                    layout: 'form',
+                    items: [
+                        {
+                            xtype: 'activitypub-account-moderation'
+                        }
+                    ]
+                },
                 {
                     id: 'activitypub-account-tab-config',
                     title: '<div ext:qtip="' + _('activitypub.account.tab_config') + '" class="icon icon-cog"></div>',
@@ -249,7 +289,7 @@ activitypub.panel.Account = function (config) {
                         }
                     ]
                 }
-            ]
+            ].filter(Boolean)
         });
     }
 

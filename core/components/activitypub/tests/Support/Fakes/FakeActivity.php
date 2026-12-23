@@ -31,6 +31,8 @@ class FakeActivity extends Activity
             'actor' => 0,
             'createdon' => 0,
             'contenthash' => null,
+            'approved' => 1,
+            'snapshot' => null,
         ];
     }
 

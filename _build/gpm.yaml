@@ -1,5 +1,5 @@
 name: ActivityPub
-version: 0.19.0
+version: 0.20.0
 lowCaseName: activitypub
 namespace: MatDave\ActivityPub
 description: 'Activity Pub for MODX'
@@ -13,6 +13,11 @@ menus:
     description: activitypub.account_desc
     action: account
     permission: activitypub_account
+    parent: user
+  - text: activitypub.moderation.reports_menu
+    description: activitypub.moderation.reports_desc
+    action: reports
+    permission: activitypub_moderate_inbound
     parent: user
 plugins:
     -
@@ -84,6 +89,220 @@ snippets:
                 value: '0'
                 description: activitypub.snippet.backfill_repair_cc_desc
                 lexicon: activitypub:default
+    -
+        name: activitypubPosts
+        file: posts.php
+        description: activitypub.snippet.posts_desc
+        properties:
+            -
+                name: limit
+                type: numberfield
+                value: '10'
+                description: activitypub.snippet.posts_limit_desc
+                lexicon: activitypub:default
+            -
+                name: offset
+                type: numberfield
+                value: '0'
+                description: activitypub.snippet.posts_offset_desc
+                lexicon: activitypub:default
+            -
+                name: totalVar
+                type: textfield
+                value: 'total'
+                description: activitypub.snippet.posts_totalVar_desc
+                lexicon: activitypub:default
+            -
+                name: type
+                type: textfield
+                value: 'all'
+                description: activitypub.snippet.posts_type_desc
+                lexicon: activitypub:default
+            -
+                name: actor
+                type: textfield
+                value: ''
+                description: activitypub.snippet.posts_actor_desc
+                lexicon: activitypub:default
+            -
+                name: tagVar
+                type: textfield
+                value: 'tag'
+                description: activitypub.snippet.posts_tagVar_desc
+                lexicon: activitypub:default
+            -
+                name: tag
+                type: textfield
+                value: ''
+                description: activitypub.snippet.posts_tag_desc
+                lexicon: activitypub:default
+            -
+                name: sortDir
+                type: textfield
+                value: 'DESC'
+                description: activitypub.snippet.posts_sortDir_desc
+                lexicon: activitypub:default
+            -
+                name: includeUnlisted
+                type: combo-boolean
+                value: '0'
+                description: activitypub.snippet.posts_includeUnlisted_desc
+                lexicon: activitypub:default
+            -
+                name: tpl
+                type: textfield
+                value: ''
+                description: activitypub.snippet.posts_tpl_desc
+                lexicon: activitypub:default
+            -
+                name: tplPost
+                type: textfield
+                value: ''
+                description: activitypub.snippet.posts_tplPost_desc
+                lexicon: activitypub:default
+            -
+                name: tplArticle
+                type: textfield
+                value: ''
+                description: activitypub.snippet.posts_tplArticle_desc
+                lexicon: activitypub:default
+            -
+                name: outputSeparator
+                type: textfield
+                value: ''
+                description: activitypub.snippet.posts_outputSeparator_desc
+                lexicon: activitypub:default
+            -
+                name: toPlaceholder
+                type: textfield
+                value: ''
+                description: activitypub.snippet.posts_toPlaceholder_desc
+                lexicon: activitypub:default
+            -
+                name: useMastodon
+                type: combo-boolean
+                value: '1'
+                description: activitypub.snippet.posts_useMastodon_desc
+                lexicon: activitypub:default
+            -
+                name: cacheTime
+                type: numberfield
+                value: '300'
+                description: activitypub.snippet.posts_cacheTime_desc
+                lexicon: activitypub:default
+            -
+                name: dateFormat
+                type: textfield
+                value: 'Y-m-d'
+                description: activitypub.snippet.posts_dateFormat_desc
+                lexicon: activitypub:default
+    -
+        name: activitypubInteractions
+        file: interactions.php
+        description: activitypub.snippet.interactions_desc
+        properties:
+            -
+                name: post
+                type: numberfield
+                value: '0'
+                description: activitypub.snippet.interactions_post_desc
+                lexicon: activitypub:default
+            -
+                name: resource
+                type: numberfield
+                value: '0'
+                description: activitypub.snippet.interactions_resource_desc
+                lexicon: activitypub:default
+            -
+                name: status
+                type: numberfield
+                value: '0'
+                description: activitypub.snippet.interactions_status_desc
+                lexicon: activitypub:default
+            -
+                name: limit
+                type: numberfield
+                value: '0'
+                description: activitypub.snippet.interactions_limit_desc
+                lexicon: activitypub:default
+            -
+                name: offset
+                type: numberfield
+                value: '0'
+                description: activitypub.snippet.interactions_offset_desc
+                lexicon: activitypub:default
+            -
+                name: totalVar
+                type: textfield
+                value: 'total'
+                description: activitypub.snippet.interactions_totalVar_desc
+                lexicon: activitypub:default
+            -
+                name: tplTotals
+                type: textfield
+                value: ''
+                description: activitypub.snippet.interactions_tplTotals_desc
+                lexicon: activitypub:default
+            -
+                name: tplComment
+                type: textfield
+                value: ''
+                description: activitypub.snippet.interactions_tplComment_desc
+                lexicon: activitypub:default
+            -
+                name: showTotals
+                type: combo-boolean
+                value: '1'
+                description: activitypub.snippet.interactions_showTotals_desc
+                lexicon: activitypub:default
+            -
+                name: showComments
+                type: combo-boolean
+                value: '1'
+                description: activitypub.snippet.interactions_showComments_desc
+                lexicon: activitypub:default
+            -
+                name: sortDir
+                type: textfield
+                value: 'ASC'
+                description: activitypub.snippet.interactions_sortDir_desc
+                lexicon: activitypub:default
+            -
+                name: outputSeparator
+                type: textfield
+                value: ''
+                description: activitypub.snippet.interactions_outputSeparator_desc
+                lexicon: activitypub:default
+            -
+                name: toPlaceholder
+                type: textfield
+                value: ''
+                description: activitypub.snippet.interactions_toPlaceholder_desc
+                lexicon: activitypub:default
+            -
+                name: totalsPlaceholder
+                type: textfield
+                value: ''
+                description: activitypub.snippet.interactions_totalsPlaceholder_desc
+                lexicon: activitypub:default
+            -
+                name: useMastodon
+                type: combo-boolean
+                value: '1'
+                description: activitypub.snippet.interactions_useMastodon_desc
+                lexicon: activitypub:default
+            -
+                name: cacheTime
+                type: numberfield
+                value: '300'
+                description: activitypub.snippet.interactions_cacheTime_desc
+                lexicon: activitypub:default
+            -
+                name: dateFormat
+                type: textfield
+                value: 'Y-m-d H:i'
+                description: activitypub.snippet.interactions_dateFormat_desc
+                lexicon: activitypub:default
 systemSettings:
     - key: nodeName
       type: textfield
@@ -111,6 +330,10 @@ systemSettings:
       value: ''
       type: textfield
       area: config
+    - key: hashtag_page
+      value: '0'
+      type: numberfield
+      area: config
     - key: mastodon_character_limit
       value: '500'
       type: numberfield
@@ -119,6 +342,18 @@ systemSettings:
       value: '0'
       type: checkbox
       area: config
+    - key: require_approval
+      value: '0'
+      type: checkbox
+      area: moderation
+    - key: inbound_require_approval
+      value: '0'
+      type: checkbox
+      area: moderation
+    - key: blocked_terms
+      value: ''
+      type: textarea
+      area: moderation
     - key: delivery_retention_days
       value: '30'
       type: numberfield
@@ -154,6 +389,8 @@ database:
         - MatDave\ActivityPub\Model\Delivery
         - MatDave\ActivityPub\Model\Credential
         - MatDave\ActivityPub\Model\Crosspost
+        - MatDave\ActivityPub\Model\Mute
+        - MatDave\ActivityPub\Model\Report
 build:
     scriptsAfter:
         - lit.gpm.php
