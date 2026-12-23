@@ -71,18 +71,6 @@ Rows retry at roughly 1, 5, 15 and 60 minutes and go `dead` after five attempts.
 
 Element names are camelCase and **never** carry a colon (`activitypubBackfill`, not `activitypub:backfill`) — MODX truncates an element call at the first `:`, so a colon-named element is unreachable. The convention is enforced by the suite's `Conformance/GpmYamlElementsTest`. Details: [`https://matdave.github.io/activitypub/development#element-naming-convention`](https://matdave.github.io/activitypub/development#element-naming-convention).
 
-## Building the documentation site
-
-`docs/` holds the Markdown content; `website/` holds the Docusaurus v3 scaffolding that renders it under `/docs`:
-
-```sh
-cd website
-npm install && npm run build   # Node >= 18 required; output in website/build
-npm run serve                  # preview the build locally
-```
-
-CI builds the site on every push (`.github/workflows/docs.yml`, build-only — deploying is a deliberate extra step, see [`https://matdave.github.io/activitypub/development#the-documentation-site`](https://matdave.github.io/activitypub/development#the-documentation-site)). `docs/` and `website/` never ship in the transport: the GPM build packages `_build/`, `core/` and `assets/` only.
-
 ## References
 
 - <https://www.w3.org/TR/activitypub/> — the ActivityPub specification
