@@ -1504,10 +1504,10 @@ final class ResourceTabTest extends TestCase
         self::assertTrue(in_array('MatDave\\ActivityPub\\Model\\ResourceData', $tables, true));
     }
 
-    /** 10 the yaml version is 0.20.1 */
-    public function test_the_yaml_version_is_0201(): void
+    /** 10 the yaml version is 1.0.0-pl */
+    public function test_the_yaml_version_is_100pl(): void
     {
-        self::assertSame('0.20.1', self::gpmConfig()['version'] ?? null);
+        self::assertSame('1.0.0-pl', self::gpmConfig()['version'] ?? null);
     }
 
     /** 10 the service version matches the yaml */

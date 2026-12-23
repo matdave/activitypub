@@ -37,7 +37,7 @@ use xPDO\xPDO;
 
 class Service extends BaseService
 {
-    public const VERSION = '0.20.1';
+    public const VERSION = '1.0.0-pl';
 
     /** Fallback for the activitypub.base_path setting when it is unset or unusable */
     public const DEFAULT_BASE_PATH = '/activitypub';

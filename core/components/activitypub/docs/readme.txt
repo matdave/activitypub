@@ -1,8 +1,8 @@
 # MODX ActivityPub
 
-Turns your MODX 3 site into an [ActivityPub](https://activitypub.rocks/) server: your resources federate as posts, standalone statuses federate as Notes, remote servers can follow your users, replies, likes and shares are collected and counted, and your actors can like and boost remote posts from the manager. Version 0.18.0.
+Turns your MODX 3 site into an [ActivityPub](https://activitypub.rocks/) server: your resources federate as posts, standalone statuses federate as Notes, remote servers can follow your users, replies, likes and shares are collected and counted, and your actors can like and boost remote posts from the manager. Version 1.0.0-pl.
 
-Versioning: while the extra is in testing the major version stays `0` — a new feature bumps the minor version, a fix bumps the patch version ([versioning policy](docs/development.md#versioning)).
+Versioning: semantic versioning from `1.0.0-pl` — a breaking change bumps the major version, a new feature the minor version, a fix the patch version, and every release is listed in the changelog ([versioning policy](docs/development.md#versioning)).
 
 Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported yet.
 

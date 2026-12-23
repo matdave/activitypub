@@ -88,15 +88,20 @@ It walks the JS root in a deterministic order, keeps going after a failing file 
 
 ## Versioning
 
-The extra is in testing, so the major version stays `0`. Every change bumps the version when it lands — one bump per change:
+The extra follows semantic versioning from `1.0.0-pl`, the first public release. Every change bumps the version when it lands — one bump per change:
 
-- a **feature** bumps the minor version and resets the patch to `0` (`0.2.0` → `0.3.0`),
-- a **fix** bumps the patch version (`0.2.0` → `0.2.1`).
+- a **breaking change** (removed or renamed settings, snippet properties, endpoints or behaviour an upgrade cannot carry over) bumps the major version (`1.4.2` → `2.0.0`),
+- a **feature** bumps the minor version and resets the patch to `0` (`1.0.0` → `1.1.0`),
+- a **fix** bumps the patch version (`1.0.0` → `1.0.1`).
+
+The release suffix is `-pl` (MODX's "public launch"), as in `1.1.0-pl`.
 
 The version lives in exactly two code locations, and they must always match:
 
 - the `version:` field of `_build/gpm.yaml`,
 - the `VERSION` constant in `core/components/activitypub/src/Service.php`.
+
+Every release gets an entry at the top of `CHANGELOG.md`, and the same text in `core/components/activitypub/docs/changelog.txt` (the copy the transport package ships, shown in the MODX package manager). An entry names the version and lists what changed for site owners, including any upgrade step.
 
 Update both in the same change.
 
@@ -143,7 +148,7 @@ There is no `CONTRIBUTING.md` yet; the working loop is:
 1. fork the repository and branch,
 2. make the change, keeping the element names colon-free (`Conformance/GpmYamlElementsTest` enforces it),
 3. run the PHPUnit suite — `vendor/bin/phpunit` in `core/components/activitypub/` — it must stay green,
-4. bump the version in `_build/gpm.yaml` and `Service::VERSION` (see [Versioning](#versioning)),
+4. bump the version in `_build/gpm.yaml` and `Service::VERSION` and add the changelog entry (see [Versioning](#versioning)),
 5. build the transport from the GPM config and install it on a MODX 3 test site,
 6. open a pull request describing the behaviour change and the test coverage.
 
@@ -166,6 +171,8 @@ npm run serve      # serve the build locally
 Docusaurus v3 needs Node >= 18. CI builds the site on every push (`.github/workflows/docs.yml`, build-only) — deploying it (GitHub Pages, Vercel, Netlify or `docusaurus deploy`) is a deliberate extra step: point `url`/`baseUrl` in `website/docusaurus.config.js` at the real target and wire up the deployment of your choice.
 
 ## Upgrading
+
+From `1.0.0-pl` on, upgrade notes live in `CHANGELOG.md`. The notes below cover the `0.x` testing releases.
 
 - **Upgrading to 0.20.1:** two security fixes, no schema change. (1) An inbox signature now only vouches for an actor on the key's own origin: a key document on another host that claims a different owner, a key without an owner and an activity without an actor are refused with `403`, so a remote server can no longer like, reply, undo or delete as somebody else. (2) Every federation request (key and actor fetches, deliveries, mentions, remote objects) refuses non-public addresses — loopback, private networks, link-local/cloud metadata and reserved ranges — and pins the checked address, so remote documents can no longer point the server at internal services. Federating with a server on a private network no longer works. See [Federation → Verification](./federation.md).
 - **Upgrading to 0.19.0:** account posts can include up to four media attachments, each with a description, and attachment-only edits federate an `Update`. The package upgrade adds a nullable JSON-text `ap_status.attachments` column; existing statuses read as having no attachments, and no existing content or audience data changes. Attachment URLs are validated without fetching remote resources, relative media URLs are resolved against `site_url`, and descriptions are sent as ActivityStreams attachment names.
