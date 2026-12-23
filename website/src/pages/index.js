@@ -91,7 +91,7 @@ export default function Home() {
             </Link>
           </div>
           <p className="margin-top--md">
-            Requires PHP ≥ 8.1 and MODX 3.x. Version 0.1.0.
+            Requires PHP ≥ 8.1 and MODX 3.x
           </p>
         </header>
         <section className="container">
