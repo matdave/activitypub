@@ -8,30 +8,6 @@ Requires PHP >= 8.1 and MODX 3.x. MODX 2.x is not supported yet.
 
 **The full documentation lives in [`docs/`](docs/intro.md) and renders as a Docusaurus site ([`website/`](website/README.md)).**
 
-## What works
-
-| Feature | Status |
-| --- | --- |
-| Publishing — `Create`/`Update`/`Delete` activities on save, publish, unpublish, delete | works |
-| Template filter — `activitypub.templates` allow/exclude by template id | works |
-| Audience — per-post public/unlisted/followers, chosen on the ActivityPub tab | works |
-| Resource tab — audience, hashtags, the exclude checkbox and the live replies/likes/shares grid; per-resource state in the `ap_resource` table (no TVs) | works |
-| No-op Update suppression — a save that changes nothing federates nothing | works |
-| Standalone statuses — `ap_status` model with Create/Update/Delete federation through the outbox and queue; plain-text composer, edit and delete in **My ActivityPub → My Posts** | works |
-| Delivery — signed POSTs to follower inboxes, shared inboxes collapsed, 5 s budget, durable retry queue | works |
-| Discovery — WebFinger, host-meta, NodeInfo without webserver rewrites | works |
-| Actors — site actor auto-created, per-user actors in the manager | works |
-| Follows — `Accept` (auto + manual approval), unfollow | works |
-| Inbox — replies, likes, shares stored and counted | works |
-| Signature enforcement — `401`/`403`, spoof rejection, blocklist | works |
-| Manager — Actors / Followers / Inbound / Activities / Remote tabs | works (two UI warts) |
-| Backfill — snippet + CLI, cursor resume, dry run | works |
-| Mentions & hashtags | works |
-| Outbound `Like`/`Announce` — like or boost remote posts by URL from the manager, `liked` collection, federated Undo | works |
-| Moderation beyond the blocklist; MODX 2.x | not yet |
-
-See [`docs/intro.md`](docs/intro.md) for the full table and [`docs/roadmap.md`](docs/roadmap.md) for what is missing.
-
 ## Quick start
 
 1. Install the transport package through Package Management. The site actor is created automatically on the first request — nothing else to bootstrap.
