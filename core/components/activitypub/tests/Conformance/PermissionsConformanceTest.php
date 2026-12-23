@@ -27,13 +27,14 @@ final class PermissionsConformanceTest extends TestCase
     {
         $menus = (array)self::config()['menus'];
 
-        self::assertCount(2, $menus);
+        self::assertCount(3, $menus);
         $byAction = [];
         foreach ($menus as $menu) {
             $byAction[(string)($menu['action'] ?? '')] = $menu;
         }
         self::assertSame(Permissions::ADMIN, $byAction['home']['permission'] ?? null);
         self::assertSame(Permissions::ACCOUNT, $byAction['account']['permission'] ?? null);
+        self::assertSame(Permissions::MODERATE_INBOUND, $byAction['reports']['permission'] ?? null);
     }
 
     public function test_the_permission_script_runs_after_the_tables(): void

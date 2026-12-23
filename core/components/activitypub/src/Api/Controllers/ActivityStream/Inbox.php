@@ -106,9 +106,12 @@ class Inbox extends Restful
             $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: inbox rejecting a request that failed signature verification (date, digest or signature), keyId: ' . $keyId . ', actor: ' . ($activityActorUri ?? 'unknown') . '.');
             return $this->errorResponse($request, RestfulException::unauthorized(['error' => 'Signature verification failed', 'success' => false]));
         }
-        // the signing key must belong to the acting actor, not just to anyone with a key
+        // the signing key must belong to the acting actor, not just to anyone
+        // with a key: fetchKey() only returns an owner vouched for by its own
+        // origin, and an activity without an actor or a key without an owner
+        // proves nothing about who sent it
         $activityActor = $this->normalizeUri($actor);
-        if ($activityActor !== null && $key['owner'] !== null && $key['owner'] !== $activityActor) {
+        if ($activityActor === null || $key['owner'] === null || $key['owner'] !== $activityActor) {
             $this->modx->log(modX::LOG_LEVEL_WARN, "ActivityPub: request signed with the key of {$key['owner']} but claims actor {$activityActor}, rejecting.");
             return $this->errorResponse($request, RestfulException::forbidden(['error' => 'Actor does not own the signing key', 'success' => false]));
         }
@@ -183,6 +186,31 @@ class Inbox extends Restful
             throw new RestfulException(503, 'Service Unavailable', 'Inbound moderation schema unavailable');
         }
         $c = $this->modx->newQuery(Inbound::class);
+        if ($actor) {
+            // SQL narrows a personal inbox to the actor's own posts, the rows
+            // addressed to the actor and the rows not linked to a post at
+            // ingest (a reply to a reply, resolved below); the moderation
+            // pass then decides ownership and visibility of each row
+            $resourceIds = $this->ownedIds($actor, 'resource');
+            $statusIds = $this->ownedIds($actor, 'status');
+            $owned = [];
+            if ($resourceIds !== []) {
+                $owned['resource:IN'] = $resourceIds;
+            }
+            if ($statusIds !== []) {
+                $owned[$resourceIds === [] ? 'status:IN' : 'OR:status:IN'] = $statusIds;
+            }
+            if ($owned === []) {
+                $c->where(['target' => $owner]);
+            } else {
+                $c->where([$owned]);
+                $c->orCondition(['target' => $owner]);
+            }
+            $c->orCondition([
+                ['resource' => null, 'OR:resource:=' => 0],
+                ['status' => null, 'OR:status:=' => 0],
+            ]);
+        }
 
         // the audience of a target is per post, so the SQL count cannot
         // express it: fetch the candidate rows and filter in PHP
@@ -734,6 +762,28 @@ class Inbox extends Restful
             return true;
         }
         return $this->modx->getCount(Inbound::class, ['actor' => $uri]) > 0;
+    }
+
+    /**
+     * The ids of the resources ('resource') or statuses ('status') this
+     * actor has activities for.
+     *
+     * @return int[]
+     */
+    private function ownedIds(Actor $actor, string $column): array
+    {
+        $ids = [];
+        try {
+            foreach ($this->modx->getIterator(Activity::class, ['actor' => $actor->get('id')]) as $activity) {
+                $id = (int)$activity->get($column);
+                if ($id > 0) {
+                    $ids[$id] = $id;
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->modx->log(modX::LOG_LEVEL_WARN, 'ActivityPub: unable to read the activities of actor ' . $actor->get('username') . ': ' . $e->getMessage());
+        }
+        return array_values($ids);
     }
 
     /**

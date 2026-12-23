@@ -948,13 +948,15 @@ final class CollectionsTest extends TestCase
         self::assertSame(1, $modx->groupedQueries());
     }
 
-    /** 9.1 — the page costs four queries in total: the activities, the grouped
-        counts, the row that published every post of the page and the
-        ap_resource hashtags of the whole page */
-    public function test_outbox_page_costs_four_queries(): void
+    /** 9.1 — the page costs eight queries in total, however many posts it
+        holds: the activities, the row that published every post of the page,
+        the grouped counts, the post owners, the moderation scan of the
+        counted rows, the owner's mutes, the rows not linked to a post and
+        the ap_resource hashtags of the whole page */
+    public function test_outbox_page_costs_eight_queries(): void
     {
         [$modx] = $this->outboxBudgetEnv();
-        self::assertSame(4, count($modx->queries));
+        self::assertSame(8, count($modx->queries));
     }
 
     /** 9.2 */

@@ -143,6 +143,11 @@ final class InboundCountsTest extends TestCase
         self::assertSame([], $modx->queries);
     }
 
+    /**
+     * One grouped query provides the totals; moderation adds a fixed number
+     * of batched queries (the post owners and the unlinked legacy rows),
+     * never one per post.
+     */
     public function test_one_query_groups_by_resource_status_type_and_target(): void
     {
         $modx = self::modx();
@@ -150,16 +155,18 @@ final class InboundCountsTest extends TestCase
 
         self::call($modx);
 
-        self::assertCount(1, $modx->queries);
-        self::assertSame(['resource, status, type, target'], $modx->lastQuery?->groups);
+        $grouped = array_values(array_filter($modx->queries, static fn ($q) => $q->groups !== []));
+        self::assertCount(1, $grouped);
+        self::assertCount(3, $modx->queries, 'the grouped totals, the post owners and the unlinked rows');
+        self::assertSame(['resource, status, type, target'], $grouped[0]->groups);
         self::assertSame(
             ['resource' => 'resource', 'status' => 'status', 'type' => 'type', 'target' => 'target', 'total' => 'COUNT(*)'],
-            $modx->lastQuery?->selects,
+            $grouped[0]->selects,
         );
         self::assertSame([
             ['conj' => 'AND', 'conds' => ['resource:IN' => [42, 43], 'OR:target:IN' => [self::POST7, self::POST8]]],
             ['conj' => 'AND', 'conds' => ['type:IN' => InboundCounts::TYPES]],
-        ], $modx->lastQuery?->calls);
+        ], $grouped[0]->calls);
     }
 
     /**

@@ -2,7 +2,6 @@
 
 namespace MatDave\ActivityPub\Api;
 
-use GuzzleHttp\Client;
 use GuzzleHttp\Psr7\HttpFactory;
 use MatDave\ActivityPub\Api\Exceptions\RestfulException;
 use MatDave\ActivityPub\Model\Activity;
@@ -11,6 +10,7 @@ use MatDave\ActivityPub\Model\Follower;
 use MatDave\ActivityPub\Service;
 use MatDave\ActivityPub\Utils\ActivityBuilder;
 use MatDave\ActivityPub\Utils\Audience;
+use MatDave\ActivityPub\Utils\PublicAddressGuard;
 use MatDave\ActivityPub\Utils\Signatures\MessageVerifier;
 use MODX\Revolution\modX;
 use Psr\Http\Client\ClientInterface;
@@ -300,7 +300,7 @@ final class AccessControl
             return $this->verified[$request] = null;
         }
         $actorUri = $keyDoc['owner'] ?? null;
-        if (!is_string($actorUri) || $actorUri === '' || !$this->sameOrigin($keyId, $actorUri)) {
+        if (!is_string($actorUri) || $actorUri === '' || !MessageVerifier::sameOrigin($keyId, $actorUri)) {
             // a key document may claim any owner; only its own origin may vouch for it
             return $this->verified[$request] = null;
         }
@@ -345,19 +345,6 @@ final class AccessControl
     private function sameUri(string $a, string $b): bool
     {
         return rtrim($a, '/') === rtrim($b, '/');
-    }
-
-    /** Scheme, host and port of two URIs match (the keyId origin and its claimed owner). */
-    private function sameOrigin(string $a, string $b): bool
-    {
-        $left = parse_url(explode('#', $a)[0]);
-        $right = parse_url(explode('#', $b)[0]);
-        if (!is_array($left) || !is_array($right)) {
-            return false;
-        }
-        return strtolower((string)($left['scheme'] ?? '')) === strtolower((string)($right['scheme'] ?? ''))
-            && strtolower((string)($left['host'] ?? '')) === strtolower((string)($right['host'] ?? ''))
-            && (int)($left['port'] ?? 0) === (int)($right['port'] ?? 0);
     }
 
     /**
@@ -406,7 +393,7 @@ final class AccessControl
 
     private function client(): ClientInterface
     {
-        return $this->client ??= new Client(['timeout' => 10]);
+        return $this->client ??= PublicAddressGuard::client(['timeout' => 10]);
     }
 
     private function requestFactory(): RequestFactoryInterface

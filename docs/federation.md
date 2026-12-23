@@ -134,7 +134,9 @@ Outgoing requests are signed, incoming requests must be.
 2. fetches the key document at the `keyId` (fragment stripped) with `Accept: application/activity+json`, matching the `publicKey` entry by id; unfetchable → `401`; cached for 3600 s,
 3. checks the `Date` header (requests older than 24 hours fail) and the `Digest` header against the body hash — mismatch → verification fails → `401`,
 4. verifies the signature over the listed headers — failed → `401`,
-5. checks that the key's `owner` matches the activity's actor — mismatch → `403` (spoof rejection).
+5. checks that the key's `owner` matches the activity's actor — mismatch → `403` (spoof rejection). The owner only counts when it is on the **same origin** (scheme, host and port) as the `keyId`: whoever serves the key document chooses its `owner` claim, so a key on `evil.example` can never speak for `mastodon.social/users/victim`. A key document whose owner is on another origin, or that names no owner at all, and an activity without an `actor`, are all `403`. The same rule decides who signed a followers-only `GET`.
+
+**Outbound requests stay public.** Key fetches, actor fetches, deliveries (`Accept` included), mention lookups and remote object fetches go to URLs taken from remote documents, so every one of them passes an address guard first: only `http`/`https`, and every address the host resolves to must be public — loopback, private networks, link-local (cloud metadata), carrier-grade NAT and reserved ranges are refused before any connection, and the checked address is pinned for the connection so a changed DNS answer cannot redirect it. A refused request behaves like an unreachable remote. Federating with a server on your own private network is therefore not possible.
 
 ### Key-fetch policy
 

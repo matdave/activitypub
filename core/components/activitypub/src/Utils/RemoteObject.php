@@ -92,7 +92,7 @@ class RemoteObject
 
     private function getClient(): Client
     {
-        return $this->client ??= new Client(['timeout' => self::DEFAULT_TIMEOUT]);
+        return $this->client ??= PublicAddressGuard::client(['timeout' => self::DEFAULT_TIMEOUT]);
     }
 
     private function cacheGet(string $cacheKey): mixed

@@ -213,6 +213,9 @@ class MessageVerifier
      * from turning this into an outbound request amplifier.
      *
      * @param array{keyId: string, privateKey: string}|null $signer
+     * The owner is null unless the key document names one on its own
+     * origin (scheme, host and port), so callers can trust a non-null owner.
+     *
      * @return array{pem: string, owner: ?string}|null
      */
     public function fetchKey(RequestFactoryInterface $requestFactory, ClientInterface $client, string $keyId, ?array $signer = null): ?array
@@ -284,6 +287,13 @@ class MessageVerifier
         if (!is_string($owner) || $owner === '') {
             // key documents without an owner claim the actor document's id
             $owner = is_string($actor['id'] ?? null) ? $actor['id'] : null;
+        }
+        // the document at $url says who owns the key, but whoever serves $url
+        // chooses that answer: a key served by another origin cannot vouch
+        // for an actor (evil.example claiming mastodon.social/users/victim)
+        if (is_string($owner) && !self::sameOrigin($url, $owner)) {
+            $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub: the key ' . $keyId . ' claims the owner ' . $owner . ' on another origin; no owner is accepted for it.');
+            $owner = null;
         }
         $key = ['pem' => $pem, 'owner' => $owner];
         $this->cacheSet($cacheKey, $key);
@@ -418,5 +428,24 @@ class MessageVerifier
         } catch (\Throwable) {
             // a broken cache must never break verification
         }
+    }
+
+    /**
+     * Do two URLs share scheme, host and port? A key document may claim any
+     * owner; only a document served from the owner's own origin may vouch
+     * for it.
+     */
+    public static function sameOrigin(string $a, string $b): bool
+    {
+        $left = parse_url(explode('#', $a)[0]);
+        $right = parse_url(explode('#', $b)[0]);
+        if (!is_array($left) || !is_array($right) || empty($left['host']) || empty($right['host'])) {
+            return false;
+        }
+        $port = static fn (array $u): int => (int)($u['port'] ?? (strtolower((string)($u['scheme'] ?? '')) === 'https' ? 443 : 80));
+
+        return strtolower((string)($left['scheme'] ?? '')) === strtolower((string)($right['scheme'] ?? ''))
+            && strtolower((string)$left['host']) === strtolower((string)$right['host'])
+            && $port($left) === $port($right);
     }
 }

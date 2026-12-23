@@ -60,30 +60,6 @@ final class MastodonClient
     /** Reserved suffixes; a self-hosted instance never lives there */
     private const RESERVED_SUFFIXES = ['.local', '.test', '.invalid', '.internal', '.localhost', '.example'];
 
-    /** CIDR blocks that are not public destinations */
-    private const BLOCKED_CIDRS = [
-        '0.0.0.0/8',
-        '10.0.0.0/8',
-        '100.64.0.0/10',
-        '127.0.0.0/8',
-        '169.254.0.0/16',
-        '172.16.0.0/12',
-        '192.0.0.0/24',
-        '192.0.2.0/24',
-        '192.168.0.0/16',
-        '198.18.0.0/15',
-        '198.51.100.0/24',
-        '203.0.113.0/24',
-        '224.0.0.0/4',
-        '240.0.0.0/4',
-        '::/127',
-        '::ffff:0:0/96',
-        'fc00::/7',
-        'fe80::/10',
-        'ff00::/8',
-        '2001:db8::/32',
-    ];
-
     private ?modX $modx;
 
     private ?ClientInterface $client;
@@ -99,7 +75,7 @@ final class MastodonClient
     {
         $this->modx = $modx;
         $this->client = $client;
-        $this->resolver = $resolver ?? static fn (string $host): array => self::resolveHost($host);
+        $this->resolver = $resolver ?? static fn (string $host): array => PublicAddressGuard::resolveHost($host);
     }
 
     /**
@@ -509,7 +485,7 @@ final class MastodonClient
             return self::ERROR_UNREACHABLE;
         }
         foreach ($addresses as $address) {
-            if (!self::isPublicAddress((string)$address)) {
+            if (!PublicAddressGuard::isPublicAddress((string)$address)) {
                 return self::ERROR_INVALID_INSTANCE;
             }
         }
@@ -586,71 +562,6 @@ final class MastodonClient
     }
 
     /** @return string[] the A/AAAA addresses of a host, [] when unresolvable */
-    private static function resolveHost(string $host): array
-    {
-        $addresses = [];
-        $records = @dns_get_record($host, DNS_A | DNS_AAAA);
-        foreach (is_array($records) ? $records : [] as $record) {
-            foreach (['ip', 'ipv6'] as $key) {
-                if (!empty($record[$key])) {
-                    $addresses[] = (string)$record[$key];
-                }
-            }
-        }
-        if ($addresses === []) {
-            $v4 = @gethostbynamel($host);
-            if (is_array($v4)) {
-                $addresses = $v4;
-            }
-        }
-
-        return array_values(array_unique($addresses));
-    }
-
-    private static function isPublicAddress(string $address): bool
-    {
-        $address = trim($address, '[]');
-        if (filter_var($address, FILTER_VALIDATE_IP) === false) {
-            return false;
-        }
-        // an IPv4-mapped IPv6 address must be judged as its IPv4 target
-        if (str_starts_with(strtolower($address), '::ffff:')) {
-            $mapped = substr($address, 7);
-            if (filter_var($mapped, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-                $address = $mapped;
-            }
-        }
-        foreach (self::BLOCKED_CIDRS as $cidr) {
-            if (self::inCidr($address, $cidr)) {
-                return false;
-            }
-        }
-
-        return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
-    }
-
-    private static function inCidr(string $address, string $cidr): bool
-    {
-        [$network, $bits] = explode('/', $cidr, 2);
-        $addressBytes = @inet_pton($address);
-        $networkBytes = @inet_pton($network);
-        if ($addressBytes === false || $networkBytes === false || strlen($addressBytes) !== strlen($networkBytes)) {
-            return false;
-        }
-        $bits = (int)$bits;
-        $whole = intdiv($bits, 8);
-        $remainder = $bits % 8;
-        if (substr($addressBytes, 0, $whole) !== substr($networkBytes, 0, $whole)) {
-            return false;
-        }
-        if ($remainder === 0) {
-            return true;
-        }
-        $mask = 0xFF << (8 - $remainder) & 0xFF;
-
-        return (ord($addressBytes[$whole]) & $mask) === (ord($networkBytes[$whole]) & $mask);
-    }
-
     private function log(string $message): void
     {
         $this->modx?->log(modX::LOG_LEVEL_WARN, 'ActivityPub Mastodon: ' . $message . '.');

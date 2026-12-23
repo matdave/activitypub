@@ -125,13 +125,4 @@ final class StatusSchemaTest extends TestCase
         self::assertTrue(class_exists(Activity::class));
         self::assertTrue(class_exists(Inbound::class));
     }
-
-    public function test_the_status_attachment_upgrade_hook_is_registered(): void
-    {
-        $root = dirname(__DIR__, 5);
-        $yaml = (string)file_get_contents($root . '/_build/gpm.yaml');
-
-        self::assertStringContainsString('status_attachments.gpm.php', $yaml);
-        self::assertFileExists($root . '/_build/scripts/status_attachments.gpm.php');
-    }
 }

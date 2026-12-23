@@ -151,7 +151,9 @@ final class CanonicalIdsTest extends TestCase
             }
             foreach ((array)$query[2] as $call) {
                 $conds = $call['conds'] ?? [];
-                if (($conds['action'] ?? null) === 'Create' && isset($conds['resource:IN'])) {
+                // the canonical-id query is scoped to the page's actors; the
+                // moderation owner lookup (any actor) is not a canonical query
+                if (($conds['action'] ?? null) === 'Create' && isset($conds['resource:IN']) && isset($conds['actor:IN'])) {
                     $n++;
                 }
             }

@@ -3,7 +3,6 @@
 declare(strict_types=1);
 
 use DI\ContainerBuilder;
-use GuzzleHttp\Client;
 use Monolog\Handler\StreamHandler;
 use Monolog\Logger;
 use Monolog\Processor\UidProcessor;
@@ -55,7 +54,8 @@ return static function (ContainerBuilder $containerBuilder, array $settings) {
         },
 
         ClientInterface::class => function (ContainerInterface $c) {
-            return new Client(['timeout' => 10]);
+            // every federation request stays on public addresses (no SSRF)
+            return \MatDave\ActivityPub\Utils\PublicAddressGuard::client(['timeout' => 10]);
         },
 
         RequestFactoryInterface::class => function (ContainerInterface $c) {

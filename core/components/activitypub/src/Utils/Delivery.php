@@ -693,7 +693,7 @@ class Delivery
         // Fallback defaults only: send() applies the delivery options to every
         // request, so an injected client (config/dependencies.php) and this
         // lazily built one behave identically.
-        return $this->client ??= new Client(['timeout' => (float)($this->config['timeout'] ?? self::DEFAULT_TIMEOUT)]);
+        return $this->client ??= PublicAddressGuard::client(['timeout' => (float)($this->config['timeout'] ?? self::DEFAULT_TIMEOUT)]);
     }
 
     /**
